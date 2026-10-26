@@ -1,0 +1,339 @@
+package launch
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"sia-desktop-manager/internal/store"
+)
+
+// freerdpNames lists the FreeRDP clients by preference (SDL client first: it
+// does not need X11/XQuartz and is the reference client in FreeRDP 3).
+func freerdpNames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"sdl-freerdp3.exe", "sdl-freerdp.exe", "wfreerdp3.exe", "wfreerdp.exe"}
+	}
+	return []string{"sdl-freerdp3", "sdl-freerdp", "xfreerdp3", "xfreerdp"}
+}
+
+// searchDirs returns the directories inspected besides PATH: next to the
+// executable (bundled FreeRDP), inside the macOS bundle, and the usual
+// package manager prefixes (GUI apps on macOS do not inherit the shell PATH).
+func searchDirs() []string {
+	var dirs []string
+	if exe, err := os.Executable(); err == nil {
+		d := filepath.Dir(exe)
+		dirs = append(dirs, d, filepath.Join(d, "freerdp"), filepath.Join(d, "freerdp", "bin"))
+		if runtime.GOOS == "darwin" {
+			res := filepath.Join(d, "..", "Resources")
+			dirs = append(dirs, filepath.Join(res, "freerdp"), filepath.Join(res, "freerdp", "bin"))
+		}
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin")
+	case "linux":
+		dirs = append(dirs, "/usr/bin", "/usr/local/bin", "/snap/bin", "/var/lib/flatpak/exports/bin")
+	case "windows":
+		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+			if p := os.Getenv(env); p != "" {
+				dirs = append(dirs, filepath.Join(p, "FreeRDP"), filepath.Join(p, "FreeRDP", "bin"))
+			}
+		}
+	}
+	return dirs
+}
+
+// FindFreeRDP locates the FreeRDP client to use.
+func FindFreeRDP(custom string) (string, error) {
+	if custom != "" {
+		if _, err := os.Stat(custom); err == nil {
+			return custom, nil
+		}
+		if p, err := exec.LookPath(custom); err == nil {
+			return p, nil
+		}
+		return "", fmt.Errorf("client FreeRDP introuvable : %s", custom)
+	}
+	for _, name := range freerdpNames() {
+		for _, dir := range searchDirs() {
+			p := filepath.Join(dir, name)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p, nil
+			}
+		}
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	hint := "installez FreeRDP 3"
+	switch runtime.GOOS {
+	case "darwin":
+		hint = "installez-le avec « brew install freerdp » ou placez sdl-freerdp dans le bundle"
+	case "linux":
+		hint = "installez le paquet freerdp3-sdl (ou freerdp2-x11)"
+	case "windows":
+		hint = "placez sdl-freerdp3.exe ou wfreerdp.exe à côté de l'exécutable"
+	}
+	return "", fmt.Errorf("aucun client FreeRDP trouvé : %s, ou indiquez son chemin dans les paramètres", hint)
+}
+
+// FreeRDPVersion returns the version banner of the client.
+func FreeRDPVersion(path string) string {
+	cmd := exec.Command(path, "/version")
+	hideWindow(cmd)
+	out, _ := cmd.CombinedOutput()
+	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	return line
+}
+
+// RDPTarget is everything needed to build a FreeRDP command line.
+type RDPTarget struct {
+	Title    string
+	Gateway  string // SIA RDP gateway host
+	Username string // SIA connection string ("secureaccess /i ... /m")
+	Password string // MFA caching token
+	RDPFile  string // when set, the other fields are ignored
+}
+
+// SIA RD Gateway credentials. They are documented constants, not secrets:
+// the real authentication is carried by the connection string and the token.
+const (
+	siaGatewayUser        = "secureaccess@cyberark"
+	siaGatewayPassword    = "cyberark"
+	siaGatewayAccessToken = "secureaccess"
+)
+
+// RDPConnectionParams describe the target encoded in the SIA connection string.
+type RDPConnectionParams struct {
+	Identity   string // user@login-suffix (unique_name claim)
+	Subdomain  string
+	Address    string
+	TargetUser string // vaulted access only
+	Domain     string
+	Network    string
+	Port       int    // vaulted access only, 0 = default
+	AccountID  string // Privilege Cloud account ID (vaulted)
+	Elevate    bool   // just-in-time elevation (vaulted)
+	MFACaching bool   // the password is an MFA caching token
+}
+
+// RDPConnectionString builds the SIA RDP username, as documented for RDP clients:
+//
+//	secureaccess /i <user@suffix> /s <subdomain> /a <address> [/u <user>] [/d <domain>]
+//	             [/p <port>] [/n <network>] [/v <account id>] [/e] [/m]
+func RDPConnectionString(p RDPConnectionParams) string {
+	parts := []string{"secureaccess", "/i", p.Identity, "/s", p.Subdomain, "/a", p.Address}
+	if p.TargetUser != "" {
+		parts = append(parts, "/u", p.TargetUser)
+	}
+	// For ZSP the domain is only needed when the address is not already an FQDN of it.
+	if p.Domain != "" && (p.TargetUser != "" || !strings.HasSuffix(strings.ToLower(p.Address), "."+strings.ToLower(p.Domain))) {
+		parts = append(parts, "/d", p.Domain)
+	}
+	if p.TargetUser != "" && p.Port > 0 && p.Port != 3389 {
+		parts = append(parts, "/p", fmt.Sprint(p.Port))
+	}
+	if p.Network != "" {
+		parts = append(parts, "/n", p.Network)
+	}
+	if p.TargetUser != "" && p.AccountID != "" {
+		parts = append(parts, "/v", p.AccountID)
+	}
+	if p.TargetUser != "" && p.Elevate {
+		parts = append(parts, "/e")
+	}
+	if p.MFACaching {
+		parts = append(parts, "/m")
+	}
+	return strings.Join(parts, " ")
+}
+
+// BuildFreeRDPArgs converts the settings and target into FreeRDP arguments.
+func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
+	var args []string
+	if t.RDPFile != "" {
+		args = append(args, t.RDPFile)
+	} else {
+		// The "computer" is the gateway itself; the target is encoded in the username.
+		args = append(args,
+			"/v:"+t.Gateway, "/u:"+t.Username, "/p:"+t.Password,
+			fmt.Sprintf("/gateway:g:%s,u:%s,p:%s,access-token:%s,type:http,usage-method:direct",
+				t.Gateway, siaGatewayUser, siaGatewayPassword, siaGatewayAccessToken),
+		)
+	}
+	if t.Title != "" {
+		args = append(args, "/t:"+t.Title)
+	}
+	if s.RDPFullscreen {
+		args = append(args, "/f")
+	} else if s.RDPWidth > 0 && s.RDPHeight > 0 {
+		args = append(args, fmt.Sprintf("/size:%dx%d", s.RDPWidth, s.RDPHeight))
+	}
+	if s.RDPDynamicResolution {
+		args = append(args, "+dynamic-resolution")
+	}
+	if s.RDPClipboard {
+		args = append(args, "+clipboard")
+	}
+	if s.RDPIgnoreCert {
+		args = append(args, "/cert:ignore")
+	} else {
+		args = append(args, "/cert:tofu")
+	}
+	args = append(args, "+auto-reconnect")
+	extra, err := SplitArgs(s.FreeRDPExtraArgs)
+	if err != nil {
+		return nil, err
+	}
+	return append(args, extra...), nil
+}
+
+// Session is an external client process started by the application.
+type Session struct {
+	ID           string    `json:"id"`
+	ConnectionID string    `json:"connectionId"`
+	Name         string    `json:"name"`
+	Protocol     string    `json:"protocol"`
+	Target       string    `json:"target"`
+	StartedAt    time.Time `json:"startedAt"`
+	PID          int       `json:"pid"`
+	cmd          *exec.Cmd
+}
+
+// ExitInfo is reported when an external client terminates.
+type ExitInfo struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	ExitCode int    `json:"exitCode"`
+	Output   string `json:"output"`
+}
+
+// Processes tracks the external RDP clients.
+type Processes struct {
+	mu       sync.Mutex
+	sessions map[string]*Session
+	onChange func()
+	onExit   func(ExitInfo)
+}
+
+// NewProcesses creates a tracker; callbacks are invoked from goroutines.
+func NewProcesses(onChange func(), onExit func(ExitInfo)) *Processes {
+	return &Processes{sessions: map[string]*Session{}, onChange: onChange, onExit: onExit}
+}
+
+// tailBuffer keeps the last bytes written to it (client logs, for error reporting).
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Write(p)
+	if t.buf.Len() > 16384 {
+		b := t.buf.Bytes()
+		t.buf = *bytes.NewBuffer(append([]byte(nil), b[len(b)-8192:]...))
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
+}
+
+// Start runs the client and tracks it until it exits.
+func (p *Processes) Start(id, connectionID, name, protocol, target, path string, args []string, cleanup func()) error {
+	cmd := exec.Command(path, args...)
+	hideWindow(cmd)
+	logs := &tailBuffer{}
+	cmd.Stdout = logs
+	cmd.Stderr = logs
+	if err := cmd.Start(); err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return fmt.Errorf("impossible de lancer %s : %w", filepath.Base(path), err)
+	}
+	s := &Session{ID: id, ConnectionID: connectionID, Name: name, Protocol: protocol, Target: target, StartedAt: time.Now(), PID: cmd.Process.Pid, cmd: cmd}
+	p.mu.Lock()
+	p.sessions[id] = s
+	p.mu.Unlock()
+	p.onChange()
+
+	go func() {
+		err := cmd.Wait()
+		if cleanup != nil {
+			cleanup()
+		}
+		p.mu.Lock()
+		delete(p.sessions, id)
+		p.mu.Unlock()
+		code := 0
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.ExitCode()
+		}
+		p.onExit(ExitInfo{ID: id, Name: name, ExitCode: code, Output: lastLines(logs.String(), 12)})
+		p.onChange()
+	}()
+	return nil
+}
+
+// List returns the running sessions.
+func (p *Processes) List() []Session {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]Session, 0, len(p.sessions))
+	for _, s := range p.sessions {
+		out = append(out, *s)
+	}
+	return out
+}
+
+// Kill terminates a session.
+func (p *Processes) Kill(id string) error {
+	p.mu.Lock()
+	s, ok := p.sessions[id]
+	p.mu.Unlock()
+	if !ok {
+		return errors.New("session introuvable")
+	}
+	return s.cmd.Process.Kill()
+}
+
+// KillAll terminates every session (application shutdown).
+func (p *Processes) KillAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.sessions {
+		_ = s.cmd.Process.Kill()
+	}
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	var kept []string
+	for _, l := range lines {
+		// Never surface a command line that could contain the password.
+		if strings.Contains(l, "/p:") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if len(kept) > n {
+		kept = kept[len(kept)-n:]
+	}
+	return strings.Join(kept, "\n")
+}

@@ -1,0 +1,169 @@
+// Typed facade over the Wails bindings generated from app.go.
+import * as Go from '../wailsjs/go/main/App';
+import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
+
+export type Protocol = 'rdp' | 'ssh';
+
+export interface Connection {
+  id: string;
+  source: 'sia' | 'local';
+  name: string;
+  protocol: Protocol;
+  address: string;
+  port: number;
+  targetUser: string;
+  domain: string;
+  networkName: string;
+  accessMethod: string;
+  platformId: string;
+  platformType: string;
+  osType: string;
+  folder: string;
+  description: string;
+  favorite: boolean;
+  lastUsed: string;
+}
+
+export interface Entry {
+  id: string;
+  name: string;
+  folder: string;
+  protocol: Protocol;
+  address: string;
+  port: number;
+  targetUser: string;
+  domain: string;
+  networkName: string;
+  description: string;
+}
+
+export interface Settings {
+  lastUsername: string;
+  tenantSubdomain: string;
+  identityUrl: string;
+  rdpMode: 'password' | 'rdpfile';
+  freerdpPath: string;
+  freerdpExtraArgs: string;
+  rdpGatewayHost: string;
+  rdpFullscreen: boolean;
+  rdpWidth: number;
+  rdpHeight: number;
+  rdpDynamicResolution: boolean;
+  rdpClipboard: boolean;
+  rdpIgnoreCert: boolean;
+  rdpElevated: boolean;
+  sshMode: 'embedded' | 'external';
+  sshEngine: 'openssh' | 'native';
+  sshPath: string;
+  sshTerminal: string;
+  terminalFontSize: number;
+  terminalFont: string;
+  theme: 'dark' | 'light';
+  groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
+}
+
+export interface AppState {
+  loggedIn: boolean;
+  username: string;
+  subdomain: string;
+  platformDomain: string;
+  expiresAt: string;
+  version: string;
+  os: string;
+  freerdp: string;
+  freerdpError: string;
+}
+
+export interface Mechanism {
+  id: string;
+  name: string;
+  label: string;
+}
+
+export interface AuthStep {
+  kind: 'mechanisms' | 'password' | 'answer' | 'waiting' | 'idp' | 'done' | 'error';
+  prompt?: string;
+  message?: string;
+  mechanisms?: Mechanism[];
+  mechanism?: Mechanism;
+  generatedValue?: string;
+  canAnswer?: boolean;
+  url?: string;
+}
+
+export interface ConnectResult {
+  action: 'rdp' | 'ssh-external' | 'ssh-embedded';
+  sessionId: string;
+  name: string;
+}
+
+export interface ExternalSession {
+  id: string;
+  connectionId: string;
+  name: string;
+  protocol: string;
+  target: string;
+  startedAt: string;
+  pid: number;
+}
+
+export interface RdpExit {
+  id: string;
+  name: string;
+  exitCode: number;
+  output: string;
+}
+
+export interface ConnectionInfo {
+  protocol: Protocol;
+  gateway: string;
+  host: string;
+  port: number;
+  username: string;
+  command: string;
+}
+
+const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
+
+export const api = {
+  state: () => cast<AppState>(Go.GetState()),
+  settings: () => cast<Settings>(Go.GetSettings()),
+  defaultSettings: () => cast<Settings>(Go.GetDefaultSettings()),
+  saveSettings: (s: Settings) => Go.SaveSettings(s as never),
+  detectFreeRDP: (path: string) => Go.DetectFreeRDP(path),
+  browseFile: (title: string) => Go.BrowseFile(title),
+
+  authStart: (user: string, password: string, subdomain: string, identityUrl: string) =>
+    cast<AuthStep>(Go.AuthStart(user, password, subdomain, identityUrl)),
+  authSelect: (id: string) => cast<AuthStep>(Go.AuthSelect(id)),
+  authAnswer: (answer: string) => cast<AuthStep>(Go.AuthAnswer(answer)),
+  authCancel: () => Go.AuthCancel(),
+  logout: () => Go.Logout(),
+
+  connections: (refresh: boolean) => cast<Connection[]>(Go.ListConnections(refresh)),
+  saveEntry: (e: Entry) => cast<Entry>(Go.SaveEntry(e as never)),
+  deleteEntry: (id: string) => Go.DeleteEntry(id),
+  toggleFavorite: (id: string) => Go.ToggleFavorite(id),
+
+  connect: (id: string) => cast<ConnectResult>(Go.Connect(id)),
+  connectionInfo: (id: string) => cast<ConnectionInfo>(Go.GetConnectionInfo(id)),
+  mfaPassword: () => Go.GetMFAPassword(),
+  saveMfaKey: () => Go.SaveMFASSHKey(),
+
+  sshStart: (tab: string, conn: string, cols: number, rows: number) => Go.SSHStart(tab, conn, cols, rows),
+  sshWrite: (tab: string, data: string) => Go.SSHWrite(tab, data),
+  sshResize: (tab: string, cols: number, rows: number) => Go.SSHResize(tab, cols, rows),
+  sshClose: (tab: string) => Go.SSHClose(tab),
+
+  sessions: () => cast<ExternalSession[]>(Go.ListSessions()),
+  killSession: (id: string) => Go.KillSession(id),
+
+  copy: (text: string) => ClipboardSetText(text),
+  on: EventsOn,
+};
+
+export function errorMessage(e: unknown): string {
+  if (typeof e === 'string') return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

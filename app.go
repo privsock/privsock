@@ -1,0 +1,638 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"sia-desktop-manager/internal/cyberark"
+	"sia-desktop-manager/internal/launch"
+	"sia-desktop-manager/internal/sshterm"
+	"sia-desktop-manager/internal/store"
+)
+
+// Version of the application.
+const Version = "1.0.0"
+
+var vaultedAccountIDPattern = regexp.MustCompile(`^[0-9]+_[0-9]+$`)
+
+// App is the API exposed to the frontend.
+type App struct {
+	ctx     context.Context
+	store   *store.Store
+	dataDir string
+	procs   *launch.Processes
+	ssh     *sshterm.Manager
+
+	mu     sync.Mutex
+	client *cyberark.Client
+	flow   *cyberark.Flow
+	assets []cyberark.Asset
+}
+
+// Connection is the merged view of a CyberArk asset or a local entry.
+type Connection struct {
+	ID           string `json:"id"`
+	Source       string `json:"source"` // "sia" or "local"
+	Name         string `json:"name"`
+	Protocol     string `json:"protocol"`
+	Address      string `json:"address"`
+	Port         int    `json:"port"`
+	TargetUser   string `json:"targetUser"`
+	Domain       string `json:"domain"`
+	NetworkName  string `json:"networkName"`
+	AccessMethod string `json:"accessMethod"`
+	PlatformID   string `json:"platformId"`
+	PlatformType string `json:"platformType"`
+	OsType       string `json:"osType"`
+	Folder       string `json:"folder"`
+	Description  string `json:"description"`
+	Favorite     bool   `json:"favorite"`
+	LastUsed     string `json:"lastUsed"`
+}
+
+// AppState summarises the session for the UI.
+type AppState struct {
+	LoggedIn       bool   `json:"loggedIn"`
+	Username       string `json:"username"`
+	Subdomain      string `json:"subdomain"`
+	PlatformDomain string `json:"platformDomain"`
+	ExpiresAt      string `json:"expiresAt"`
+	Version        string `json:"version"`
+	OS             string `json:"os"`
+	FreeRDP        string `json:"freerdp"`
+	FreeRDPError   string `json:"freerdpError"`
+}
+
+// ConnectResult tells the UI what happened / what to do next.
+type ConnectResult struct {
+	Action    string `json:"action"` // "rdp", "ssh-external", "ssh-embedded"
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name"`
+}
+
+// ConnectionInfo exposes the SIA connection strings for manual use.
+type ConnectionInfo struct {
+	Protocol string `json:"protocol"`
+	Gateway  string `json:"gateway"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Command  string `json:"command"`
+}
+
+// NewApp creates the application.
+func NewApp(st *store.Store, dataDir string) *App {
+	a := &App{store: st, dataDir: dataDir}
+	a.procs = launch.NewProcesses(
+		func() { a.emit("sessions:changed") },
+		func(info launch.ExitInfo) { a.emit("rdp:exit", info) },
+	)
+	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
+	return a
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+}
+
+func (a *App) shutdown(context.Context) {
+	a.mu.Lock()
+	if a.flow != nil {
+		a.flow.Cancel()
+	}
+	a.mu.Unlock()
+	a.ssh.CloseAll()
+	launch.CleanupTempFiles()
+}
+
+func (a *App) emit(name string, data ...interface{}) {
+	if a.ctx != nil {
+		wruntime.EventsEmit(a.ctx, name, data...)
+	}
+}
+
+type sshEvents struct{ a *App }
+
+func (e sshEvents) Data(id string, data []byte) {
+	e.a.emit("ssh:data", id, base64.StdEncoding.EncodeToString(data))
+}
+
+func (e sshEvents) Closed(id, reason string) {
+	e.a.emit("ssh:closed", id, reason)
+	e.a.emit("sessions:changed")
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
+}
+
+func (a *App) currentClient() (*cyberark.Client, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client == nil {
+		return nil, errors.New("vous n'êtes pas connecté à CyberArk")
+	}
+	return a.client, nil
+}
+
+// ---------------------------------------------------------------- state / settings
+
+// GetState returns the session summary.
+func (a *App) GetState() AppState {
+	st := AppState{Version: Version, OS: runtime.GOOS}
+	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
+		st.FreeRDP = p
+	} else {
+		st.FreeRDPError = err.Error()
+	}
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	if client != nil {
+		st.LoggedIn = true
+		st.Username = client.Username()
+		if c, err := client.Claims(); err == nil {
+			st.Subdomain = c.Subdomain
+			st.PlatformDomain = c.PlatformDomain
+		}
+		if exp := client.ExpiresAt(); !exp.IsZero() {
+			st.ExpiresAt = exp.Format(time.RFC3339)
+		}
+	}
+	return st
+}
+
+// GetSettings returns the settings.
+func (a *App) GetSettings() store.Settings { return a.store.Settings() }
+
+// GetDefaultSettings returns the factory settings.
+func (a *App) GetDefaultSettings() store.Settings { return store.DefaultSettings() }
+
+// SaveSettings persists the settings.
+func (a *App) SaveSettings(s store.Settings) error { return a.store.SaveSettings(s) }
+
+// DetectFreeRDP returns the FreeRDP client that will be used, with its version.
+func (a *App) DetectFreeRDP(custom string) (string, error) {
+	p, err := launch.FindFreeRDP(custom)
+	if err != nil {
+		return "", err
+	}
+	if v := launch.FreeRDPVersion(p); v != "" {
+		return p + " — " + v, nil
+	}
+	return p, nil
+}
+
+// BrowseFile opens a native file picker.
+func (a *App) BrowseFile(title string) (string, error) {
+	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: title})
+}
+
+// ---------------------------------------------------------------- authentication
+
+func (a *App) newFlow() *cyberark.Flow {
+	return cyberark.NewFlow(
+		func(step cyberark.Step) { a.emit("auth:step", step) },
+		func(url string) { wruntime.BrowserOpenURL(a.ctx, url) },
+		func(res *cyberark.Result) error {
+			client, err := cyberark.NewClient(res)
+			if err != nil {
+				return err
+			}
+			a.mu.Lock()
+			a.client = client
+			a.assets = nil
+			a.mu.Unlock()
+			return nil
+		},
+	)
+}
+
+// AuthStart begins the CyberArk Identity authentication.
+func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string) (cyberark.Step, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return cyberark.Step{}, errors.New("le nom d'utilisateur est obligatoire")
+	}
+	_ = a.store.UpdateSettings(func(s *store.Settings) {
+		s.LastUsername = username
+		s.TenantSubdomain = strings.TrimSpace(tenantSubdomain)
+		s.IdentityURL = strings.TrimSpace(identityURL)
+	})
+	flow := a.newFlow()
+	a.mu.Lock()
+	if a.flow != nil {
+		a.flow.Cancel()
+	}
+	a.flow = flow
+	a.mu.Unlock()
+	return flow.Start(username, password, strings.TrimSpace(tenantSubdomain), strings.TrimSpace(identityURL))
+}
+
+func (a *App) currentFlow() (*cyberark.Flow, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.flow == nil {
+		return nil, errors.New("aucune authentification en cours")
+	}
+	return a.flow, nil
+}
+
+// AuthSelect picks an MFA mechanism.
+func (a *App) AuthSelect(mechanismID string) (cyberark.Step, error) {
+	flow, err := a.currentFlow()
+	if err != nil {
+		return cyberark.Step{}, err
+	}
+	return flow.Select(mechanismID)
+}
+
+// AuthAnswer answers the current challenge (password, OTP code, PIN).
+func (a *App) AuthAnswer(answer string) (cyberark.Step, error) {
+	flow, err := a.currentFlow()
+	if err != nil {
+		return cyberark.Step{}, err
+	}
+	return flow.Answer(answer)
+}
+
+// AuthCancel aborts the authentication in progress.
+func (a *App) AuthCancel() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.flow != nil {
+		a.flow.Cancel()
+		a.flow = nil
+	}
+}
+
+// Logout forgets the CyberArk session and closes the embedded SSH sessions.
+func (a *App) Logout() {
+	a.AuthCancel()
+	a.ssh.CloseAll()
+	a.mu.Lock()
+	a.client = nil
+	a.assets = nil
+	a.mu.Unlock()
+}
+
+// ---------------------------------------------------------------- connections
+
+// ListConnections returns the CyberArk assets and the local entries.
+func (a *App) ListConnections(refresh bool) ([]Connection, error) {
+	var fetchErr error
+	a.mu.Lock()
+	client, cached := a.client, a.assets
+	a.mu.Unlock()
+	if client != nil && (refresh || cached == nil) {
+		list, err := client.ListAssets()
+		if err != nil {
+			fetchErr = fmt.Errorf("récupération des machines CyberArk impossible : %w", err)
+			if cached == nil {
+				// Remember the failure so the UI's follow-up call (without refresh)
+				// returns the local entries instead of retrying the fetch.
+				a.mu.Lock()
+				a.assets = []cyberark.Asset{}
+				a.mu.Unlock()
+			}
+		} else {
+			cached = list
+			a.mu.Lock()
+			a.assets = list
+			a.mu.Unlock()
+		}
+	}
+
+	var out []Connection
+	for _, as := range cached {
+		out = append(out, a.decorate(Connection{
+			ID: as.ID, Source: "sia", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
+			TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
+			AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
+			OsType: as.OsType, Favorite: as.Favorite,
+		}))
+	}
+	for _, e := range a.store.Entries() {
+		out = append(out, a.decorate(entryToConnection(e)))
+	}
+	if out == nil {
+		out = []Connection{}
+	}
+	return out, fetchErr
+}
+
+func entryToConnection(e store.Entry) Connection {
+	return Connection{
+		ID: e.ID, Source: "local", Name: e.Name, Protocol: e.Protocol, Address: e.Address, Port: e.Port,
+		TargetUser: e.TargetUser, Domain: e.Domain, NetworkName: e.NetworkName, Folder: e.Folder,
+		Description: e.Description, AccessMethod: "local",
+	}
+}
+
+func (a *App) decorate(c Connection) Connection {
+	if a.store.IsFavorite(c.ID) {
+		c.Favorite = true
+	}
+	if t, ok := a.store.LastUsed(c.ID); ok {
+		c.LastUsed = t.Format(time.RFC3339)
+	}
+	return c
+}
+
+func (a *App) findConnection(id string) (Connection, error) {
+	if e, ok := a.store.Entry(id); ok {
+		return entryToConnection(e), nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, as := range a.assets {
+		if as.ID == id {
+			return Connection{
+				ID: as.ID, Source: "sia", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
+				TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
+				AccessMethod: as.AccessMethod, PlatformID: as.PlatformID,
+			}, nil
+		}
+	}
+	return Connection{}, errors.New("connexion introuvable")
+}
+
+// SaveEntry creates or updates a local entry.
+func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
+	e.Name = strings.TrimSpace(e.Name)
+	e.Address = strings.TrimSpace(e.Address)
+	if e.Address == "" {
+		return e, errors.New("l'adresse est obligatoire")
+	}
+	if e.Protocol != "rdp" && e.Protocol != "ssh" {
+		return e, errors.New("protocole invalide")
+	}
+	if e.Name == "" {
+		e.Name = e.Address
+	}
+	if e.ID == "" {
+		e.ID = newID("local-")
+	}
+	return e, a.store.SaveEntry(e)
+}
+
+// DeleteEntry removes a local entry.
+func (a *App) DeleteEntry(id string) error { return a.store.DeleteEntry(id) }
+
+// ToggleFavorite flips the favorite flag of a connection.
+func (a *App) ToggleFavorite(id string) (bool, error) { return a.store.ToggleFavorite(id) }
+
+// ---------------------------------------------------------------- connecting
+
+func targetWithPort(address string, port, defaultPort int) string {
+	if port > 0 && port != defaultPort {
+		return address + ":" + strconv.Itoa(port)
+	}
+	return address
+}
+
+// Connect opens the connection: launches FreeRDP, an external terminal, or
+// tells the UI to open an embedded SSH tab (then SSHStart is called).
+func (a *App) Connect(id string) (ConnectResult, error) {
+	c, err := a.findConnection(id)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	client, err := a.currentClient()
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	_ = a.store.Touch(id)
+	s := a.store.Settings()
+
+	switch c.Protocol {
+	case "rdp":
+		sessionID, err := a.connectRDP(client, s, c)
+		if err != nil {
+			return ConnectResult{}, err
+		}
+		return ConnectResult{Action: "rdp", SessionID: sessionID, Name: c.Name}, nil
+	case "ssh":
+		if s.SSHMode == "external" {
+			claims, err := client.Claims()
+			if err != nil {
+				return ConnectResult{}, err
+			}
+			key, err := client.MFACachingSSHKey()
+			if err != nil {
+				return ConnectResult{}, fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+			}
+			user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
+			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)); err != nil {
+				return ConnectResult{}, err
+			}
+			return ConnectResult{Action: "ssh-external", Name: c.Name}, nil
+		}
+		return ConnectResult{Action: "ssh-embedded", SessionID: newID("ssh-"), Name: c.Name}, nil
+	}
+	return ConnectResult{}, fmt.Errorf("protocole non supporté : %s", c.Protocol)
+}
+
+// rdpGatewayAndUser returns the SIA RDP gateway and the connection string (username).
+func (a *App) rdpGatewayAndUser(claims *cyberark.Claims, s store.Settings, c Connection) (string, string) {
+	gateway := launch.Expand(s.RDPGatewayHost, map[string]string{
+		"subdomain": claims.Subdomain, "platformDomain": claims.PlatformDomain,
+	})
+	accountID := ""
+	if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.ID) {
+		accountID = c.ID
+	}
+	user := launch.RDPConnectionString(launch.RDPConnectionParams{
+		Identity:   claims.UniqueName,
+		Subdomain:  claims.Subdomain,
+		Address:    c.Address,
+		TargetUser: c.TargetUser,
+		Domain:     c.Domain,
+		Network:    c.NetworkName,
+		Port:       c.Port,
+		AccountID:  accountID,
+		Elevate:    s.RDPElevated,
+		MFACaching: true,
+	})
+	return gateway, user
+}
+
+func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection) (string, error) {
+	sessionID := newID("rdp-")
+	target := launch.RDPTarget{Title: c.Name + " (SIA)"}
+	var cleanup func()
+
+	if s.RDPMode == "rdpfile" {
+		vaultedID := ""
+		if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.ID) {
+			vaultedID = c.ID
+		}
+		path, err := client.RDPFile(cyberark.RDPFileRequest{
+			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
+			VaultedAccountID: vaultedID, Elevated: s.RDPElevated,
+		})
+		if err != nil {
+			return "", fmt.Errorf("génération du fichier RDP SIA impossible : %w", err)
+		}
+		dir := filepath.Dir(path)
+		launch.RemoveLater(dir, 10*time.Minute)
+		cleanup = func() { os.RemoveAll(dir) }
+		target.RDPFile = path
+		if _, err := launch.FindFreeRDP(s.FreeRDPPath); err != nil {
+			// No FreeRDP: hand the file to the system client (mstsc, Windows App...).
+			return sessionID, launch.OpenWithSystem(path)
+		}
+	} else {
+		claims, err := client.Claims()
+		if err != nil {
+			return "", err
+		}
+		password, err := client.MFACachingPassword()
+		if err != nil {
+			return "", fmt.Errorf("mot de passe MFA caching indisponible : %w", err)
+		}
+		target.Gateway, target.Username = a.rdpGatewayAndUser(claims, s, c)
+		target.Password = password
+	}
+
+	freerdp, err := launch.FindFreeRDP(s.FreeRDPPath)
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return "", err
+	}
+	args, err := launch.BuildFreeRDPArgs(s, target)
+	if err != nil {
+		return "", err
+	}
+	return sessionID, a.procs.Start(sessionID, c.ID, c.Name, "rdp", c.Address, freerdp, args, cleanup)
+}
+
+// GetConnectionInfo returns the SIA connection strings of a connection, to
+// use them with another client.
+func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
+	c, err := a.findConnection(id)
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
+	client, err := a.currentClient()
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
+	claims, err := client.Claims()
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
+	if c.Protocol == "ssh" {
+		user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
+		gw := launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)
+		return ConnectionInfo{
+			Protocol: "ssh", Host: gw, Port: launch.SSHGatewayPort, Username: user,
+			Command: fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gw),
+		}, nil
+	}
+	s := a.store.Settings()
+	gateway, user := a.rdpGatewayAndUser(claims, s, c)
+	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:<jeton MFA caching> /gateway:g:%s,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http",
+		gateway, launch.ShellQuote(user), gateway)
+	return ConnectionInfo{Protocol: "rdp", Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
+}
+
+// GetMFAPassword returns a fresh SIA MFA caching password (RDP).
+func (a *App) GetMFAPassword() (string, error) {
+	client, err := a.currentClient()
+	if err != nil {
+		return "", err
+	}
+	return client.MFACachingPassword()
+}
+
+// SaveMFASSHKey writes the SIA MFA caching SSH key where the user chooses.
+func (a *App) SaveMFASSHKey() (string, error) {
+	client, err := a.currentClient()
+	if err != nil {
+		return "", err
+	}
+	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
+		Title: "Enregistrer la clé SSH MFA caching", DefaultFilename: "sia_mfa_caching_key",
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	key, err := client.MFACachingSSHKey()
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(key), 0o600)
+}
+
+// ---------------------------------------------------------------- embedded SSH
+
+// SSHStart opens an embedded SSH session for the given tab.
+func (a *App) SSHStart(tabID, connectionID string, cols, rows int) error {
+	c, err := a.findConnection(connectionID)
+	if err != nil {
+		return err
+	}
+	client, err := a.currentClient()
+	if err != nil {
+		return err
+	}
+	claims, err := client.Claims()
+	if err != nil {
+		return err
+	}
+	key, err := client.MFACachingSSHKey()
+	if err != nil {
+		return fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+	}
+	s := a.store.Settings()
+	err = a.ssh.Open(tabID, sshterm.Params{
+		Engine:     s.SSHEngine,
+		SSHPath:    s.SSHPath,
+		Host:       launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
+		Port:       launch.SSHGatewayPort,
+		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
+		PrivateKey: []byte(key),
+		Cols:       cols,
+		Rows:       rows,
+	})
+	if err == nil {
+		a.emit("sessions:changed")
+	}
+	return err
+}
+
+// SSHWrite forwards keyboard input.
+func (a *App) SSHWrite(tabID, data string) error { return a.ssh.Write(tabID, []byte(data)) }
+
+// SSHResize propagates the terminal size.
+func (a *App) SSHResize(tabID string, cols, rows int) error { return a.ssh.Resize(tabID, cols, rows) }
+
+// SSHClose closes an embedded session.
+func (a *App) SSHClose(tabID string) { a.ssh.Close(tabID) }
+
+// ---------------------------------------------------------------- external sessions
+
+// ListSessions returns the running external RDP clients.
+func (a *App) ListSessions() []launch.Session { return a.procs.List() }
+
+// KillSession terminates an external RDP client.
+func (a *App) KillSession(id string) error { return a.procs.Kill(id) }

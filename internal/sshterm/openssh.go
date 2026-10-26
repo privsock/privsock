@@ -1,0 +1,128 @@
+package sshterm
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/aymanbagabas/go-pty"
+)
+
+type opensshSession struct {
+	pty     pty.Pty
+	cmd     *pty.Cmd
+	keyPath string
+	once    sync.Once
+}
+
+func (s *opensshSession) write(data []byte) error {
+	_, err := s.pty.Write(data)
+	return err
+}
+
+func (s *opensshSession) resize(cols, rows int) error {
+	return s.pty.Resize(cols, rows)
+}
+
+func (s *opensshSession) close() {
+	s.once.Do(func() {
+		if s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+		_ = s.pty.Close()
+		_ = os.Remove(s.keyPath)
+	})
+}
+
+// writeKey stages the key in a private temp file: OpenSSH needs a path for -i.
+func writeKey(key []byte) (string, error) {
+	f, err := os.CreateTemp("", "sia_ssh_key_*")
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	_, werr := f.Write(key)
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(path, 0o600)); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+// OpenSSHArgs builds the ssh command line used for embedded sessions.
+func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
+	return []string{
+		"-i", keyPath,
+		"-o", "IdentitiesOnly=yes",
+		"-o", "IdentityAgent=none",
+		// Quoted: the default data dir contains spaces on macOS ("Application Support").
+		"-o", `UserKnownHostsFile="` + filepath.ToSlash(knownHosts) + `"`,
+		"-o", "StrictHostKeyChecking=accept-new",
+		"-o", "ServerAliveInterval=30",
+		"-p", strconv.Itoa(port),
+		"-t",
+		user + "@" + host,
+	}
+}
+
+func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
+	sshPath := p.SSHPath
+	if sshPath == "" {
+		sshPath = "ssh"
+	}
+	resolved, err := exec.LookPath(sshPath)
+	if err != nil {
+		return nil, fmt.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
+	}
+	keyPath, err := writeKey(p.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	pt, err := pty.New()
+	if err != nil {
+		os.Remove(keyPath)
+		return nil, fmt.Errorf("création du pseudo-terminal impossible : %w", err)
+	}
+	_ = pt.Resize(p.Cols, p.Rows)
+	cmd := pt.Command(resolved, OpenSSHArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if err := cmd.Start(); err != nil {
+		pt.Close()
+		os.Remove(keyPath)
+		return nil, fmt.Errorf("lancement de ssh impossible : %w", err)
+	}
+	s := &opensshSession{pty: pt, cmd: cmd, keyPath: keyPath}
+	pumped := make(chan struct{})
+	go func() {
+		m.pump(id, pt)
+		close(pumped)
+	}()
+	go func() {
+		err := cmd.Wait()
+		// Let the last output (typically ssh's error message) reach the UI
+		// before reporting the end of the session.
+		select {
+		case <-pumped:
+		case <-time.After(500 * time.Millisecond):
+		}
+		reason := "Session terminée"
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if exitErr.ExitCode() == 255 {
+				reason = "Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus"
+			} else {
+				reason = fmt.Sprintf("Session terminée (code %d)", exitErr.ExitCode())
+			}
+		} else if err != nil {
+			reason = "Session interrompue : " + err.Error()
+		}
+		m.finished(id, reason)
+	}()
+	return s, nil
+}

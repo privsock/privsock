@@ -1,0 +1,322 @@
+// Package cyberark wraps the CyberArk idsec SDK: Identity authentication,
+// Access portal assets and SIA MFA caching (short-lived password / SSH key / RDP file).
+package cyberark
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	jwt "github.com/golang-jwt/jwt/v5"
+
+	"github.com/cyberark/idsec-sdk-golang/pkg/auth"
+	"github.com/cyberark/idsec-sdk-golang/pkg/common"
+	"github.com/cyberark/idsec-sdk-golang/pkg/common/isp"
+	"github.com/cyberark/idsec-sdk-golang/pkg/models"
+	authmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/auth"
+	commonmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/common"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets"
+	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso"
+	ssomodels "github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso/models"
+)
+
+const defaultTokenLifetime = 3600
+
+// Claims are the tenant details extracted from the platform token.
+type Claims struct {
+	UniqueName     string `json:"uniqueName"`
+	Subdomain      string `json:"subdomain"`
+	PlatformDomain string `json:"platformDomain"`
+	TenantID       string `json:"tenantId"`
+}
+
+// Client is an authenticated session on the Identity Security Platform.
+type Client struct {
+	isp      *auth.IdsecISPAuth
+	assets   *assets.IdsecAccessAssetsService
+	sso      *sso.IdsecSIASSOService
+	username string
+}
+
+// NewClient builds the SDK services from a token obtained by Flow.
+func NewClient(res *Result) (*Client, error) {
+	lifetime := res.TokenLifetime
+	if lifetime == 0 {
+		lifetime = defaultTokenLifetime
+	}
+	metadata := map[string]interface{}{
+		"env":     commonmodels.GetDeployEnv(),
+		"cookies": base64.StdEncoding.EncodeToString(res.Cookies),
+	}
+	if c, err := parseClaims(res.Token); err == nil {
+		metadata["tenant_id"] = c.TenantID
+		metadata["subdomain"] = c.Subdomain
+	}
+
+	authProfile := &authmodels.IdsecAuthProfile{
+		Username:   res.Username,
+		AuthMethod: authmodels.Identity,
+		AuthMethodSettings: &authmodels.IdentityIdsecAuthMethodSettings{
+			IdentityURL: res.IdentityURL,
+		},
+	}
+	ispAuth := auth.NewIdsecISPAuth(false).(*auth.IdsecISPAuth)
+	// The token was obtained interactively by our own GUI flow; publish it in the
+	// authenticator exactly like IdsecISPAuth.Authenticate would. Token refreshes
+	// (refresh token) are then handled by the SDK itself.
+	ispAuth.Token = &authmodels.IdsecToken{
+		Token:        res.Token,
+		TokenType:    authmodels.JWT,
+		Username:     res.Username,
+		Endpoint:     res.IdentityURL,
+		AuthMethod:   authmodels.Identity,
+		ExpiresIn:    commonmodels.IdsecRFC3339Time(time.Now().Add(time.Duration(lifetime) * time.Second)),
+		RefreshToken: res.RefreshToken,
+		Metadata:     metadata,
+	}
+	ispAuth.ActiveAuthProfile = authProfile
+	ispAuth.ActiveProfile = &models.IdsecProfile{
+		ProfileName:  "sia-desktop-manager",
+		AuthProfiles: map[string]*authmodels.IdsecAuthProfile{"isp": authProfile},
+	}
+
+	assetsService, err := assets.NewIdsecAccessAssetsService(ispAuth)
+	if err != nil {
+		return nil, fmt.Errorf("service Access : %w", err)
+	}
+	siaBase, err := services.NewIdsecISPBaseService(ispAuth, "dpa", ".", "", func(c *common.IdsecClient) error {
+		return isp.RefreshClient(c, ispAuth)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("service SIA : %w", err)
+	}
+	ssoService, err := sso.NewIdsecSIASSOService(siaBase)
+	if err != nil {
+		return nil, fmt.Errorf("service SIA SSO : %w", err)
+	}
+	return &Client{isp: ispAuth, assets: assetsService, sso: ssoService, username: res.Username}, nil
+}
+
+func parseClaims(token string) (*Claims, error) {
+	parsed, _, err := new(jwt.Parser).ParseUnverified(token, jwt.MapClaims{})
+	if err != nil {
+		return nil, err
+	}
+	mc, ok := parsed.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, errors.New("jeton invalide")
+	}
+	str := func(k string) string {
+		v, _ := mc[k].(string)
+		return v
+	}
+	return &Claims{
+		UniqueName:     str("unique_name"),
+		Subdomain:      str("subdomain"),
+		PlatformDomain: str("platform_domain"),
+		TenantID:       str("tenant_id"),
+	}, nil
+}
+
+// currentToken returns a valid token, refreshing it through the SDK when needed.
+func (c *Client) currentToken() (string, error) {
+	tok, err := c.isp.LoadAuthentication(nil, true)
+	if err != nil {
+		return "", fmt.Errorf("session expirée, reconnectez-vous : %w", err)
+	}
+	if tok == nil {
+		return "", errors.New("session expirée, reconnectez-vous")
+	}
+	return tok.Token, nil
+}
+
+// Claims returns the tenant details of the current session.
+func (c *Client) Claims() (*Claims, error) {
+	tok, err := c.currentToken()
+	if err != nil {
+		return nil, err
+	}
+	claims, err := parseClaims(tok)
+	if err != nil {
+		return nil, err
+	}
+	if claims.PlatformDomain == "" {
+		claims.PlatformDomain = "cyberark.cloud"
+	}
+	if claims.UniqueName == "" {
+		claims.UniqueName = c.username
+	}
+	return claims, nil
+}
+
+// Username is the identity used to log in.
+func (c *Client) Username() string { return c.username }
+
+// ExpiresAt is the expiry of the current platform token.
+func (c *Client) ExpiresAt() time.Time {
+	if t := c.isp.GetToken(); t != nil {
+		return time.Time(t.ExpiresIn)
+	}
+	return time.Time{}
+}
+
+// Asset is a machine returned by the CyberArk Access portal.
+type Asset struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Protocol     string `json:"protocol"`
+	Address      string `json:"address"`
+	TargetUser   string `json:"targetUser"`
+	Domain       string `json:"domain"`
+	NetworkName  string `json:"networkName"`
+	AccessMethod string `json:"accessMethod"`
+	PlatformID   string `json:"platformId"`
+	PlatformType string `json:"platformType"`
+	OsType       string `json:"osType"`
+	Favorite     bool   `json:"favorite"`
+	LastAccessed string `json:"lastAccessed"`
+	Location     string `json:"location"`
+}
+
+// ListAssets returns the RDP/SSH machines the user can access.
+func (c *Client) ListAssets() ([]Asset, error) {
+	if _, err := c.currentToken(); err != nil {
+		return nil, err
+	}
+	list, err := c.assets.ListBy(&assetsmodels.IdsecAccessAssetsListAssetsRequest{Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Asset, 0, len(list))
+	for _, a := range list {
+		if a == nil {
+			continue
+		}
+		proto := inferProtocol(a)
+		if proto == "" {
+			continue
+		}
+		address := a.Address
+		if address == "" && len(a.Ips) > 0 {
+			address = a.Ips[0]
+		}
+		if address == "" {
+			continue
+		}
+		name := a.Name
+		if name == "" {
+			name = address
+		}
+		id := a.AssetID
+		if id == "" {
+			id = proto + ":" + a.Username + "@" + address
+		}
+		out = append(out, Asset{
+			ID:           id,
+			Name:         name,
+			Protocol:     proto,
+			Address:      address,
+			TargetUser:   a.Username,
+			Domain:       a.Domain,
+			NetworkName:  a.NetworkName,
+			AccessMethod: strings.ToLower(a.AccessMethod),
+			PlatformID:   a.PlatformID,
+			PlatformType: a.PlatformType,
+			OsType:       a.OsType,
+			Favorite:     a.IsFavorite,
+			LastAccessed: a.LastAccessed,
+			Location:     a.LocationType,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
+}
+
+func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
+	candidates := []string{a.Protocol}
+	for k := range a.Protocols {
+		candidates = append(candidates, k)
+	}
+	candidates = append(candidates, a.ConnectionComponents...)
+	for _, c := range candidates {
+		c = strings.ToLower(c)
+		switch {
+		case strings.Contains(c, "rdp"):
+			return "rdp"
+		case strings.Contains(c, "ssh"):
+			return "ssh"
+		}
+	}
+	hint := strings.ToLower(a.PlatformType + " " + a.OsType + " " + a.PlatformID + " " + a.AssetType)
+	switch {
+	case strings.Contains(hint, "windows") || strings.Contains(hint, "win"):
+		return "rdp"
+	case strings.Contains(hint, "unix") || strings.Contains(hint, "linux") || strings.Contains(hint, "ssh"):
+		return "ssh"
+	}
+	return ""
+}
+
+// MFACachingPassword returns a SIA MFA caching (short-lived) password for RDP.
+func (c *Client) MFACachingPassword() (string, error) {
+	if _, err := c.currentToken(); err != nil {
+		return "", err
+	}
+	return c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-RDP"})
+}
+
+// MFACachingSSHKey returns the SIA MFA caching SSH private key (OpenSSH format).
+func (c *Client) MFACachingSSHKey() (string, error) {
+	if _, err := c.currentToken(); err != nil {
+		return "", err
+	}
+	return c.sso.ShortLivedSshKey(&ssomodels.IdsecSIASSOGetSSHKey{
+		Format:       ssomodels.OpenSSH,
+		OutputFormat: ssomodels.SSHKeyOutputFormatRaw,
+	})
+}
+
+// RDPFileRequest describes the target of a SIA generated .rdp file.
+type RDPFileRequest struct {
+	Address          string
+	Domain           string
+	TargetUser       string
+	VaultedAccountID string
+	Elevated         bool
+}
+
+// RDPFile asks SIA for a ready-to-use .rdp file and returns its path.
+func (c *Client) RDPFile(req RDPFileRequest) (string, error) {
+	if _, err := c.currentToken(); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "sia-rdp-*")
+	if err != nil {
+		return "", err
+	}
+	err = c.sso.ShortLivedRdpFile(&ssomodels.IdsecSIASSOGetShortLivedRDPFile{
+		Folder:             dir,
+		TargetAddress:      req.Address,
+		TargetDomain:       req.Domain,
+		TargetUser:         req.TargetUser,
+		VaultedAccountID:   req.VaultedAccountID,
+		ElevatedPrivileges: req.Elevated,
+	})
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.rdp"))
+	if len(matches) == 0 {
+		_ = os.RemoveAll(dir)
+		return "", errors.New("SIA n'a retourné aucun fichier RDP")
+	}
+	return matches[0], nil
+}
