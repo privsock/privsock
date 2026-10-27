@@ -22,6 +22,7 @@ import (
 	"pam-desktop-manager/internal/i18n"
 	"pam-desktop-manager/internal/launch"
 	"pam-desktop-manager/internal/pam"
+	"pam-desktop-manager/internal/pg"
 	"pam-desktop-manager/internal/rdpembed"
 	"pam-desktop-manager/internal/sshterm"
 	"pam-desktop-manager/internal/store"
@@ -38,6 +39,7 @@ type App struct {
 	ssh     *sshterm.Manager
 	rdp     *rdpembed.Manager
 	fx      fileTabs // SFTP tabs and their transfers
+	pg      *pg.Manager
 
 	benchURL string
 
@@ -82,8 +84,10 @@ type AppState struct {
 	OS             string `json:"os"`
 	FreeRDP        string `json:"freerdp"`
 	RDPEmbedded    bool   `json:"rdpEmbedded"`
-	BenchURL       string `json:"benchUrl,omitempty"` // PAM_RDP_BENCH: synthetic display benchmark
-	Language       string `json:"language"`           // language of the UI (resolved)
+	BenchURL       string `json:"benchUrl,omitempty"`       // PAM_RDP_BENCH: synthetic display benchmark
+	Language       string `json:"language"`                 // language of the UI (resolved)
+	DBDev          bool   `json:"dbDev,omitempty"`          // PAM_DB_DEV: database tab on a local server (development)
+	DBDevAutopilot bool   `json:"dbDevAutopilot,omitempty"` // PAM_DB_DEV_AUTOPILOT: drive it (frontend/src/db/devAutopilot.ts)
 	FreeRDPError   string `json:"freerdpError"`
 }
 
@@ -117,6 +121,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
 	a.applyDiagnostics(st.Settings())
 	a.viewers = map[string]*exec.Cmd{}
+	a.pg = pg.NewManager()
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
 	return a
@@ -148,6 +153,7 @@ func (a *App) shutdown(context.Context) {
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
+	a.pg.CloseAll()
 	launch.CleanupTempFiles()
 }
 
@@ -187,7 +193,7 @@ func (a *App) currentClient() (*pam.Client, error) {
 
 // GetState returns the session summary.
 func (a *App) GetState() AppState {
-	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL, Language: i18n.Lang()}
+	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL, Language: i18n.Lang(), DBDev: os.Getenv("PAM_DB_DEV") != "", DBDevAutopilot: os.Getenv("PAM_DB_DEV_AUTOPILOT") != ""}
 	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
 		st.FreeRDP = p
 	} else {
@@ -241,6 +247,21 @@ func (a *App) DetectFreeRDP(custom string) (string, error) {
 // BrowseFile opens a native file picker.
 func (a *App) BrowseFile(title string) (string, error) {
 	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: title})
+}
+
+// SaveTextFile asks where to save a text file (exports) and writes it.
+// Returns the path, "" when canceled.
+func (a *App) SaveTextFile(defaultName, content string) (string, error) {
+	home, _ := os.UserHomeDir()
+	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
+		Title:            i18n.T("Exporter"),
+		DefaultDirectory: filepath.Join(home, "Downloads"),
+		DefaultFilename:  defaultName,
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(content), 0o644)
 }
 
 // KeyboardInfo lists the layouts that can be announced to RDP servers.
@@ -343,6 +364,7 @@ func (a *App) Logout() {
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
+	a.pg.CloseAll()
 	a.mu.Lock()
 	a.client = nil
 	a.assets = nil
@@ -437,7 +459,7 @@ func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
 	if e.Address == "" {
 		return e, i18n.Error("l'adresse est obligatoire")
 	}
-	if e.Protocol != "rdp" && e.Protocol != "ssh" {
+	if e.Protocol != "rdp" && e.Protocol != "ssh" && e.Protocol != "postgres" {
 		return e, i18n.Error("protocole invalide")
 	}
 	if e.Name == "" {
@@ -515,6 +537,9 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 			return ConnectResult{Action: "ssh-external", Name: c.Name}, nil
 		}
 		return ConnectResult{Action: "ssh-embedded", SessionID: newID("ssh-"), Name: c.Name}, nil
+	case "postgres":
+		// The database tab connects itself (DBOpen).
+		return ConnectResult{Action: "db", SessionID: newID("db-"), Name: c.Name}, nil
 	}
 	return ConnectResult{}, i18n.Errorf("protocole non supporté : %s", c.Protocol)
 }
@@ -628,6 +653,13 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	claims, err := client.Claims()
 	if err != nil {
 		return ConnectionInfo{}, err
+	}
+	if c.Protocol == "postgres" {
+		host, user := launch.DBProxy(claims.Subdomain, claims.PlatformDomain), launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName)
+		return ConnectionInfo{
+			Protocol: "postgres", Host: host, Port: launch.DBProxyPort, Username: user,
+			Command: fmt.Sprintf("psql %s", launch.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=require", host, launch.DBProxyPort, user, a.store.Settings().DBDefaultDatabase))),
+		}, nil
 	}
 	if c.Protocol == "ssh" {
 		user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)

@@ -177,6 +177,38 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
   renommer (F2), supprimer (⌦ ou ⌘⌫, avec confirmation), nouveau dossier, actualiser (F5),
   copier le chemin. ⌫ remonte au dossier parent.
 
+### Bases de données PostgreSQL
+
+Les cibles PostgreSQL du portail (et les entrées locales de type PostgreSQL) s'ouvrent dans un
+onglet « base de données », à la manière des outils Database d'IntelliJ IDEA.
+
+- Connexion par le proxy de base de données PAM : hôte `<sous-domaine>.postgres.<domaine>`,
+  port 5432, utilisateur `<identifiant>#<sous-domaine>@[<compte cible>@]<adresse>[#<réseau>]`
+  (format du SDK), mot de passe = jeton MFA caching de base de données (`DPA-DB`). TLS vérifié
+  avec les autorités du système (option « sans vérification » dans les paramètres).
+- Moteur : `internal/pg` (pgx). Une réserve de connexions par base pour l'explorateur et les
+  éditeurs de données ; une connexion dédiée par console SQL (état de session, transactions).
+  Les valeurs circulent en texte, comme psql les affiche.
+- Explorateur arborescent : bases → schémas → tables, vues, vues matérialisées, séquences,
+  fonctions, types → colonnes, clés, index, clés étrangères, déclencheurs ; rôles. Menus
+  contextuels d'administration (créer, renommer, supprimer, propriétaire, commentaire, colonnes,
+  index, rôles…) : le SQL généré est affiché avant exécution, avec la possibilité de l'ouvrir
+  dans une console. DDL de chaque objet.
+- Consoles SQL : éditeur CodeMirror avec coloration et complétion selon le schéma, exécution
+  de l'instruction courante, de la sélection ou du script, EXPLAIN, annulation, résultats en
+  grille, sortie (notices, durées), auto-commit ou transactions manuelles (Commit / Rollback).
+- Éditeur de données : filtre WHERE, tri, pagination, édition des cellules, ajout, duplication
+  et suppression de lignes, aperçu puis validation des modifications en une transaction
+  (lignes identifiées par la clé primaire, ou `ctid` sans clé).
+- Client CLI : `psql` dans un onglet terminal (menu contextuel « Console psql » ou bouton de
+  l'onglet), le jeton passant par `PGPASSWORD`. psql 16 ou plus récent pour le TLS vérifié
+  (`PGSSLROOTCERT=system`).
+- Développement sans proxy PAM : `go run ./tools/devpg` lance un PostgreSQL local avec des
+  données d'exemple, puis `PAM_DB_DEV="host=127.0.0.1 port=55432 user=postgres
+  password=postgres dbname=shop"` ouvre directement un onglet base de données sur ce serveur
+  (sans connexion PAM). `PAM_DB_DEV_AUTOPILOT=1` y ajoute un parcours automatique (arbre,
+  données, console, rôle, DDL) dont les étapes s'affichent sur la sortie standard.
+
 ## Prérequis
 
 | Outil | Version |
@@ -323,7 +355,7 @@ d'outils apparaît alors en approchant le pointeur du bord supérieur.
 
 Paramètres → Général → Diagnostic, désactivé par défaut :
 
-- **Activer les journaux de diagnostic** : trace du RDP intégré (`rdp-trace.log` : canaux et
+- **Activer les journaux de diagnostic** : étapes des connexions PostgreSQL (`db-trace.log`), trace du RDP intégré (`rdp-trace.log` : canaux et
   capacités négociés, statistiques de mise à jour toutes les 3 s, envois clavier) et ouvertures
   SFTP (`sftp.log`, avec la sortie détaillée de `ssh -v`), dans le dossier de données ;
 - **Ouvrir le dossier**, **Effacer les journaux** ;

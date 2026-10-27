@@ -336,3 +336,22 @@ func TestGatewayStyleAuth(t *testing.T) {
 	t.Run("sftp-openssh", func(t *testing.T) { testSFTP(t, EngineOpenSSH) })
 	t.Run("terminal-openssh", func(t *testing.T) { testEmbeddedSession(t, EngineOpenSSH) })
 }
+
+// Programs other than ssh (psql) run in the same pseudo-terminal sessions,
+// their secrets passed through the environment.
+func TestCommandSession(t *testing.T) {
+	rec := &recorder{closed: make(chan string, 1)}
+	m := NewManager(t.TempDir(), rec)
+	err := m.Open("cli", Params{Command: &Command{Path: "sh", Args: []string{"-c", "echo hello $PAM_TEST"}, Env: []string{"PAM_TEST=world"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rec.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("program did not end")
+	}
+	if !strings.Contains(rec.output(), "hello world") {
+		t.Fatalf("output %q", rec.output())
+	}
+}

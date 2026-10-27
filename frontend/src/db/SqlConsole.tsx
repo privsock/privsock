@@ -1,0 +1,413 @@
+import { MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Database, ListTree, Loader2, Play, PlayCircle, Square, Undo2 } from 'lucide-react';
+import type { EditorView } from '@codemirror/view';
+import { errorMessage } from '../api';
+import { useAsk } from '../components/Ask';
+import { useToast } from '../components/Toasts';
+import { t } from '../i18n';
+import { dbapi, QueryResult } from './dbapi';
+import type { EditorCommands } from './console-editor';
+import type { Completion } from './dbapi';
+
+// CodeMirror is loaded on demand (own chunk).
+type CM = typeof import('./console-editor');
+import HistoryButton, { HistoryEntry } from './console-history';
+import ConsoleResults, { defaultTab, fmtMs, OutputEntry, RunResult, setMessage } from './console-results';
+import { charPosToOffset, splitStatements, Statement, statementAt } from './console-split';
+import { isolateKeys } from './grid-keys';
+import './console.css';
+
+export interface SqlConsoleProps {
+  tabId: string;
+  /** Identifies the console's own connection (session state, transactions). */
+  consoleId: string;
+  /** Database the console runs in, and the databases it can switch to. */
+  db: string;
+  databases: string[];
+  onDbChange: (db: string) => void;
+  /** Text put in the editor when the console opens (e.g. a generated SELECT). */
+  initialSql?: string;
+  active: boolean;
+}
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+const SHIFT = MOD === '⌘' ? '⇧' : 'Shift+';
+
+let outputId = 1;
+
+/** Table of a simple SELECT, for "Copy as INSERT". */
+function guessTable(sql: string): string | undefined {
+  const m = /^\s*select\b[\s\S]*?\bfrom\s+((?:"(?:[^"]|"")+"|[\w$]+)(?:\.(?:"(?:[^"]|"")+"|[\w$]+))?)/i.exec(sql);
+  return m ? m[1] : undefined;
+}
+
+const firstLine = (s: string) => {
+  const l = s.trim().split('\n')[0];
+  return l.length > 160 ? l.slice(0, 160) + '…' : l;
+};
+
+export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange, initialSql, active }: SqlConsoleProps) {
+  const toast = useToast();
+  const ask = useAsk();
+  const host = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const [split, setSplit] = useState(45);
+  const [running, setRunning] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [lastMs, setLastMs] = useState<number | null>(null);
+  const [result, setResult] = useState<RunResult | null>(null);
+  const [tab, setTab] = useState('output');
+  const [output, setOutput] = useState<OutputEntry[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [autoCommit, setAuto] = useState(true);
+  const [txStatus, setTx] = useState<QueryResult['txStatus']>('');
+  const [analyze, setAnalyze] = useState(false);
+  const [txBusy, setTxBusy] = useState(false);
+  const runningRef = useRef(false);
+
+  const log = useCallback((entries: Omit<OutputEntry, 'id' | 'time'>[]) => {
+    const time = new Date();
+    setOutput((o) => [...o, ...entries.map((e) => ({ ...e, id: outputId++, time }))].slice(-2000));
+  }, []);
+
+  // ------------------------------------------------------------ editor
+  const cmds = useRef<EditorCommands>({ run: () => {}, runAll: () => {}, explain: () => {} });
+  const cm = useRef<CM | null>(null);
+  const completion = useRef<Completion | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  useEffect(() => {
+    let alive = true;
+    let v: EditorView | null = null;
+    import('./console-editor')
+      .then((m) => {
+        if (!alive || !host.current) return;
+        cm.current = m;
+        v = m.createEditor(host.current, initialSql || '', cmds);
+        view.current = v;
+        if (initialSql) v.dispatch({ selection: { anchor: v.state.doc.length } });
+        if (completion.current) m.setCompletion(v, completion.current);
+        if (activeRef.current) v.focus();
+      })
+      .catch((e) => toast('error', t('Chargement de l’éditeur impossible'), errorMessage(e)));
+    return () => {
+      alive = false;
+      v?.destroy();
+      view.current = null;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(
+    () => () => {
+      dbapi.closeConsole(tabId, consoleId).catch(() => {});
+    },
+    [tabId, consoleId],
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    const id = requestAnimationFrame(() => view.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [active]);
+
+  // Completion metadata of the current database.
+  useEffect(() => {
+    let alive = true;
+    dbapi
+      .completion(tabId, db)
+      .then((c) => {
+        if (!alive) return;
+        completion.current = c;
+        if (view.current && cm.current) cm.current.setCompletion(view.current, c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tabId, db]);
+
+  // Elapsed time while running.
+  useEffect(() => {
+    if (!running) return;
+    const start = performance.now();
+    setElapsed(0);
+    const id = setInterval(() => setElapsed(performance.now() - start), 100);
+    return () => clearInterval(id);
+  }, [running]);
+
+  // ------------------------------------------------------------ execution
+  const execute = async (text: string, base: number, opts: { prefix?: string; statements?: Statement[]; historyText?: string } = {}) => {
+    const v = view.current;
+    const m = cm.current;
+    if (!v || !m || runningRef.current) return;
+    if (!text.trim()) {
+      toast('info', t('Aucune requête à exécuter'));
+      return;
+    }
+    const prefix = opts.prefix || '';
+    const sqlText = prefix + text;
+    runningRef.current = true;
+    setRunning(true);
+    v.dispatch({ effects: [m.setErrorMark.of(null), m.setExecMark.of({ from: base, to: base + text.length })] });
+    const t0 = performance.now();
+    let r: QueryResult;
+    try {
+      r = await dbapi.query(tabId, consoleId, db, sqlText);
+    } catch (e) {
+      r = { sets: [], notices: [], txStatus, error: { message: errorMessage(e), detail: '', hint: '', code: '', position: 0 } };
+    }
+    const ms = performance.now() - t0;
+    runningRef.current = false;
+    setRunning(false);
+    setLastMs(ms);
+    const sets = r.sets || [];
+
+    // Error position: 1-based character position in the executed text.
+    let errorOffset = -1;
+    if (r.error && r.error.position > 0) {
+      const off = charPosToOffset(sqlText, r.error.position) - prefix.length;
+      if (off >= 0 && off <= text.length) errorOffset = base + off;
+    }
+    const run: RunResult = { id: outputId++, sets, error: r.error, errorOffset, table: guessTable(text) };
+    setResult(run);
+    setTab(defaultTab(run));
+    if (r.txStatus) setTx(r.txStatus);
+    if (view.current) {
+      view.current.dispatch({ effects: m.setExecMark.of(null) });
+      if (errorOffset >= 0) m.markError(view.current, errorOffset);
+    }
+
+    // Output: statements, notices, error.
+    const stmts = opts.statements;
+    const entries: Omit<OutputEntry, 'id' | 'time'>[] = [];
+    sets.forEach((s, i) => {
+      const stmtSql = stmts && stmts.length >= sets.length ? stmts[i]?.text : sets.length === 1 ? prefix + text : undefined;
+      const rows = (s.columns?.length || 0) > 0 ? t('{n} lignes', { n: s.rows?.length || 0 }) + (s.truncated ? '+' : '') : t('{n} lignes affectées', { n: s.rowsAffected });
+      entries.push({ kind: 'stmt', text: stmtSql ? firstLine(stmtSql) : s.command, sql: stmtSql, summary: `${s.command} · ${rows} · ${fmtMs(s.durationMs)}` });
+    });
+    for (const n of r.notices || []) entries.push({ kind: 'notice', text: n });
+    if (r.error) {
+      const failed = stmts && stmts[sets.length] ? stmts[sets.length].text : !stmts ? sqlText : undefined;
+      entries.push({ kind: 'error', text: `${r.error.code ? `[${r.error.code}] ` : ''}${r.error.message}`, sql: failed, summary: failed ? firstLine(failed) : undefined });
+    }
+    if (sets.length > 1 || (!sets.length && !r.error)) entries.push({ kind: 'info', text: t('Terminé en {d}', { d: fmtMs(ms) }) });
+    log(entries);
+
+    const hist = (opts.historyText ?? text).trim();
+    setHistory((h) => [{ sql: hist, time: new Date(), db, ok: !r.error, durationMs: ms }, ...h.filter((x) => x.sql !== hist)].slice(0, 300));
+  };
+
+  /** Selection, or the statement under the cursor. */
+  const current = (): { text: string; base: number } | null => {
+    const v = view.current;
+    if (!v) return null;
+    const sel = v.state.selection.main;
+    if (!sel.empty) return { text: v.state.sliceDoc(sel.from, sel.to), base: sel.from };
+    const st = statementAt(splitStatements(v.state.doc.toString()), sel.head);
+    return st ? { text: st.text, base: st.from } : null;
+  };
+
+  const runCurrent = () => {
+    const c = current();
+    if (!c) return toast('info', t('Aucune requête à exécuter'));
+    const stmts = splitStatements(c.text);
+    execute(c.text, c.base, { statements: stmts.length > 1 ? stmts : undefined });
+  };
+
+  const runAll = () => {
+    const v = view.current;
+    if (!v) return;
+    const text = v.state.doc.toString();
+    execute(text, 0, { statements: splitStatements(text) });
+  };
+
+  const explain = async () => {
+    const c = current();
+    if (!c || !c.text.trim()) return toast('info', t('Aucune requête à exécuter'));
+    // Only the first statement: EXPLAIN takes one.
+    const st = splitStatements(c.text)[0];
+    const text = st ? st.text : c.text;
+    const base = st ? c.base + st.from : c.base;
+    if (analyze && /^\s*(insert|update|delete|merge|create|drop|alter|truncate)\b/i.test(text)) {
+      const ok = await ask.confirm({
+        title: t('EXPLAIN ANALYZE'),
+        message: t('EXPLAIN ANALYZE exécute réellement l’instruction, qui modifiera les données. Continuer ?'),
+        confirmLabel: t('Exécuter'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    execute(text, base, { prefix: analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ', historyText: (analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ') + text });
+  };
+
+  cmds.current = { run: runCurrent, runAll, explain };
+
+  const cancel = async () => {
+    try {
+      await dbapi.cancel(tabId, consoleId);
+      log([{ kind: 'info', text: t('Annulation demandée') }]);
+    } catch (e) {
+      toast('error', t('Annulation de la requête impossible'), errorMessage(e));
+    }
+  };
+
+  // ------------------------------------------------------------ transactions
+  const changeMode = async (auto: boolean) => {
+    if (auto === autoCommit) return;
+    try {
+      await dbapi.setAutoCommit(tabId, consoleId, auto);
+      setAuto(auto);
+      setTx(auto ? '' : 'idle');
+      log([{ kind: 'info', text: auto ? t('Mode auto-commit') : t('Mode transaction manuelle') }]);
+    } catch (e) {
+      toast('error', t('Changement de mode impossible'), errorMessage(e));
+    }
+  };
+
+  const endTx = async (commit: boolean) => {
+    setTxBusy(true);
+    try {
+      const r = commit ? await dbapi.commit(tabId, consoleId) : await dbapi.rollback(tabId, consoleId);
+      if (r.txStatus) setTx(r.txStatus);
+      if (r.error) {
+        log([{ kind: 'error', text: r.error.message }]);
+        toast('error', commit ? t('Commit impossible') : t('Rollback impossible'), r.error.message);
+      } else {
+        log([{ kind: 'stmt', text: commit ? 'COMMIT' : 'ROLLBACK', summary: r.sets?.[0] ? setMessage(r.sets[0]) : undefined }]);
+      }
+    } catch (e) {
+      toast('error', commit ? t('Commit impossible') : t('Rollback impossible'), errorMessage(e));
+    } finally {
+      setTxBusy(false);
+    }
+  };
+
+  // ------------------------------------------------------------ editor helpers
+  const insertSql = (sqlText: string) => {
+    const v = view.current;
+    if (!v) return;
+    const sel = v.state.selection.main;
+    const before = sel.from > 0 && v.state.sliceDoc(sel.from - 1, sel.from) !== '\n' ? '\n' : '';
+    const ins = before + sqlText;
+    v.dispatch({ changes: { from: sel.from, to: sel.to, insert: ins }, selection: { anchor: sel.from + ins.length }, scrollIntoView: true });
+    v.focus();
+  };
+
+  const gotoError = () => {
+    if (view.current && cm.current && result && result.errorOffset >= 0) {
+      cm.current.markError(view.current, result.errorOffset);
+      view.current.focus();
+    }
+  };
+
+  const startSplit = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    const box = body.current?.getBoundingClientRect();
+    if (!box) return;
+    document.body.classList.add('resizing-row');
+    const move = (ev: MouseEvent) => setSplit(Math.min(85, Math.max(12, ((ev.clientY - box.top) / box.height) * 100)));
+    const up = () => {
+      document.body.classList.remove('resizing-row');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  const dbs = databases.includes(db) ? databases : [db, ...databases];
+  const inTx = txStatus === 'transaction' || txStatus === 'failed';
+
+  return (
+    <div className="dbc" onKeyDown={isolateKeys}>
+      <div className="dbc-toolbar">
+        <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('Exécuter la sélection ou l’instruction courante') + ' (' + MOD + '↵)'}>
+          <Play size={13} />
+          {t('Exécuter')}
+        </button>
+        <button className="btn small" onClick={runAll} disabled={running} title={t('Exécuter tout le script') + ' (' + SHIFT + MOD + '↵)'}>
+          <PlayCircle size={13} />
+          {t('Script')}
+        </button>
+        <button className="btn small" onClick={explain} disabled={running} title={t('Plan d’exécution de l’instruction courante') + ' (Alt+' + SHIFT + 'E)'}>
+          <ListTree size={13} />
+          {t('Expliquer')}
+        </button>
+        <label className="dbc-check" title={t('EXPLAIN ANALYZE exécute réellement l’instruction')}>
+          <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
+          ANALYZE
+        </label>
+        {running && (
+          <button className="btn small dbc-cancel" onClick={cancel} title={t('Annuler la requête')}>
+            <Square size={11} />
+            {t('Annuler')}
+          </button>
+        )}
+        <span className="dbc-sep" />
+        <div className="segmented dbc-seg">
+          <button className={autoCommit ? 'on' : ''} onClick={() => changeMode(true)} disabled={inTx || running} title={inTx ? t('Validez ou annulez d’abord la transaction en cours') : undefined}>
+            {t('Auto-commit')}
+          </button>
+          <button className={!autoCommit ? 'on' : ''} onClick={() => changeMode(false)} disabled={running}>
+            {t('Manuel')}
+          </button>
+        </div>
+        {!autoCommit && (
+          <>
+            <button className="btn small" onClick={() => endTx(true)} disabled={txBusy || running || !inTx} title="COMMIT">
+              <Check size={13} />
+              {t('Commit')}
+            </button>
+            <button className="btn small" onClick={() => endTx(false)} disabled={txBusy || running || !inTx} title="ROLLBACK">
+              <Undo2 size={13} />
+              {t('Rollback')}
+            </button>
+            {txStatus === 'transaction' && <span className="dbc-badge warn">{t('Transaction ouverte')}</span>}
+            {txStatus === 'failed' && <span className="dbc-badge danger">{t('Transaction en échec')}</span>}
+          </>
+        )}
+        <span className="spacer" />
+        <span className="dbc-time">
+          {running ? (
+            <>
+              <Loader2 size={12} className="spin" />
+              {fmtMs(elapsed)}
+            </>
+          ) : lastMs !== null ? (
+            fmtMs(lastMs)
+          ) : null}
+        </span>
+        <HistoryButton entries={history} onPick={insertSql} />
+        <label className="dbc-db" title={t('Base de données')}>
+          <Database size={13} />
+          <select value={db} onChange={(e) => onDbChange(e.target.value)} disabled={running || inTx}>
+            {dbs.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="dbc-body" ref={body}>
+        <div className="dbc-editor" style={{ height: `${split}%` }} ref={host} />
+        <div className="dbc-hsplit" onMouseDown={startSplit} />
+        <div className="dbc-bottom">
+          <ConsoleResults
+            result={result}
+            output={output}
+            tab={tab}
+            onTab={setTab}
+            running={running}
+            elapsed={elapsed}
+            onGotoError={gotoError}
+            onClearOutput={() => setOutput([])}
+            onOpenSql={insertSql}
+            emptyHint={t('{run} exécute l’instruction courante, {all} tout le script', { run: `${MOD}↵`, all: `${SHIFT}${MOD}↵` })}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

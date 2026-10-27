@@ -54,9 +54,13 @@ interface Props {
   active: boolean;
   settings: Settings;
   onStatus: (tabId: string, status: Status) => void;
+  /** Starts another program than ssh (psql); defaults to the SSH session. */
+  start?: (cols: number, rows: number) => Promise<unknown>;
+  /** Text of the connection overlay. */
+  connectingText?: string;
 }
 
-export default function TerminalTab({ tabId, connectionId, title, active, settings, onStatus }: Props) {
+export default function TerminalTab({ tabId, connectionId, title, active, settings, onStatus, start, connectingText }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -126,8 +130,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     update('connecting');
     if (attempt > 0) xt.write(`\r\n\x1b[36m${t('Reconnexion…')}\x1b[0m\r\n`);
     fit.current?.fit();
-    api
-      .sshStart(tabId, connectionId, xt.cols, xt.rows)
+    (start ? start(xt.cols, xt.rows) : api.sshStart(tabId, connectionId, xt.cols, xt.rows))
       .then(() => {
         update('connected');
         xt.focus();
@@ -154,7 +157,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
             <div>
               <strong>{t('Connexion à {name}', { name: title })}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> {t('Récupération de la clé SSH MFA caching PAM…')}
+                <ShieldCheck size={13} /> {connectingText || t('Récupération de la clé SSH MFA caching PAM…')}
               </p>
             </div>
           </div>

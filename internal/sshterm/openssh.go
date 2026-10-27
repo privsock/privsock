@@ -36,7 +36,9 @@ func (s *opensshSession) close() {
 			_ = s.cmd.Process.Kill()
 		}
 		_ = s.pty.Close()
-		_ = os.Remove(s.keyPath)
+		if s.keyPath != "" {
+			_ = os.Remove(s.keyPath)
+		}
 	})
 }
 
@@ -75,6 +77,59 @@ func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
 	return append(commonOpenSSHArgs(keyPath, knownHosts, port), "-t", user+"@"+host)
 }
 
+// openCommand runs p.Command in a pseudo-terminal (e.g. the psql client).
+func (m *Manager) openCommand(id string, p Params) (backend, error) {
+	resolved, err := exec.LookPath(p.Command.Path)
+	if err != nil {
+		return nil, i18n.Errorf("programme introuvable (%s) : installez-le ou indiquez son chemin dans les paramètres", p.Command.Path)
+	}
+	pt, err := pty.New()
+	if err != nil {
+		return nil, i18n.Errorf("création du pseudo-terminal impossible : %w", err)
+	}
+	_ = pt.Resize(p.Cols, p.Rows)
+	cmd := pt.Command(resolved, p.Command.Args...)
+	cmd.Env = append(append(os.Environ(), "TERM=xterm-256color"), p.Command.Env...)
+	if err := cmd.Start(); err != nil {
+		pt.Close()
+		return nil, i18n.Errorf("lancement de %s impossible : %w", p.Command.Path, err)
+	}
+	s := &opensshSession{pty: pt, cmd: cmd}
+	m.watch(id, pt, cmd, "")
+	return s, nil
+}
+
+// watch pumps the output of a pseudo-terminal program and reports its end.
+// sshExit names the program for the exit code 255 of ssh ("" otherwise).
+func (m *Manager) watch(id string, pt pty.Pty, cmd *pty.Cmd, sshExit string) {
+	pumped := make(chan struct{})
+	go func() {
+		m.pump(id, pt)
+		close(pumped)
+	}()
+	go func() {
+		err := cmd.Wait()
+		// Let the last output (typically the program's error message) reach
+		// the UI before reporting the end of the session.
+		select {
+		case <-pumped:
+		case <-time.After(500 * time.Millisecond):
+		}
+		reason := i18n.T("Session terminée")
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if exitErr.ExitCode() == 255 && sshExit != "" {
+				reason = i18n.T("Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus")
+			} else {
+				reason = i18n.Tf("Session terminée (code %d)", exitErr.ExitCode())
+			}
+		} else if err != nil {
+			reason = i18n.Tf("Session interrompue : %s", err.Error())
+		}
+		m.finished(id, reason)
+	}()
+}
+
 func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	sshPath := p.SSHPath
 	if sshPath == "" {
@@ -102,31 +157,6 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 		return nil, i18n.Errorf("lancement de ssh impossible : %w", err)
 	}
 	s := &opensshSession{pty: pt, cmd: cmd, keyPath: keyPath}
-	pumped := make(chan struct{})
-	go func() {
-		m.pump(id, pt)
-		close(pumped)
-	}()
-	go func() {
-		err := cmd.Wait()
-		// Let the last output (typically ssh's error message) reach the UI
-		// before reporting the end of the session.
-		select {
-		case <-pumped:
-		case <-time.After(500 * time.Millisecond):
-		}
-		reason := i18n.T("Session terminée")
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if exitErr.ExitCode() == 255 {
-				reason = i18n.T("Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus")
-			} else {
-				reason = i18n.Tf("Session terminée (code %d)", exitErr.ExitCode())
-			}
-		} else if err != nil {
-			reason = i18n.Tf("Session interrompue : %s", err.Error())
-		}
-		m.finished(id, reason)
-	}()
+	m.watch(id, pt, cmd, "ssh")
 	return s, nil
 }

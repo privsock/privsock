@@ -53,6 +53,12 @@ type Settings struct {
 	TerminalFontSize int    `json:"terminalFontSize"`
 	TerminalFont     string `json:"terminalFont"`
 
+	// Databases (PostgreSQL through the PAM database proxy)
+	DBDefaultDatabase string `json:"dbDefaultDatabase"` // database opened first ("postgres")
+	DBSSLMode         string `json:"dbSslMode"`         // "verify-full" or "require"
+	DBMaxRows         int    `json:"dbMaxRows"`         // rows kept per result set in consoles
+	PsqlPath          string `json:"psqlPath"`          // psql client of the CLI tabs
+
 	// Diagnostic logs (RDP trace, SFTP starts), off by default.
 	Diagnostics bool `json:"diagnostics"`
 
@@ -144,6 +150,10 @@ func DefaultSettings() Settings {
 		RDPClipboard:         true,
 		RDPDropFolder:        true,
 		RDPKeyboard:          "scancode",
+		DBDefaultDatabase:    "postgres",
+		DBSSLMode:            "verify-full",
+		DBMaxRows:            500,
+		PsqlPath:             "psql",
 		SSHMode:              "embedded",
 		SSHEngine:            "openssh",
 		SSHPath:              "ssh",

@@ -256,6 +256,8 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 			return "rdp"
 		case strings.Contains(c, "ssh"):
 			return "ssh"
+		case strings.Contains(c, "postgres") || c == "pg" || c == "psql":
+			return "postgres"
 		}
 	}
 	hint := strings.ToLower(a.PlatformType + " " + a.OsType + " " + a.PlatformID + " " + a.AssetType)
@@ -264,8 +266,19 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 		return "rdp"
 	case strings.Contains(hint, "unix") || strings.Contains(hint, "linux") || strings.Contains(hint, "ssh"):
 		return "ssh"
+	case strings.Contains(hint, "postgres"):
+		return "postgres"
 	}
 	return ""
+}
+
+// MFACachingDBPassword returns an MFA caching (short-lived) password for the
+// database proxy.
+func (c *Client) MFACachingDBPassword() (string, error) {
+	if _, err := c.currentToken(); err != nil {
+		return "", err
+	}
+	return c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-DB"})
 }
 
 // MFACachingPassword returns an MFA caching (short-lived) password for RDP.

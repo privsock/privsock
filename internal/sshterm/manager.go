@@ -36,6 +36,15 @@ type Params struct {
 	User       string
 	PrivateKey []byte
 	Cols, Rows int
+	// Command runs another terminal program instead of ssh (e.g. psql).
+	Command *Command
+}
+
+// Command is a program run in a pseudo-terminal.
+type Command struct {
+	Path string // looked up in the PATH
+	Args []string
+	Env  []string // added to the environment (secrets: never on the command line)
 }
 
 // backend is one running session, whatever the engine.
@@ -87,7 +96,9 @@ func (m *Manager) Open(id string, p Params) error {
 
 	var b backend
 	var err error
-	if p.Engine == EngineNative {
+	if p.Command != nil {
+		b, err = m.openCommand(id, p)
+	} else if p.Engine == EngineNative {
 		b, err = m.openNative(id, p)
 	} else {
 		b, err = m.openOpenSSH(id, p)

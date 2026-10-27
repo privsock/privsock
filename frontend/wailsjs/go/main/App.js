@@ -42,6 +42,86 @@ export function CreateDiagnosticReport() {
   return window['go']['main']['App']['CreateDiagnosticReport']();
 }
 
+export function DBApplyChanges(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['DBApplyChanges'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function DBBuildSQL(arg1, arg2) {
+  return window['go']['main']['App']['DBBuildSQL'](arg1, arg2);
+}
+
+export function DBCancel(arg1, arg2) {
+  return window['go']['main']['App']['DBCancel'](arg1, arg2);
+}
+
+export function DBClose(arg1) {
+  return window['go']['main']['App']['DBClose'](arg1);
+}
+
+export function DBCloseConsole(arg1, arg2) {
+  return window['go']['main']['App']['DBCloseConsole'](arg1, arg2);
+}
+
+export function DBCommit(arg1, arg2) {
+  return window['go']['main']['App']['DBCommit'](arg1, arg2);
+}
+
+export function DBCompletion(arg1, arg2) {
+  return window['go']['main']['App']['DBCompletion'](arg1, arg2);
+}
+
+export function DBDDL(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['DBDDL'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function DBDatabases(arg1) {
+  return window['go']['main']['App']['DBDatabases'](arg1);
+}
+
+export function DBExec(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DBExec'](arg1, arg2, arg3);
+}
+
+export function DBObjects(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DBObjects'](arg1, arg2, arg3);
+}
+
+export function DBOpen(arg1, arg2) {
+  return window['go']['main']['App']['DBOpen'](arg1, arg2);
+}
+
+export function DBPsqlStart(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['DBPsqlStart'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function DBQuery(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DBQuery'](arg1, arg2, arg3, arg4);
+}
+
+export function DBRoles(arg1) {
+  return window['go']['main']['App']['DBRoles'](arg1);
+}
+
+export function DBRollback(arg1, arg2) {
+  return window['go']['main']['App']['DBRollback'](arg1, arg2);
+}
+
+export function DBSchemas(arg1, arg2) {
+  return window['go']['main']['App']['DBSchemas'](arg1, arg2);
+}
+
+export function DBSetAutoCommit(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DBSetAutoCommit'](arg1, arg2, arg3);
+}
+
+export function DBTableData(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['DBTableData'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function DBTableDetails(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DBTableDetails'](arg1, arg2, arg3, arg4);
+}
+
 export function DeleteEntry(arg1) {
   return window['go']['main']['App']['DeleteEntry'](arg1);
 }
@@ -180,6 +260,10 @@ export function SaveMFASSHKey() {
 
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
+}
+
+export function SaveTextFile(arg1, arg2) {
+  return window['go']['main']['App']['SaveTextFile'](arg1, arg2);
 }
 
 export function ToggleFavorite(arg1) {

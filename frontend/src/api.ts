@@ -3,7 +3,7 @@ import * as Go from '../wailsjs/go/main/App';
 import * as ViewerGo from '../wailsjs/go/main/Viewer';
 import { ClipboardGetText, ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
 
-export type Protocol = 'rdp' | 'ssh';
+export type Protocol = 'rdp' | 'ssh' | 'postgres';
 
 export interface Connection {
   id: string;
@@ -71,6 +71,10 @@ export interface Settings {
   terminalFontSize: number;
   terminalFont: string;
   diagnostics: boolean;
+  dbDefaultDatabase: string;
+  dbSslMode: string;
+  dbMaxRows: number;
+  psqlPath: string;
   language: string;
   theme: 'dark' | 'light';
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
@@ -87,6 +91,8 @@ export interface AppState {
   freerdp: string;
   freerdpError: string;
   language: string;
+  dbDev?: boolean;
+  dbDevAutopilot?: boolean;
   rdpEmbedded: boolean;
   benchUrl?: string;
 }
@@ -109,7 +115,7 @@ export interface AuthStep {
 }
 
 export interface ConnectResult {
-  action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded';
+  action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db';
   url: string;
   sessionId: string;
   name: string;

@@ -11,12 +11,13 @@ import {
   SquareTerminal,
   Star,
   X,
+  Database as DatabaseIcon,
 } from 'lucide-react';
 import { api } from '../api';
 import type { AppState, Connection, ExternalSession } from '../api';
 import type { FolderNode } from '../tree';
 import { folderConnections } from '../tree';
-import { accessLabel, ProtocolIcon, protocolLabel } from './icons';
+import { accessLabel, defaultPort, ProtocolIcon, protocolLabel } from './icons';
 import { locale, t } from '../i18n';
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
   selectedConn: Connection | null;
   selectedFolder: FolderNode | null;
   sessions: ExternalSession[];
-  sshTabs: { kind: 'ssh' | 'rdp' | 'sftp'; tabId: string; connectionId: string; title: string; status: string; detached?: boolean }[];
+  sshTabs: { kind: 'ssh' | 'rdp' | 'sftp' | 'db' | 'psql'; tabId: string; connectionId: string; title: string; status: string; detached?: boolean }[];
   connecting: Set<string>;
   onConnect: (c: Connection) => void;
   onSftp: (c: Connection) => void;
@@ -98,7 +99,7 @@ export default function Dashboard(p: Props) {
             )}
             <span className="session-name">{tab.title}</span>
             <span className={`badge status-${tab.status}`}>{statusLabel(tab.status)}</span>
-            <span className="muted">{tab.kind === 'rdp' ? (tab.detached ? t('Bureau à distance (fenêtre détachée)') : t('Bureau à distance intégré')) : tab.kind === 'sftp' ? t('Transfert de fichiers') : t('Terminal intégré')}</span>
+            <span className="muted">{tab.kind === 'rdp' ? (tab.detached ? t('Bureau à distance (fenêtre détachée)') : t('Bureau à distance intégré')) : tab.kind === 'sftp' ? t('Transfert de fichiers') : tab.kind === 'db' ? t('Base de données') : tab.kind === 'psql' ? t('psql (ligne de commande)') : t('Terminal intégré')}</span>
             <button className="btn small ghost" onClick={() => p.onFocusTab(tab.tabId)}>{t('Afficher')}</button>
             <button className="icon-btn small" title={t('Fermer')} onClick={() => p.onCloseTab(tab.tabId)}><X size={14} /></button>
           </div>
@@ -162,7 +163,7 @@ export default function Dashboard(p: Props) {
             <h3>{t('Général')}</h3>
             <Prop label={t('Nom')} value={c.name} />
             <Prop label={t('Hôte')} value={c.address} mono />
-            <Prop label={t('Port')} value={c.port || t('{port} (défaut)', { port: c.protocol === 'rdp' ? 3389 : 22 })} />
+            <Prop label={t('Port')} value={c.port || t('{port} (défaut)', { port: defaultPort(c.protocol) })} />
             <Prop label={t('Protocole')} value={protocolLabel(c.protocol)} />
             {c.description && <Prop label={t('Description')} value={c.description} />}
           </section>
@@ -171,7 +172,7 @@ export default function Dashboard(p: Props) {
             <Prop label={t('Compte cible')} value={c.targetUser || (c.accessMethod === 'zsp' ? t('Compte éphémère (ZSP)') : '')} mono />
             <Prop label={t('Domaine')} value={c.domain} />
             <Prop label={t("Méthode d'accès")} value={accessLabel(c)} />
-            <Prop label={t('Authentification')} value={c.protocol === 'rdp' ? t('Mot de passe MFA caching PAM') : t('Clé SSH MFA caching PAM')} />
+            <Prop label={t('Authentification')} value={c.protocol === 'rdp' ? t('Mot de passe MFA caching PAM') : c.protocol === 'postgres' ? t('Jeton MFA caching de base de données') : t('Clé SSH MFA caching PAM')} />
           </section>
           <section className="card">
             <h3>PAM</h3>
@@ -196,7 +197,7 @@ export default function Dashboard(p: Props) {
             <h2>{f.name}</h2>
             <div className="muted">
               {list.length > 1 ? t('{n} entrées', { n: list.length }) : t('{n} entrée', { n: list.length })} · {list.filter((x) => x.protocol === 'rdp').length} RDP ·{' '}
-              {list.filter((x) => x.protocol === 'ssh').length} SSH
+              {list.filter((x) => x.protocol === 'ssh').length} SSH · {list.filter((x) => x.protocol === 'postgres').length} PostgreSQL
             </div>
           </div>
         </div>
@@ -227,6 +228,7 @@ export default function Dashboard(p: Props) {
       <div className="stats">
         <div className="stat"><Monitor size={18} /><strong>{p.connections.filter((x) => x.protocol === 'rdp').length}</strong><span>{t('Machines RDP')}</span></div>
         <div className="stat"><SquareTerminal size={18} /><strong>{p.connections.filter((x) => x.protocol === 'ssh').length}</strong><span>{t('Machines SSH')}</span></div>
+        <div className="stat"><DatabaseIcon size={18} /><strong>{p.connections.filter((x) => x.protocol === 'postgres').length}</strong><span>{t('Bases PostgreSQL')}</span></div>
         <div className="stat"><Star size={18} /><strong>{p.connections.filter((x) => x.favorite).length}</strong><span>{t('Favoris')}</span></div>
         <div className="stat"><Clock size={18} /><strong>{p.sessions.length + p.sshTabs.length}</strong><span>{t('Sessions actives')}</span></div>
       </div>

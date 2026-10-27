@@ -2,6 +2,7 @@ import { MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMe
 import {
   Clock,
   Copy,
+  Database as DatabaseIcon,
   FolderSync,
   KeyRound,
   LayoutDashboard,
@@ -39,6 +40,8 @@ import NavTree from './components/NavTree';
 import Dashboard from './components/Dashboard';
 import TerminalTab from './components/TerminalTab';
 import SftpTab from './sftp/SftpTab';
+import DbTab from './db/DbTab';
+import { dbapi } from './db/dbapi';
 import RdpTab from './rdp/RdpTab';
 import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
@@ -54,7 +57,8 @@ import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './t
 const TAB_DRAG = 'application/x-pam-tab';
 
 interface SessionTab {
-  kind: 'ssh' | 'rdp' | 'sftp';
+  kind: 'ssh' | 'rdp' | 'sftp' | 'db' | 'psql';
+  db?: string; // psql: database
   tabId: string;
   connectionId: string;
   title: string;
@@ -82,6 +86,8 @@ const emptyEntry = (folder = ''): Entry => ({
   networkName: '',
   description: '',
 });
+
+let autopilotStarted = false;
 
 export default function App() {
   const toast = useToast();
@@ -232,6 +238,9 @@ export default function App() {
           };
           setTabs((t) => [...(replaceTab ? t.filter((x) => x.tabId !== replaceTab) : t), tab]);
           setActiveTab(r.sessionId);
+        } else if (r.action === 'db') {
+          setTabs((t) => [...t, { kind: 'db', tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting' }]);
+          setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
           toast('success', t('Session RDP « {name} »', { name: c.name }), t('FreeRDP démarre avec le mot de passe MFA caching PAM.'));
         } else {
@@ -282,6 +291,13 @@ export default function App() {
     await api.deleteEntry(c.id);
     setConnections((list) => list.filter((x) => x.id !== c.id));
     if (selectedId === c.id) setSelectedId(null);
+  };
+
+  // psql (CLI) on a database of a PostgreSQL target, in a terminal tab.
+  const openPsql = (connectionId: string, db: string, name: string) => {
+    const tabId = `psql-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setTabs((t) => [...t, { kind: 'psql', tabId, connectionId, title: `${name} — psql (${db})`, status: 'connecting', db }]);
+    setActiveTab(tabId);
   };
 
   const closeTab = (tabId: string) => {
@@ -356,6 +372,9 @@ export default function App() {
       items: [
         { label: t('Ouvrir la session'), icon: <Play size={15} />, onClick: () => connect(c), shortcut: '↵' },
         ...(c.protocol === 'ssh' ? [{ label: t('Transfert de fichiers (SFTP)'), icon: <FolderSync size={15} />, onClick: () => openSftp(c) }] : []),
+        ...(c.protocol === 'postgres'
+          ? [{ label: t('Console psql'), icon: <SquareTerminal size={15} />, onClick: () => openPsql(c.id, settings?.dbDefaultDatabase || 'postgres', c.name) }]
+          : []),
         { separator: true, label: '' },
         { label: c.favorite ? t('Retirer des favoris') : t('Ajouter aux favoris'), icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
         { label: t("Copier l'adresse"), icon: <Copy size={15} />, onClick: () => api.copy(c.address) },
@@ -417,6 +436,19 @@ export default function App() {
   }
 
   setLanguage(state.language); // before the texts below are translated
+
+  if (state.dbDev) {
+    // Development mode: database tab on a local server (tools/devpg).
+    if (state.dbDevAutopilot && !autopilotStarted) {
+      autopilotStarted = true;
+      import('./db/devAutopilot').then((m) => m.runAutopilot());
+    }
+    return (
+      <div className="app" style={{ position: 'relative' }}>
+        <DbTab tabId="dev" connectionId="dev:local" title="dev" active onStatus={() => {}} onOpenPsql={() => {}} />
+      </div>
+    );
+  }
 
   if (state.benchUrl) {
     return <ViewerRoot bench info={{ sessionId: 'bench', url: state.benchUrl, title: t("Banc d'essai"), width: 1344, height: 800 }} />;
@@ -534,7 +566,7 @@ export default function App() {
                 onDragEnd={() => setTabDrop(null)}
               >
                 <span className={`tab-dot status-${t.status}`} />
-                {t.kind === 'rdp' ? <Monitor size={14} /> : t.kind === 'sftp' ? <FolderSync size={14} /> : <SquareTerminal size={14} />}
+                {t.kind === 'rdp' ? <Monitor size={14} /> : t.kind === 'sftp' ? <FolderSync size={14} /> : t.kind === 'db' ? <DatabaseIcon size={14} /> : <SquareTerminal size={14} />}
                 <span className="tab-title">{t.title}</span>
                 <button
                   className="tab-close"
@@ -604,6 +636,30 @@ export default function App() {
                   api.rdpClose(tab.tabId);
                   connect(c, tab.tabId);
                 }}
+              />
+            ))}
+            {tabs.filter((x) => x.kind === 'db').map((tab) => (
+              <DbTab
+                key={tab.tabId}
+                tabId={tab.tabId}
+                connectionId={tab.connectionId}
+                title={tab.title}
+                active={activeTab === tab.tabId}
+                onStatus={setTabStatus}
+                onOpenPsql={(db) => openPsql(tab.connectionId, db, tab.title)}
+              />
+            ))}
+            {tabs.filter((x) => x.kind === 'psql').map((tab) => (
+              <TerminalTab
+                key={tab.tabId}
+                tabId={tab.tabId}
+                connectionId={tab.connectionId}
+                title={tab.title}
+                active={activeTab === tab.tabId}
+                settings={settings}
+                onStatus={setTabStatus}
+                start={(cols, rows) => dbapi.psqlStart(tab.tabId, tab.connectionId, tab.db || '', cols, rows)}
+                connectingText={t('Jeton MFA caching de base de données, lancement de psql…')}
               />
             ))}
             {tabs.filter((t) => t.kind === 'sftp').map((t) => (

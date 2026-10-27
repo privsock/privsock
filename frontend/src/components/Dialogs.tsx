@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, FileArchive, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
+import { Check, Copy, Database as DatabaseIcon, Eye, EyeOff, FileArchive, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import { api, Connection, ConnectionInfo, Entry, errorMessage, Settings } from '../api';
 import { useToast } from './Toasts';
+import { defaultPort } from './icons';
 import { LANGUAGES, t } from '../i18n';
 import { resolutionMode } from '../rdp/resolution';
 
@@ -133,9 +134,13 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
           <p className="muted">
             {info.protocol === 'ssh'
               ? t('Utilisez ces paramètres avec votre client SSH et la clé SSH MFA caching.')
-              : t('Utilisez ces paramètres avec votre client RDP et le mot de passe MFA caching.')}
+              : info.protocol === 'postgres'
+                ? t('Utilisez ces paramètres avec votre client PostgreSQL ; le mot de passe est le jeton MFA caching de base de données.')
+                : t('Utilisez ces paramètres avec votre client RDP et le mot de passe MFA caching.')}
           </p>
-          {info.protocol === 'ssh' ? (
+          {info.protocol === 'postgres' ? (
+            <CopyField label={t('Proxy PostgreSQL PAM')} value={`${info.host}:${info.port}`} />
+          ) : info.protocol === 'ssh' ? (
             <CopyField label={t('Passerelle SSH PAM')} value={info.port ? `${info.host}:${info.port}` : info.host} />
           ) : (
             <>
@@ -185,6 +190,9 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
         <button className={e.protocol === 'ssh' ? 'on' : ''} onClick={() => set('protocol', 'ssh')}>
           <SquareTerminal size={16} /> SSH
         </button>
+        <button className={e.protocol === 'postgres' ? 'on' : ''} onClick={() => set('protocol', 'postgres')}>
+          <DatabaseIcon size={16} /> PostgreSQL
+        </button>
       </div>
       <div className="form-grid">
         <label className="field span2">
@@ -197,7 +205,7 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
         </label>
         <label className="field">
           <span>{t('Port')}</span>
-          <input type="number" value={e.port || ''} onChange={(x) => set('port', parseInt(x.target.value) || 0)} placeholder={e.protocol === 'rdp' ? '3389' : '22'} />
+          <input type="number" value={e.port || ''} onChange={(x) => set('port', parseInt(x.target.value) || 0)} placeholder={String(defaultPort(e.protocol))} />
         </label>
         <label className="field">
           <span>{t('Compte cible')} <em className="muted">{t('(vide = ZSP)')}</em></span>
@@ -228,7 +236,7 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
 
 // ------------------------------------------------------------------ settings
 
-type Tab = 'general' | 'rdp' | 'ssh' | 'about';
+type Tab = 'general' | 'rdp' | 'ssh' | 'db' | 'about';
 
 export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSaved }: { settings: Settings; version: string; rdpEmbedded: boolean; onClose: () => void; onSaved: (s: Settings) => void }) {
   const [s, setS] = useState<Settings>(settings);
@@ -296,6 +304,7 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               ['general', t('Général')],
               ['rdp', 'RDP / FreeRDP'],
               ['ssh', t('SSH / Terminal')],
+              ['db', t('Bases de données')],
               ['about', t('À propos')],
             ] as [Tab, string][]
           ).map(([k, l]) => (
@@ -568,6 +577,36 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <span>{t('Arguments FreeRDP supplémentaires')}</span>
                 <input className="mono" value={s.freerdpExtraArgs} onChange={(e) => set('freerdpExtraArgs', e.target.value)} placeholder="/sound /microphone /drive:home,/Users/moi" spellCheck={false} />
               </label>
+            </>
+          )}
+
+          {tab === 'db' && (
+            <>
+              <h4>PostgreSQL</h4>
+              <div className="form-grid">
+                <label className="field">
+                  <span>{t('Base ouverte par défaut')}</span>
+                  <input value={s.dbDefaultDatabase} onChange={(e) => set('dbDefaultDatabase', e.target.value)} placeholder="postgres" spellCheck={false} />
+                </label>
+                <label className="field">
+                  <span>{t('Lignes conservées par résultat')}</span>
+                  <input type="number" min={10} value={s.dbMaxRows} onChange={(e) => set('dbMaxRows', parseInt(e.target.value) || 500)} />
+                </label>
+              </div>
+              <div className="field">
+                <span>{t('Chiffrement de la connexion au proxy')}</span>
+                <div className="segmented">
+                  <button className={s.dbSslMode !== 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'verify-full')}>{t('TLS vérifié')}</button>
+                  <button className={s.dbSslMode === 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'require')}>{t('TLS sans vérification')}</button>
+                </div>
+              </div>
+              <p className="hint">{t('Le proxy de base de données PAM présente un certificat public, vérifié avec les autorités du système. « Sans vérification » ne sert qu’en cas de proxy à certificat privé.')}</p>
+              <h4>{t('Ligne de commande')}</h4>
+              <label className="field">
+                <span>{t('Client psql')}</span>
+                <input className="mono" value={s.psqlPath} onChange={(e) => set('psqlPath', e.target.value)} placeholder="psql" spellCheck={false} />
+              </label>
+              <p className="hint">{t('psql 16 ou plus récent pour le TLS vérifié (macOS : brew install libpq). Le jeton est transmis par la variable PGPASSWORD, jamais sur la ligne de commande.')}</p>
             </>
           )}
 

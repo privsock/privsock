@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"pam-desktop-manager/internal/i18n"
 	"pam-desktop-manager/internal/launch"
+	"pam-desktop-manager/internal/pg"
 	"pam-desktop-manager/internal/rdpembed"
 	"pam-desktop-manager/internal/sshterm"
 	"pam-desktop-manager/internal/store"
@@ -23,10 +25,27 @@ import (
 // problem or share it: the RDP pipeline trace and the SFTP starts. They never
 // contain passwords or keys, but user, machine and gateway names.
 
-const rdpTraceName = "rdp-trace.log"
+const (
+	rdpTraceName = "rdp-trace.log"
+	dbTraceName  = "db-trace.log"
+)
 
 func (a *App) logFiles() []string {
-	return []string{filepath.Join(a.dataDir, rdpTraceName), filepath.Join(a.dataDir, sshterm.SFTPLogName)}
+	return []string{filepath.Join(a.dataDir, rdpTraceName), filepath.Join(a.dataDir, sshterm.SFTPLogName), filepath.Join(a.dataDir, dbTraceName)}
+}
+
+var dbTraceMu sync.Mutex
+
+// dbTrace appends a line to the database diagnostic log.
+func (a *App) dbTrace(format string, args ...any) {
+	dbTraceMu.Lock()
+	defer dbTraceMu.Unlock()
+	f, err := os.OpenFile(filepath.Join(a.dataDir, dbTraceName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
 }
 
 // applyDiagnostics starts or stops the logs according to the settings.
@@ -37,6 +56,11 @@ func (a *App) applyDiagnostics(s store.Settings) {
 	}
 	_ = rdpembed.SetTrace(path)
 	a.ssh.SetDiagnostics(s.Diagnostics)
+	if s.Diagnostics {
+		pg.Trace = a.dbTrace
+	} else {
+		pg.Trace = nil
+	}
 }
 
 // OpenLogsFolder shows the folder of the diagnostic logs.

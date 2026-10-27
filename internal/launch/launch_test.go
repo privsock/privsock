@@ -177,3 +177,15 @@ func TestKeyboardLayoutArg(t *testing.T) {
 		t.Fatal("ParseKeyboardLayout")
 	}
 }
+
+func TestDBConnectionUser(t *testing.T) {
+	if got := DBConnectionUser("john@example.cloud.1", "acme", "", "db.corp", ""); got != "john@example.cloud.1#acme@db.corp" {
+		t.Fatal(got)
+	}
+	if got := DBConnectionUser("john@example.cloud.1", "acme", "app", "db.corp", "aws"); got != "john@example.cloud.1#acme@app@db.corp#aws" {
+		t.Fatal(got)
+	}
+	if DBProxy("acme", "example.cloud") != "acme.postgres.example.cloud" {
+		t.Fatal(DBProxy("acme", "example.cloud"))
+	}
+}
