@@ -190,7 +190,16 @@ macOS), puis les emplacements standards et le `PATH`. Sont reconnus `sdl-freerdp
 
 ## Compiler
 
+La version affichée par l'application (barre d'état, « À propos ») est celle du commit :
+`git describe --tags --always --dirty`, injectée par `scripts/build.sh` et la CI. Sur un commit
+tagué elle vaut `v1.0.5`, deux commits plus loin `v1.0.5-2-g1bd5186`, et se termine par `-dirty`
+s'il reste des modifications non commitées. Les métadonnées du bundle macOS (`Info.plist`) et de
+l'exécutable Windows reçoivent la partie numérique du dernier tag (`1.0.5`, `0.0.0` sans tag) :
+le script la place dans `wails.json` le temps du build. Pour publier une version :
+`git tag v1.0.6`.
+
 ```bash
+scripts/build.sh                               # build avec la version du commit (RDP intégré)
 export PKG_CONFIG=$PWD/scripts/pkg-config-static   # moteur RDP intégré (après build-freerdp.sh)
 wails dev -tags freerdp                        # développement (rechargement à chaud)
 wails build -tags freerdp                      # plateforme courante, RDP intégré

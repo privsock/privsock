@@ -23,6 +23,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, for the version shown in the application
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -42,7 +44,7 @@ jobs:
       - name: Tests
         run: PKG_CONFIG=$PWD/scripts/pkg-config-static go test -tags ${{ matrix.tags }} ./internal/...
       - name: Build
-        run: PKG_CONFIG=$PWD/scripts/pkg-config-static wails build -clean -platform ${{ matrix.platform }} -tags ${{ matrix.tags }}
+        run: TAGS="${{ matrix.tags }}" scripts/build.sh -platform ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
           name: pam-desktop-manager-${{ runner.os }}
@@ -56,6 +58,8 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, for the version shown in the application
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -65,7 +69,7 @@ jobs:
       - name: Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
       - name: Build
-        run: $(go env GOPATH)/bin/wails build -clean -platform windows/amd64 -tags freerdp
+        run: PKG_CONFIG=pkg-config scripts/build.sh -platform windows/amd64
       - name: Bundle FreeRDP DLLs
         run: ldd build/bin/pam-desktop-manager.exe | awk '/ucrt64/ {print $3}' | xargs -I{} cp {} build/bin/
       - uses: actions/upload-artifact@v4

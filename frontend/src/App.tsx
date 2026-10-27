@@ -579,7 +579,7 @@ export default function App() {
           {state.freerdp ? `FreeRDP : ${state.freerdp.split(/[\\/]/).pop()}` : 'FreeRDP introuvable'}
         </span>
         {expires && <span className="status-item">Jeton valide jusqu'à {expires.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>}
-        <span className="status-item muted">v{state.version}</span>
+        <span className="status-item muted" title="Version (commit git)">{state.version}</span>
       </footer>
 
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}

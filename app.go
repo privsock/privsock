@@ -27,9 +27,6 @@ import (
 	"pam-desktop-manager/internal/store"
 )
 
-// Version of the application.
-const Version = "1.0.0"
-
 var vaultedAccountIDPattern = regexp.MustCompile(`^[0-9]+_[0-9]+$`)
 
 // App is the API exposed to the frontend.
