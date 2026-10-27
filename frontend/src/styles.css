@@ -1630,3 +1630,77 @@ code {
   overflow: auto;
   user-select: text;
 }
+
+/* ------------------------------------------------------------------ embedded RDP */
+.rdp-tab {
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+  background: #0d0f13;
+}
+.rdp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.rdp-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rdp-view {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #0d0f13;
+}
+.rdp-canvas {
+  display: block;
+  outline: none;
+  image-rendering: auto;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+.rdp-banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+.rdp-detached {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-dim);
+}
+.rdp-detached strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.rdp-detached svg {
+  color: var(--accent);
+}
+.viewer-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #0d0f13;
+}
+.btn.danger-text {
+  color: var(--danger);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+}

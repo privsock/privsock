@@ -1,0 +1,617 @@
+// Package rdpembed runs RDP sessions inside the application: libfreerdp (cgo,
+// build tag "freerdp") renders the remote desktop into a framebuffer that is
+// streamed over a local WebSocket to one or more viewers (the application tab,
+// or a detached window). Viewers send keyboard / mouse / resize events back.
+package rdpembed
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// Session states.
+const (
+	StateConnecting = "connecting"
+	StateConnected  = "connected"
+	StateClosed     = "closed"
+)
+
+// engine is the RDP implementation driving a session.
+type engine interface {
+	key(down, repeat bool, scancode uint32)
+	unicode(code uint16)
+	mouse(flags, x, y uint16)
+	resize(width, height int) error
+	stop()
+}
+
+// StateEvent is reported to the application when a session changes state.
+type StateEvent struct {
+	ID      string `json:"id"`
+	State   string `json:"state"`
+	Message string `json:"message"`
+}
+
+// Frames are not queued: the engine only updates the framebuffer and marks
+// tiles dirty; each viewer's writer then sends the current content of its
+// dirty tiles whenever its socket is ready. Under heavy updates intermediate
+// frames are skipped instead of piling up, so latency stays bounded.
+const tileSize = 64
+
+// Binary message types (little endian: type u8, x, y, w, h u16, payload).
+const (
+	msgRaw  = 1 // payload: w*h RGBA pixels
+	msgFill = 2 // payload: one RGBA colour for the whole rectangle
+)
+
+type viewer struct {
+	// Guarded by Session.mu.
+	texts    [][]byte // pending control messages (JSON)
+	dirty    []bool   // per tile
+	anyDirty bool
+
+	wake chan struct{} // capacity 1: "something to send"
+	done chan struct{}
+
+	// Flow control: the viewer acknowledges the bytes it has drawn; no more
+	// than flowWindow bytes are left in flight, so neither the socket nor the
+	// webview buffers frames (which would add latency).
+	sent  int64
+	acked atomic.Int64
+	ackCh chan struct{} // capacity 1
+}
+
+const (
+	flowWindow = 4 << 20
+	ackTimeout = 3 * time.Second // viewers that never acknowledge are not blocked forever
+)
+
+// waitWindow blocks until the viewer has drawn enough of what was sent.
+func (v *viewer) waitWindow() bool {
+	timeout := time.NewTimer(ackTimeout)
+	defer timeout.Stop()
+	for v.sent-v.acked.Load() > flowWindow {
+		select {
+		case <-v.ackCh:
+		case <-v.done:
+			return false
+		case <-timeout.C:
+			return true
+		}
+	}
+	return true
+}
+
+func (v *viewer) signal() {
+	select {
+	case v.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Session is one embedded RDP connection.
+type Session struct {
+	ID    string
+	Title string
+	token string
+
+	mu       sync.Mutex
+	width    int
+	height   int
+	tilesX   int
+	tilesY   int
+	fb       []byte // RGBA framebuffer
+	cursor   []byte // last cursor message (JSON)
+	state    string
+	stateMsg string
+	viewers  map[*viewer]struct{}
+	eng      engine
+
+	onState func(StateEvent)
+}
+
+// ---------------------------------------------------------------- engine callbacks
+
+func (s *Session) setState(state, msg string) {
+	s.mu.Lock()
+	if s.state == StateClosed {
+		s.mu.Unlock()
+		return
+	}
+	s.state = state
+	if msg != "" || state != StateConnected {
+		s.stateMsg = msg
+	}
+	s.queueTextLocked(s.stateMessageLocked())
+	s.mu.Unlock()
+	if s.onState != nil {
+		s.onState(StateEvent{ID: s.ID, State: state, Message: msg})
+	}
+}
+
+// info forwards an informative message (gateway banner, logon info) without a state change.
+func (s *Session) info(msg string) {
+	payload, _ := json.Marshal(map[string]string{"t": "info", "msg": msg})
+	s.mu.Lock()
+	s.queueTextLocked(payload)
+	s.mu.Unlock()
+}
+
+func (s *Session) queueTextLocked(payload []byte) {
+	for v := range s.viewers {
+		v.texts = append(v.texts, payload)
+		v.signal()
+	}
+}
+
+func (s *Session) stateMessageLocked() []byte {
+	b, _ := json.Marshal(map[string]string{"t": "state", "s": s.state, "msg": s.stateMsg})
+	return b
+}
+
+func (s *Session) sizeMessageLocked() []byte {
+	b, _ := json.Marshal(map[string]interface{}{"t": "size", "w": s.width, "h": s.height})
+	return b
+}
+
+func (s *Session) markAllLocked(v *viewer) {
+	v.dirty = make([]bool, s.tilesX*s.tilesY)
+	for i := range v.dirty {
+		v.dirty[i] = true
+	}
+	v.anyDirty = len(v.dirty) > 0
+}
+
+func (s *Session) desktopSize(w, h int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.width, s.height = w, h
+	s.tilesX, s.tilesY = (w+tileSize-1)/tileSize, (h+tileSize-1)/tileSize
+	s.fb = make([]byte, w*h*4)
+	for i := 3; i < len(s.fb); i += 4 {
+		s.fb[i] = 0xFF
+	}
+	size := s.sizeMessageLocked()
+	for v := range s.viewers {
+		v.texts = append(v.texts, size)
+		s.markAllLocked(v)
+		v.signal()
+	}
+}
+
+// frame copies an updated BGRA rectangle (src points at its top-left pixel,
+// rows separated by stride bytes) into the RGBA framebuffer and marks it dirty.
+func (s *Session) frame(x, y, w, h int, src []byte, stride int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if x < 0 || y < 0 || x+w > s.width || y+h > s.height || len(s.fb) == 0 {
+		return
+	}
+	rowLen := w * 4
+	for row := 0; row < h; row++ {
+		off := ((y+row)*s.width + x) * 4
+		bgraToRGBA(s.fb[off:off+rowLen], src[row*stride:row*stride+rowLen])
+	}
+	tx0, tx1 := x/tileSize, (x+w-1)/tileSize
+	ty0, ty1 := y/tileSize, (y+h-1)/tileSize
+	for v := range s.viewers {
+		for ty := ty0; ty <= ty1; ty++ {
+			row := v.dirty[ty*s.tilesX : (ty+1)*s.tilesX]
+			for tx := tx0; tx <= tx1; tx++ {
+				row[tx] = true
+			}
+		}
+		v.anyDirty = true
+		v.signal()
+	}
+}
+
+// pointer updates the cursor shape: kind is "image", "hidden" or "default".
+func (s *Session) pointer(kind string, w, h, hx, hy int, rgba []byte) {
+	m := map[string]interface{}{"t": "cursor", "kind": kind}
+	if kind == "image" && w > 0 && h > 0 {
+		img := &image.NRGBA{Pix: append([]byte(nil), rgba[:w*h*4]...), Stride: w * 4, Rect: image.Rect(0, 0, w, h)}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err == nil {
+			m["png"] = base64.StdEncoding.EncodeToString(buf.Bytes())
+			m["x"], m["y"] = hx, hy
+		}
+	}
+	payload, _ := json.Marshal(m)
+	s.mu.Lock()
+	s.cursor = payload
+	s.queueTextLocked(payload)
+	s.mu.Unlock()
+}
+
+// bgraToRGBA swaps the red and blue channels and forces an opaque alpha (the
+// GDI does not guarantee one; the canvas needs it).
+func bgraToRGBA(dst, src []byte) {
+	for i := 0; i+4 <= len(src); i += 4 {
+		v := binary.LittleEndian.Uint32(src[i:])
+		binary.LittleEndian.PutUint32(dst[i:], 0xFF000000|(v&0x0000FF00)|(v&0xFF)<<16|(v>>16)&0xFF)
+	}
+}
+
+func rectHeader(kind byte, x, y, w, h int, payload int) []byte {
+	msg := make([]byte, 9+payload)
+	msg[0] = kind
+	binary.LittleEndian.PutUint16(msg[1:], uint16(x))
+	binary.LittleEndian.PutUint16(msg[3:], uint16(y))
+	binary.LittleEndian.PutUint16(msg[5:], uint16(w))
+	binary.LittleEndian.PutUint16(msg[7:], uint16(h))
+	return msg
+}
+
+// uniformLocked reports whether a rectangle has a single colour, and which.
+func (s *Session) uniformLocked(x, y, w, h int) ([]byte, bool) {
+	first := s.fb[(y*s.width+x)*4:][:4]
+	pattern := bytes.Repeat(first, w)
+	for row := 0; row < h; row++ {
+		off := ((y+row)*s.width + x) * 4
+		if !bytes.Equal(s.fb[off:off+w*4], pattern) {
+			return nil, false
+		}
+	}
+	return first, true
+}
+
+func (s *Session) rawLocked(x, y, w, h int) []byte {
+	msg := rectHeader(msgRaw, x, y, w, h, w*h*4)
+	rowLen := w * 4
+	for row := 0; row < h; row++ {
+		off := ((y+row)*s.width + x) * 4
+		copy(msg[9+row*rowLen:], s.fb[off:off+rowLen])
+	}
+	return msg
+}
+
+// encodeDirtyLocked turns the dirty tiles of a viewer into messages: runs of
+// adjacent tiles of a row become one raw rectangle, single-colour tiles a fill.
+func (s *Session) encodeDirtyLocked(v *viewer) [][]byte {
+	var msgs [][]byte
+	for ty := 0; ty < s.tilesY; ty++ {
+		y := ty * tileSize
+		h := min(tileSize, s.height-y)
+		runStart := -1
+		flush := func(end int) {
+			if runStart < 0 {
+				return
+			}
+			x := runStart * tileSize
+			w := min(end*tileSize, s.width) - x
+			msgs = append(msgs, s.rawLocked(x, y, w, h))
+			runStart = -1
+		}
+		for tx := 0; tx < s.tilesX; tx++ {
+			i := ty*s.tilesX + tx
+			if !v.dirty[i] {
+				flush(tx)
+				continue
+			}
+			v.dirty[i] = false
+			x := tx * tileSize
+			w := min(tileSize, s.width-x)
+			if c, ok := s.uniformLocked(x, y, w, h); ok {
+				flush(tx)
+				fill := rectHeader(msgFill, x, y, w, h, 4)
+				copy(fill[9:], c)
+				msgs = append(msgs, fill)
+				continue
+			}
+			if runStart < 0 {
+				runStart = tx
+			}
+		}
+		flush(s.tilesX)
+	}
+	v.anyDirty = false
+	return msgs
+}
+
+// ---------------------------------------------------------------- viewer protocol
+
+type inputMessage struct {
+	T string `json:"t"`
+	C uint32 `json:"c"` // scancode / unicode code point
+	D bool   `json:"d"` // key down
+	R bool   `json:"r"` // repeat
+	F uint16 `json:"f"` // mouse flags
+	X int    `json:"x"`
+	Y int    `json:"y"`
+	W int    `json:"w"`
+	H int    `json:"h"`
+	S string `json:"s"` // text to type
+	B int64  `json:"b"` // ack: bytes drawn so far
+}
+
+func (s *Session) connectedEngine() engine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != StateConnected {
+		return nil
+	}
+	return s.eng
+}
+
+func clamp16(v, max int) uint16 {
+	if v < 0 {
+		return 0
+	}
+	if max > 0 && v >= max {
+		v = max - 1
+	}
+	return uint16(v)
+}
+
+// Scancodes used for key sequences sent on behalf of the user.
+const (
+	scCtrl   = 0x1D
+	scAlt    = 0x38
+	scDelete = 0x153 // extended
+)
+
+func (s *Session) handleInput(m inputMessage) {
+	e := s.connectedEngine()
+	if e == nil {
+		return
+	}
+	switch m.T {
+	case "k":
+		e.key(m.D, m.R, m.C)
+	case "m":
+		s.mu.Lock()
+		w, h := s.width, s.height
+		s.mu.Unlock()
+		e.mouse(m.F, clamp16(m.X, w), clamp16(m.Y, h))
+	case "resize":
+		if m.W >= 200 && m.H >= 200 && m.W <= 8192 && m.H <= 8192 {
+			_ = e.resize(m.W, m.H)
+		}
+	case "cad":
+		for _, sc := range []uint32{scCtrl, scAlt, scDelete} {
+			e.key(true, false, sc)
+		}
+		for _, sc := range []uint32{scDelete, scAlt, scCtrl} {
+			e.key(false, false, sc)
+		}
+	case "type":
+		for _, r := range m.S {
+			if r == '\r' {
+				continue
+			}
+			if r == '\n' {
+				e.key(true, false, 0x1C) // Enter
+				e.key(false, false, 0x1C)
+				continue
+			}
+			if r > 0xFFFF {
+				continue
+			}
+			e.unicode(uint16(r))
+		}
+	}
+}
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 1 << 20,
+	// Viewers are local webviews (wails:// or http://wails.localhost origins):
+	// the per-session token is what authorises the connection.
+	CheckOrigin: func(*http.Request) bool { return true },
+}
+
+func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
+	s.mu.Lock()
+	v.texts = append(v.texts, s.stateMessageLocked())
+	if s.width > 0 {
+		v.texts = append(v.texts, s.sizeMessageLocked())
+		s.markAllLocked(v)
+	}
+	if s.cursor != nil {
+		v.texts = append(v.texts, s.cursor)
+	}
+	s.viewers[v] = struct{}{}
+	s.mu.Unlock()
+	v.signal()
+	defer func() {
+		s.mu.Lock()
+		delete(s.viewers, v)
+		s.mu.Unlock()
+		conn.Close()
+	}()
+
+	go func() {
+		defer close(v.done)
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			var m inputMessage
+			if json.Unmarshal(raw, &m) != nil {
+				continue
+			}
+			if m.T == "ack" {
+				v.acked.Store(m.B)
+				select {
+				case v.ackCh <- struct{}{}:
+				default:
+				}
+				continue
+			}
+			s.handleInput(m)
+		}
+	}()
+
+	for {
+		select {
+		case <-v.done:
+			return
+		case <-v.wake:
+		}
+		// Send until nothing is pending; frames arriving meanwhile only mark
+		// tiles, which are picked up by the next round.
+		for {
+			s.mu.Lock()
+			texts := v.texts
+			v.texts = nil
+			var rects [][]byte
+			if v.anyDirty {
+				rects = s.encodeDirtyLocked(v)
+			}
+			s.mu.Unlock()
+			if len(texts) == 0 && len(rects) == 0 {
+				break
+			}
+			for _, t := range texts {
+				if conn.WriteMessage(websocket.TextMessage, t) != nil {
+					return
+				}
+			}
+			for _, m := range rects {
+				if !v.waitWindow() {
+					return
+				}
+				if conn.WriteMessage(websocket.BinaryMessage, m) != nil {
+					return
+				}
+				v.sent += int64(len(m))
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- manager
+
+// Manager owns the embedded sessions and the local viewer server.
+type Manager struct {
+	mu       sync.Mutex
+	sessions map[string]*Session
+	addr     string
+	onState  func(StateEvent)
+}
+
+// NewManager creates the manager; onState is called from engine goroutines.
+func NewManager(onState func(StateEvent)) *Manager {
+	return &Manager{sessions: map[string]*Session{}, onState: onState}
+}
+
+func (m *Manager) ensureServer() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.addr != "" {
+		return nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	m.addr = ln.Addr().String()
+	go http.Serve(ln, http.HandlerFunc(m.serveHTTP))
+	return nil
+}
+
+func (m *Manager) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/rdp/")
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	m.mu.Unlock()
+	if !ok || r.URL.Query().Get("token") != s.token {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	s.serveViewer(w, r)
+}
+
+func randomToken() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Start opens a session with FreeRDP command line arguments (without argv[0]).
+func (m *Manager) Start(id, title string, args []string) (*Session, error) {
+	if !Available() {
+		return nil, errors.New("moteur RDP intégré non disponible dans cette version")
+	}
+	if err := m.ensureServer(); err != nil {
+		return nil, err
+	}
+	s := &Session{
+		ID: id, Title: title, token: randomToken(), state: StateConnecting,
+		viewers: map[*viewer]struct{}{}, onState: m.onState,
+	}
+	m.mu.Lock()
+	m.sessions[id] = s
+	m.mu.Unlock()
+	if err := startEngine(s, args); err != nil {
+		m.mu.Lock()
+		delete(m.sessions, id)
+		m.mu.Unlock()
+		return nil, err
+	}
+	return s, nil
+}
+
+// URL returns the WebSocket URL of a session's viewer stream.
+func (m *Manager) URL(id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return "", fmt.Errorf("session RDP %s introuvable", id)
+	}
+	return fmt.Sprintf("ws://%s/rdp/%s?token=%s", m.addr, id, s.token), nil
+}
+
+// Stop disconnects and forgets a session.
+func (m *Manager) Stop(id string) {
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	delete(m.sessions, id)
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	e := s.eng
+	s.mu.Unlock()
+	if e != nil {
+		e.stop()
+	}
+}
+
+// StopAll disconnects every session.
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Stop(id)
+	}
+}

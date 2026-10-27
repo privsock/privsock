@@ -23,7 +23,7 @@ interface Props {
   selectedConn: Connection | null;
   selectedFolder: FolderNode | null;
   sessions: ExternalSession[];
-  sshTabs: { tabId: string; connectionId: string; title: string; status: string }[];
+  sshTabs: { kind: 'ssh' | 'rdp'; tabId: string; connectionId: string; title: string; status: string; detached?: boolean }[];
   connecting: Set<string>;
   onConnect: (c: Connection) => void;
   onSelect: (id: string) => void;
@@ -86,10 +86,14 @@ export default function Dashboard(p: Props) {
       <div className="session-list">
         {p.sshTabs.map((t) => (
           <div key={t.tabId} className="session-row" onDoubleClick={() => p.onFocusTab(t.tabId)}>
-            <span className="proto-icon proto-ssh small"><SquareTerminal size={12} /></span>
+            {t.kind === 'rdp' ? (
+              <span className="proto-icon proto-rdp small"><Monitor size={12} /></span>
+            ) : (
+              <span className="proto-icon proto-ssh small"><SquareTerminal size={12} /></span>
+            )}
             <span className="session-name">{t.title}</span>
             <span className={`badge status-${t.status}`}>{statusLabel(t.status)}</span>
-            <span className="muted">Terminal intégré</span>
+            <span className="muted">{t.kind === 'rdp' ? (t.detached ? 'Bureau à distance (fenêtre détachée)' : 'Bureau à distance intégré') : 'Terminal intégré'}</span>
             <button className="btn small ghost" onClick={() => p.onFocusTab(t.tabId)}>Afficher</button>
             <button className="icon-btn small" title="Fermer" onClick={() => p.onCloseTab(t.tabId)}><X size={14} /></button>
           </div>

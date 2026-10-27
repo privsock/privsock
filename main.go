@@ -25,6 +25,11 @@ func main() {
 		log.Fatal(err)
 	}
 	app := NewApp(st, dataDir)
+	viewer, detached := viewerFromEnv()
+	if detached {
+		runViewer(app, viewer)
+		return
+	}
 
 	err = wails.Run(&options.App{
 		Title:     "SIA Desktop Manager",
@@ -40,6 +45,7 @@ func main() {
 		OnShutdown:       app.shutdown,
 		Bind: []interface{}{
 			app,
+			viewer,
 		},
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarHiddenInset(),
@@ -48,6 +54,29 @@ func main() {
 				Message: "Connexions RDP / SSH via CyberArk Secure Infrastructure Access\nVersion " + Version,
 			},
 		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// runViewer opens a detached RDP window: a second process showing a session
+// that keeps running in the main application.
+func runViewer(app *App, viewer *Viewer) {
+	w, h := viewer.info.Width, viewer.info.Height
+	if w < 640 || h < 400 {
+		w, h = 1280, 800
+	}
+	err := wails.Run(&options.App{
+		Title:            viewer.info.Title + " — SIA Desktop Manager",
+		Width:            w,
+		Height:           h + 36, // viewer toolbar
+		MinWidth:         480,
+		MinHeight:        320,
+		AssetServer:      &assetserver.Options{Assets: assets},
+		BackgroundColour: &options.RGBA{R: 20, G: 22, B: 27, A: 1},
+		OnStartup:        app.startup,
+		Bind:             []interface{}{app, viewer},
 	})
 	if err != nil {
 		log.Fatal(err)

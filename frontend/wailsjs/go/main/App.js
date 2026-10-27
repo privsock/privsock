@@ -22,8 +22,8 @@ export function BrowseFile(arg1) {
   return window['go']['main']['App']['BrowseFile'](arg1);
 }
 
-export function Connect(arg1) {
-  return window['go']['main']['App']['Connect'](arg1);
+export function Connect(arg1, arg2, arg3) {
+  return window['go']['main']['App']['Connect'](arg1, arg2, arg3);
 }
 
 export function DeleteEntry(arg1) {
@@ -68,6 +68,22 @@ export function ListSessions() {
 
 export function Logout() {
   return window['go']['main']['App']['Logout']();
+}
+
+export function RDPAttach(arg1) {
+  return window['go']['main']['App']['RDPAttach'](arg1);
+}
+
+export function RDPClose(arg1) {
+  return window['go']['main']['App']['RDPClose'](arg1);
+}
+
+export function RDPDetach(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RDPDetach'](arg1, arg2, arg3, arg4);
+}
+
+export function RDPViewerURL(arg1) {
+  return window['go']['main']['App']['RDPViewerURL'](arg1);
 }
 
 export function SSHClose(arg1) {

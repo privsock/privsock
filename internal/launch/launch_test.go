@@ -70,7 +70,7 @@ func TestBuildFreeRDPArgs(t *testing.T) {
 		t.Errorf("username must be a single argument: %q", args)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"/v:acme.rdp.cyberark.cloud", "/gateway:g:acme.rdp.cyberark.cloud,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/p:pw", "/size:1600x900", "/cert:tofu", "/sound"} {
+	for _, want := range []string{"/v:acme.rdp.cyberark.cloud", "/gateway:g:acme.rdp.cyberark.cloud,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/p:pw", "/size:1600x900", "/sound"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}

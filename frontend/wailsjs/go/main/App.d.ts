@@ -15,7 +15,7 @@ export function AuthStart(arg1:string,arg2:string,arg3:string,arg4:string):Promi
 
 export function BrowseFile(arg1:string):Promise<string>;
 
-export function Connect(arg1:string):Promise<main.ConnectResult>;
+export function Connect(arg1:string,arg2:number,arg3:number):Promise<main.ConnectResult>;
 
 export function DeleteEntry(arg1:string):Promise<void>;
 
@@ -38,6 +38,14 @@ export function ListConnections(arg1:boolean):Promise<Array<main.Connection>>;
 export function ListSessions():Promise<Array<launch.Session>>;
 
 export function Logout():Promise<void>;
+
+export function RDPAttach(arg1:string):Promise<void>;
+
+export function RDPClose(arg1:string):Promise<void>;
+
+export function RDPDetach(arg1:string,arg2:string,arg3:number,arg4:number):Promise<void>;
+
+export function RDPViewerURL(arg1:string):Promise<string>;
 
 export function SSHClose(arg1:string):Promise<void>;
 

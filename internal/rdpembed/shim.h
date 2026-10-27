@@ -1,0 +1,40 @@
+//go:build freerdp
+
+// Thin C layer over libfreerdp used by the embedded RDP engine. It owns the
+// FreeRDP client context and forwards frames, pointer shapes and events to Go.
+#ifndef SIA_RDP_SHIM_H
+#define SIA_RDP_SHIM_H
+
+#include <stdint.h>
+
+enum {
+	SRDP_EVENT_CONNECTED = 1,
+	SRDP_EVENT_MESSAGE = 2, // logon error / gateway message, informative
+	SRDP_EVENT_CERT_REJECTED = 3,
+};
+
+enum {
+	SRDP_POINTER_IMAGE = 0,
+	SRDP_POINTER_HIDDEN = 1,
+	SRDP_POINTER_DEFAULT = 2,
+};
+
+void srdp_global_init(void);
+// Creates a client context from FreeRDP command line arguments; returns NULL
+// and sets *status on parse failure.
+void* srdp_new(uintptr_t handle, int argc, char** argv, int* status);
+// Connects and runs the session until it ends; returns the FreeRDP last error.
+uint32_t srdp_run(void* ctx);
+void srdp_stop(void* ctx);
+void srdp_free(void* ctx);
+const char* srdp_error_string(uint32_t code);
+// Graphics capabilities requested by the client: bit 0 GFX, bit 1 H.264 (AVC420), bit 2 AVC444.
+int srdp_gfx_caps(void* ctx);
+
+void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode);
+void srdp_unicode(void* ctx, int down, uint16_t code);
+void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y);
+// Asks the server for a new resolution (display control channel); returns 0 on success.
+int srdp_resize(void* ctx, uint32_t width, uint32_t height);
+
+#endif

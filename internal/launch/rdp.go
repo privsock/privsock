@@ -102,6 +102,8 @@ type RDPTarget struct {
 	Username string // SIA connection string ("secureaccess /i ... /m")
 	Password string // MFA caching token
 	RDPFile  string // when set, the other fields are ignored
+	// Embedded engine: size of the application tab (no window options).
+	EmbedWidth, EmbedHeight int
 }
 
 // SIA RD Gateway credentials. They are documented constants, not secrets:
@@ -170,26 +172,38 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 				t.Gateway, siaGatewayUser, siaGatewayPassword, siaGatewayAccessToken),
 		)
 	}
-	if t.Title != "" {
-		args = append(args, "/t:"+t.Title)
-	}
-	if s.RDPFullscreen {
+	embedded := t.EmbedWidth > 0 && t.EmbedHeight > 0
+	switch {
+	case embedded:
+		args = append(args, fmt.Sprintf("/size:%dx%d", t.EmbedWidth&^1, t.EmbedHeight))
+	case s.RDPFullscreen:
 		args = append(args, "/f")
-	} else if s.RDPWidth > 0 && s.RDPHeight > 0 {
+	case s.RDPWidth > 0 && s.RDPHeight > 0:
 		args = append(args, fmt.Sprintf("/size:%dx%d", s.RDPWidth, s.RDPHeight))
+	}
+	if t.Title != "" && !embedded {
+		args = append(args, "/t:"+t.Title)
 	}
 	if s.RDPDynamicResolution {
 		args = append(args, "+dynamic-resolution")
 	}
-	if s.RDPClipboard {
+	// The embedded engine has no clipboard channel handler (yet).
+	if s.RDPClipboard && !embedded {
 		args = append(args, "+clipboard")
 	}
-	if s.RDPIgnoreCert {
+	switch {
+	case s.RDPIgnoreCert:
 		args = append(args, "/cert:ignore")
-	} else {
+	case runtime.GOOS == "windows":
+		// The bundled OpenSSL may not find the Windows roots: trust on first use.
 		args = append(args, "/cert:tofu")
+	default:
+		// As recommended by CyberArk: never connect to an unauthenticated server.
+		args = append(args, "/cert:deny")
 	}
-	args = append(args, "+auto-reconnect")
+	// Bandwidth auto-detection enables the graphics pipeline (GFX) with H.264
+	// when available, also when connecting from a .rdp file.
+	args = append(args, "/network:auto", "+auto-reconnect")
 	extra, err := SplitArgs(s.FreeRDPExtraArgs)
 	if err != nil {
 		return nil, err

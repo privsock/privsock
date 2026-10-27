@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -20,6 +22,7 @@ import (
 
 	"sia-desktop-manager/internal/cyberark"
 	"sia-desktop-manager/internal/launch"
+	"sia-desktop-manager/internal/rdpembed"
 	"sia-desktop-manager/internal/sshterm"
 	"sia-desktop-manager/internal/store"
 )
@@ -36,6 +39,10 @@ type App struct {
 	dataDir string
 	procs   *launch.Processes
 	ssh     *sshterm.Manager
+	rdp     *rdpembed.Manager
+
+	viewersMu sync.Mutex
+	viewers   map[string]*exec.Cmd // detached RDP windows by session
 
 	mu     sync.Mutex
 	client *cyberark.Client
@@ -74,12 +81,14 @@ type AppState struct {
 	Version        string `json:"version"`
 	OS             string `json:"os"`
 	FreeRDP        string `json:"freerdp"`
+	RDPEmbedded    bool   `json:"rdpEmbedded"`
 	FreeRDPError   string `json:"freerdpError"`
 }
 
 // ConnectResult tells the UI what happened / what to do next.
 type ConnectResult struct {
-	Action    string `json:"action"` // "rdp", "ssh-external", "ssh-embedded"
+	Action    string `json:"action"` // "rdp", "rdp-embedded", "ssh-external", "ssh-embedded"
+	URL       string `json:"url"`    // rdp-embedded: viewer stream
 	SessionID string `json:"sessionId"`
 	Name      string `json:"name"`
 }
@@ -102,6 +111,8 @@ func NewApp(st *store.Store, dataDir string) *App {
 		func(info launch.ExitInfo) { a.emit("rdp:exit", info) },
 	)
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
+	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
+	a.viewers = map[string]*exec.Cmd{}
 	return a
 }
 
@@ -116,6 +127,7 @@ func (a *App) shutdown(context.Context) {
 	}
 	a.mu.Unlock()
 	a.ssh.CloseAll()
+	a.closeAllRDP()
 	launch.CleanupTempFiles()
 }
 
@@ -155,7 +167,7 @@ func (a *App) currentClient() (*cyberark.Client, error) {
 
 // GetState returns the session summary.
 func (a *App) GetState() AppState {
-	st := AppState{Version: Version, OS: runtime.GOOS}
+	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available()}
 	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
 		st.FreeRDP = p
 	} else {
@@ -286,6 +298,7 @@ func (a *App) AuthCancel() {
 func (a *App) Logout() {
 	a.AuthCancel()
 	a.ssh.CloseAll()
+	a.closeAllRDP()
 	a.mu.Lock()
 	a.client = nil
 	a.assets = nil
@@ -407,9 +420,11 @@ func targetWithPort(address string, port, defaultPort int) string {
 	return address
 }
 
-// Connect opens the connection: launches FreeRDP, an external terminal, or
-// tells the UI to open an embedded SSH tab (then SSHStart is called).
-func (a *App) Connect(id string) (ConnectResult, error) {
+// Connect opens the connection: an RDP session in the application (or a
+// FreeRDP window), an external terminal, or tells the UI to open an embedded
+// SSH tab (then SSHStart is called). width/height is the size available for
+// an embedded RDP tab.
+func (a *App) Connect(id string, width, height int) (ConnectResult, error) {
 	c, err := a.findConnection(id)
 	if err != nil {
 		return ConnectResult{}, err
@@ -423,9 +438,20 @@ func (a *App) Connect(id string) (ConnectResult, error) {
 
 	switch c.Protocol {
 	case "rdp":
-		sessionID, err := a.connectRDP(client, s, c)
+		embedded := rdpembed.Available() && s.RDPClient != "external" && width > 0 && height > 0
+		if !embedded {
+			width, height = 0, 0
+		}
+		sessionID, err := a.connectRDP(client, s, c, width, height)
 		if err != nil {
 			return ConnectResult{}, err
+		}
+		if embedded {
+			url, err := a.rdp.URL(sessionID)
+			if err != nil {
+				return ConnectResult{}, err
+			}
+			return ConnectResult{Action: "rdp-embedded", SessionID: sessionID, URL: url, Name: c.Name}, nil
 		}
 		return ConnectResult{Action: "rdp", SessionID: sessionID, Name: c.Name}, nil
 	case "ssh":
@@ -473,9 +499,10 @@ func (a *App) rdpGatewayAndUser(claims *cyberark.Claims, s store.Settings, c Con
 	return gateway, user
 }
 
-func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection) (string, error) {
+func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection, embedWidth, embedHeight int) (string, error) {
 	sessionID := newID("rdp-")
-	target := launch.RDPTarget{Title: c.Name + " (SIA)"}
+	embedded := embedWidth > 0 && embedHeight > 0
+	target := launch.RDPTarget{Title: c.Name + " (SIA)", EmbedWidth: embedWidth, EmbedHeight: embedHeight}
 	var cleanup func()
 
 	if s.RDPMode == "rdpfile" {
@@ -494,7 +521,7 @@ func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection
 		launch.RemoveLater(dir, 10*time.Minute)
 		cleanup = func() { os.RemoveAll(dir) }
 		target.RDPFile = path
-		if _, err := launch.FindFreeRDP(s.FreeRDPPath); err != nil {
+		if _, err := launch.FindFreeRDP(s.FreeRDPPath); err != nil && !embedded {
 			// No FreeRDP: hand the file to the system client (mstsc, Windows App...).
 			return sessionID, launch.OpenWithSystem(path)
 		}
@@ -511,15 +538,26 @@ func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection
 		target.Password = password
 	}
 
-	freerdp, err := launch.FindFreeRDP(s.FreeRDPPath)
+	args, err := launch.BuildFreeRDPArgs(s, target)
 	if err != nil {
 		if cleanup != nil {
 			cleanup()
 		}
 		return "", err
 	}
-	args, err := launch.BuildFreeRDPArgs(s, target)
+	if embedded {
+		_, err := a.rdp.Start(sessionID, c.Name, args)
+		// The .rdp file (if any) is read while parsing the arguments.
+		if cleanup != nil {
+			cleanup()
+		}
+		return sessionID, err
+	}
+	freerdp, err := launch.FindFreeRDP(s.FreeRDPPath)
 	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		return "", err
 	}
 	return sessionID, a.procs.Start(sessionID, c.ID, c.Name, "rdp", c.Address, freerdp, args, cleanup)
@@ -636,3 +674,68 @@ func (a *App) ListSessions() []launch.Session { return a.procs.List() }
 
 // KillSession terminates an external RDP client.
 func (a *App) KillSession(id string) error { return a.procs.Kill(id) }
+
+// ---------------------------------------------------------------- embedded RDP
+
+// RDPViewerURL returns the stream URL of an embedded RDP session.
+func (a *App) RDPViewerURL(sessionID string) (string, error) { return a.rdp.URL(sessionID) }
+
+// RDPClose disconnects an embedded RDP session (and its detached window).
+func (a *App) RDPClose(sessionID string) {
+	a.RDPAttach(sessionID)
+	a.rdp.Stop(sessionID)
+}
+
+// RDPDetach shows an embedded session in its own window. The session keeps
+// running in this process: the window is a second viewer of the same stream.
+func (a *App) RDPDetach(sessionID, title string, width, height int) error {
+	url, err := a.rdp.URL(sessionID)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	info, _ := json.Marshal(ViewerInfo{SessionID: sessionID, URL: url, Title: title, Width: width, Height: height})
+	cmd := exec.Command(exe)
+	// Passed through the environment rather than argv: the URL carries the session token.
+	cmd.Env = append(os.Environ(), viewerEnv+"="+base64.StdEncoding.EncodeToString(info))
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("ouverture de la fenêtre détachée impossible : %w", err)
+	}
+	a.viewersMu.Lock()
+	a.viewers[sessionID] = cmd
+	a.viewersMu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		a.viewersMu.Lock()
+		if a.viewers[sessionID] == cmd {
+			delete(a.viewers, sessionID)
+		}
+		a.viewersMu.Unlock()
+		a.emit("rdp:attached", sessionID)
+	}()
+	return nil
+}
+
+// RDPAttach closes the detached window of a session; the tab shows it again.
+func (a *App) RDPAttach(sessionID string) {
+	a.viewersMu.Lock()
+	cmd := a.viewers[sessionID]
+	a.viewersMu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
+func (a *App) closeAllRDP() {
+	a.viewersMu.Lock()
+	for _, cmd := range a.viewers {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}
+	a.viewersMu.Unlock()
+	a.rdp.StopAll()
+}

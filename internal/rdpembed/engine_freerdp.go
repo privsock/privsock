@@ -1,0 +1,184 @@
+//go:build freerdp
+
+package rdpembed
+
+/*
+#cgo pkg-config: freerdp-client3 freerdp3 winpr3
+#cgo CFLAGS: -Wno-deprecated-declarations
+#include <stdlib.h>
+#include "shim.h"
+*/
+import "C"
+
+import (
+	"fmt"
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+var initOnce sync.Once
+
+// Available reports whether the embedded FreeRDP engine is compiled in.
+func Available() bool { return true }
+
+type freerdpEngine struct {
+	mu  sync.Mutex
+	ctx unsafe.Pointer // nil once the session is over
+}
+
+func (e *freerdpEngine) with(fn func(ctx unsafe.Pointer)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ctx != nil {
+		fn(e.ctx)
+	}
+}
+
+func boolInt(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (e *freerdpEngine) key(down, repeat bool, scancode uint32) {
+	e.with(func(ctx unsafe.Pointer) { C.srdp_key(ctx, boolInt(down), boolInt(repeat), C.uint32_t(scancode)) })
+}
+
+func (e *freerdpEngine) unicode(code uint16) {
+	e.with(func(ctx unsafe.Pointer) {
+		C.srdp_unicode(ctx, 1, C.uint16_t(code))
+		C.srdp_unicode(ctx, 0, C.uint16_t(code))
+	})
+}
+
+func (e *freerdpEngine) mouse(flags, x, y uint16) {
+	e.with(func(ctx unsafe.Pointer) { C.srdp_mouse(ctx, C.uint16_t(flags), C.uint16_t(x), C.uint16_t(y)) })
+}
+
+func (e *freerdpEngine) resize(w, h int) error {
+	var rc C.int = -1
+	e.with(func(ctx unsafe.Pointer) { rc = C.srdp_resize(ctx, C.uint32_t(w), C.uint32_t(h)) })
+	if rc != 0 {
+		return fmt.Errorf("redimensionnement refusé")
+	}
+	return nil
+}
+
+func (e *freerdpEngine) stop() {
+	e.with(func(ctx unsafe.Pointer) { C.srdp_stop(ctx) })
+}
+
+func startEngine(s *Session, args []string) error {
+	initOnce.Do(func() {
+		configureTrustStore()
+		C.srdp_global_init()
+	})
+
+	argv := append([]string{"sia-desktop-manager"}, args...)
+	cargs := make([]*C.char, len(argv))
+	for i, a := range argv {
+		cargs[i] = C.CString(a)
+	}
+	defer func() {
+		for _, p := range cargs {
+			C.free(unsafe.Pointer(p))
+		}
+	}()
+
+	h := cgo.NewHandle(s)
+	var status C.int
+	ctx := C.srdp_new(C.uintptr_t(h), C.int(len(cargs)), &cargs[0], &status)
+	if ctx == nil {
+		h.Delete()
+		return fmt.Errorf("paramètres FreeRDP invalides (code %d)", int(status))
+	}
+	e := &freerdpEngine{ctx: ctx}
+	s.mu.Lock()
+	s.eng = e
+	s.mu.Unlock()
+
+	go func() {
+		code := uint32(C.srdp_run(ctx))
+		e.mu.Lock()
+		e.ctx = nil
+		e.mu.Unlock()
+		C.srdp_free(ctx)
+		h.Delete()
+
+		msg := "Session terminée"
+		// Codes of a user-requested disconnection are not errors.
+		if code != 0 && code != 0x0002000B /* ERRCONNECT_CONNECT_CANCELLED */ {
+			msg = fmt.Sprintf("%s (0x%08X)", C.GoString(C.srdp_error_string(C.uint32_t(code))), code)
+		}
+		s.setState(StateClosed, msg)
+	}()
+	return nil
+}
+
+// gfxCaps parses FreeRDP arguments and reports the requested graphics
+// capabilities (bit 0 GFX, bit 1 H.264, bit 2 AVC444).
+func gfxCaps(args []string) int {
+	initOnce.Do(func() {
+		configureTrustStore()
+		C.srdp_global_init()
+	})
+	argv := append([]string{"sia-desktop-manager"}, args...)
+	cargs := make([]*C.char, len(argv))
+	for i, a := range argv {
+		cargs[i] = C.CString(a)
+		defer C.free(unsafe.Pointer(cargs[i]))
+	}
+	var status C.int
+	ctx := C.srdp_new(0, C.int(len(cargs)), &cargs[0], &status)
+	if ctx == nil {
+		return -1
+	}
+	defer C.srdp_free(ctx)
+	return int(C.srdp_gfx_caps(ctx))
+}
+
+func session(h C.uintptr_t) *Session {
+	return cgo.Handle(h).Value().(*Session)
+}
+
+//export goFrame
+func goFrame(h C.uintptr_t, x, y, w, height C.int, data *C.uint8_t, stride C.int) {
+	n := int(stride)*(int(height)-1) + int(w)*4
+	session(h).frame(int(x), int(y), int(w), int(height), unsafe.Slice((*byte)(unsafe.Pointer(data)), n), int(stride))
+}
+
+//export goDesktopSize
+func goDesktopSize(h C.uintptr_t, w, height C.int) {
+	session(h).desktopSize(int(w), int(height))
+}
+
+//export goPointer
+func goPointer(h C.uintptr_t, kind, w, height, hx, hy C.int, data *C.uint8_t) {
+	s := session(h)
+	switch kind {
+	case C.SRDP_POINTER_IMAGE:
+		n := int(w) * int(height) * 4
+		s.pointer("image", int(w), int(height), int(hx), int(hy), unsafe.Slice((*byte)(unsafe.Pointer(data)), n))
+	case C.SRDP_POINTER_HIDDEN:
+		s.pointer("hidden", 0, 0, 0, 0, nil)
+	default:
+		s.pointer("default", 0, 0, 0, 0, nil)
+	}
+}
+
+//export goEvent
+func goEvent(h C.uintptr_t, kind C.int, msg *C.char) {
+	s := session(h)
+	text := ""
+	if msg != nil {
+		text = C.GoString(msg)
+	}
+	switch kind {
+	case C.SRDP_EVENT_CONNECTED:
+		s.setState(StateConnected, "")
+	default:
+		s.info(text)
+	}
+}

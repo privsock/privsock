@@ -21,7 +21,8 @@ type Settings struct {
 	IdentityURL     string `json:"identityUrl"`
 
 	// RDP
-	RDPMode          string `json:"rdpMode"` // "password" (MFA caching password) or "rdpfile" (SIA generated .rdp)
+	RDPMode          string `json:"rdpMode"`   // "password" (MFA caching password) or "rdpfile" (SIA generated .rdp)
+	RDPClient        string `json:"rdpClient"` // "embedded" (in the application, libfreerdp) or "external" (FreeRDP window)
 	FreeRDPPath      string `json:"freerdpPath"`
 	FreeRDPExtraArgs string `json:"freerdpExtraArgs"`
 	// SIA RDP gateway host ("{subdomain}" / "{platformDomain}" placeholders).
@@ -82,6 +83,7 @@ type Store struct {
 func DefaultSettings() Settings {
 	return Settings{
 		RDPMode:              "password",
+		RDPClient:            "embedded",
 		RDPGatewayHost:       "{subdomain}.rdp.{platformDomain}",
 		RDPWidth:             1600,
 		RDPHeight:            900,

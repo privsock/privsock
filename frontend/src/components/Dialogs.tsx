@@ -221,7 +221,7 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
 
 type Tab = 'general' | 'rdp' | 'ssh' | 'about';
 
-export function SettingsDialog({ settings, version, onClose, onSaved }: { settings: Settings; version: string; onClose: () => void; onSaved: (s: Settings) => void }) {
+export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSaved }: { settings: Settings; version: string; rdpEmbedded: boolean; onClose: () => void; onSaved: (s: Settings) => void }) {
   const [s, setS] = useState<Settings>(settings);
   const [tab, setTab] = useState<Tab>('general');
   const [detect, setDetect] = useState<{ ok: boolean; text: string } | null>(null);
@@ -323,7 +323,21 @@ export function SettingsDialog({ settings, version, onClose, onSaved }: { settin
 
           {tab === 'rdp' && (
             <>
-              <h4>Client FreeRDP</h4>
+              <h4>Affichage des sessions</h4>
+              <div className="segmented">
+                <button className={s.rdpClient !== 'external' && rdpEmbedded ? 'on' : ''} disabled={!rdpEmbedded} onClick={() => set('rdpClient', 'embedded')}>
+                  Dans l'application (FreeRDP intégré)
+                </button>
+                <button className={s.rdpClient === 'external' || !rdpEmbedded ? 'on' : ''} onClick={() => set('rdpClient', 'external')}>
+                  Fenêtre FreeRDP externe
+                </button>
+              </div>
+              {!rdpEmbedded && <p className="hint">Cette version a été compilée sans le moteur FreeRDP intégré (option <code>-tags freerdp</code>).</p>}
+              {rdpEmbedded && s.rdpClient !== 'external' && (
+                <p className="hint">Les sessions s'ouvrent dans un onglet et peuvent être détachées dans une fenêtre séparée sans reconnexion.</p>
+              )}
+
+              <h4>Client FreeRDP externe</h4>
               <label className="field">
                 <span>Chemin du client (vide = détection automatique)</span>
                 <div className="copy-field">

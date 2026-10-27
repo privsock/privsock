@@ -1,0 +1,258 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
+import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, scancodes, wheelFlags } from './keymap';
+
+export type RdpState = 'connecting' | 'connected' | 'closed';
+
+export interface RdpViewHandle {
+  ctrlAltDel: () => void;
+  typeText: (text: string) => void;
+  focus: () => void;
+}
+
+interface Props {
+  url: string;
+  title: string;
+  active: boolean;
+  onState?: (state: RdpState, message: string) => void;
+  onInfo?: (message: string) => void;
+  onReconnect?: () => void;
+}
+
+/**
+ * Displays an embedded RDP session: frames arrive on a local WebSocket as
+ * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
+ */
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect }, ref) {
+  const container = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const ws = useRef<WebSocket | null>(null);
+  const remote = useRef({ w: 0, h: 0 });
+  const scale = useRef(1);
+  const pressed = useRef(new Set<number>());
+  const pendingMove = useRef<{ x: number; y: number } | null>(null);
+  const [state, setState] = useState<RdpState>('connecting');
+  const [message, setMessage] = useState('');
+  const [streamLost, setStreamLost] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const callbacks = useRef({ onState, onInfo });
+  callbacks.current = { onState, onInfo };
+
+  const send = useCallback((msg: object) => {
+    if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
+  }, []);
+
+  // Fit the remote desktop in the container (never upscale: keep it crisp).
+  const layout = useCallback(() => {
+    const c = canvas.current;
+    const box = container.current;
+    if (!c || !box || !remote.current.w) return;
+    const s = Math.min(1, box.clientWidth / remote.current.w, box.clientHeight / remote.current.h);
+    scale.current = s;
+    c.style.width = `${Math.floor(remote.current.w * s)}px`;
+    c.style.height = `${Math.floor(remote.current.h * s)}px`;
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    ctrlAltDel: () => send({ t: 'cad' }),
+    typeText: (text: string) => send({ t: 'type', s: text }),
+    focus: () => canvas.current?.focus(),
+  }));
+
+  // Stream.
+  useEffect(() => {
+    const sock = new WebSocket(url);
+    sock.binaryType = 'arraybuffer';
+    ws.current = sock;
+    setStreamLost(false);
+    const ctx = canvas.current!.getContext('2d', { alpha: false })!;
+
+    // Flow control: acknowledge drawn bytes (the server keeps at most 4 MB in flight).
+    let received = 0;
+    let acked = 0;
+    const ack = () => {
+      if (received !== acked && sock.readyState === WebSocket.OPEN) {
+        acked = received;
+        sock.send(JSON.stringify({ t: 'ack', b: received }));
+      }
+    };
+    const ackTimer = window.setInterval(ack, 50);
+    sock.onmessage = (ev) => {
+      if (typeof ev.data === 'string') {
+        const m = JSON.parse(ev.data);
+        switch (m.t) {
+          case 'size':
+            remote.current = { w: m.w, h: m.h };
+            canvas.current!.width = m.w;
+            canvas.current!.height = m.h;
+            layout();
+            break;
+          case 'state':
+            setState(m.s);
+            setMessage(m.msg || '');
+            callbacks.current.onState?.(m.s, m.msg || '');
+            break;
+          case 'cursor':
+            if (m.kind === 'hidden') canvas.current!.style.cursor = 'none';
+            else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, auto`;
+            else canvas.current!.style.cursor = 'default';
+            break;
+          case 'info':
+            callbacks.current.onInfo?.(m.msg);
+            break;
+        }
+        return;
+      }
+      const buf = ev.data as ArrayBuffer;
+      const view = new DataView(buf);
+      const kind = view.getUint8(0);
+      const x = view.getUint16(1, true);
+      const y = view.getUint16(3, true);
+      const w = view.getUint16(5, true);
+      const h = view.getUint16(7, true);
+      received += buf.byteLength;
+      if (received - acked > 512 * 1024) ack();
+      if (!w || !h) return;
+      if (kind === 1) {
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h), x, y);
+      } else if (kind === 2) {
+        // Single-colour tile.
+        ctx.fillStyle = `rgb(${view.getUint8(9)},${view.getUint8(10)},${view.getUint8(11)})`;
+        ctx.fillRect(x, y, w, h);
+      }
+    };
+    sock.onclose = () => {
+      if (ws.current === sock) setStreamLost(true);
+    };
+    return () => {
+      window.clearInterval(ackTimer);
+      ws.current = null;
+      sock.close();
+    };
+  }, [url, attempt, layout]);
+
+  // Container size: re-fit, and ask the server for a matching resolution.
+  useEffect(() => {
+    const box = container.current!;
+    let timer: number | undefined;
+    const ro = new ResizeObserver(() => {
+      layout();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const w = Math.floor(box.clientWidth) & ~1;
+        const h = Math.floor(box.clientHeight);
+        if (!active || w < 200 || h < 200) return;
+        if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h });
+      }, 600);
+    });
+    ro.observe(box);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [active, layout, send]);
+
+  useEffect(() => {
+    if (active) setTimeout(() => canvas.current?.focus(), 30);
+  }, [active, state]);
+
+  // Mouse moves are coalesced to one message per animation frame.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      if (pendingMove.current) {
+        send({ t: 'm', f: PTR_FLAGS_MOVE, ...pendingMove.current });
+        pendingMove.current = null;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [send]);
+
+  const position = (e: { clientX: number; clientY: number }) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return {
+      x: Math.round((e.clientX - r.left) / scale.current),
+      y: Math.round((e.clientY - r.top) / scale.current),
+    };
+  };
+
+  const onMouseButton = (e: React.MouseEvent, down: boolean) => {
+    const flag = buttonFlags[e.button];
+    if (flag === undefined) return;
+    e.preventDefault();
+    if (down) canvas.current?.focus();
+    pendingMove.current = null;
+    send({ t: 'm', f: flag | (down ? PTR_FLAGS_DOWN : 0), ...position(e) });
+  };
+
+  const onKey = (e: React.KeyboardEvent, down: boolean) => {
+    const sc = scancodes[e.code];
+    if (sc === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (down) pressed.current.add(sc);
+    else pressed.current.delete(sc);
+    send({ t: 'k', c: sc, d: down, r: down && e.repeat });
+  };
+
+  // Losing focus while a key is held would leave it stuck on the server.
+  const releaseAll = () => {
+    pressed.current.forEach((sc) => send({ t: 'k', c: sc, d: false }));
+    pressed.current.clear();
+  };
+
+  return (
+    <div className="rdp-view" ref={container}>
+      <canvas
+        ref={canvas}
+        className="rdp-canvas"
+        tabIndex={0}
+        onMouseMove={(e) => (pendingMove.current = position(e))}
+        onMouseDown={(e) => onMouseButton(e, true)}
+        onMouseUp={(e) => onMouseButton(e, false)}
+        onContextMenu={(e) => e.preventDefault()}
+        onWheel={(e) => {
+          const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+          send({ t: 'm', f: wheelFlags(horizontal ? -e.deltaX : e.deltaY, horizontal), ...position(e) });
+        }}
+        onKeyDown={(e) => onKey(e, true)}
+        onKeyUp={(e) => onKey(e, false)}
+        onBlur={releaseAll}
+      />
+      {state === 'connecting' && (
+        <div className="terminal-overlay">
+          <div className="overlay-card">
+            <Loader2 className="spin" size={26} />
+            <div>
+              <strong>Connexion à {title}</strong>
+              <p className="muted">
+                <ShieldCheck size={13} /> Passerelle SIA, jeton MFA caching…
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+      {(state === 'closed' || streamLost) && (
+        <div className="terminal-banner rdp-banner error">
+          <Unplug size={16} />
+          <span>{state === 'closed' ? message || 'Session terminée' : 'Flux d’affichage interrompu'}</span>
+          {state === 'closed' && onReconnect ? (
+            <button className="btn small" onClick={onReconnect}>
+              <RotateCw size={14} /> Reconnecter
+            </button>
+          ) : (
+            state !== 'closed' && (
+              <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
+                <RotateCw size={14} /> Rétablir l’affichage
+              </button>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export default RdpView;

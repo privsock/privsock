@@ -1,0 +1,32 @@
+#!/bin/sh
+# pkg-config used by cgo to link the static libfreerdp built by
+# scripts/build-freerdp.sh:  PKG_CONFIG=$PWD/scripts/pkg-config-static wails build -tags freerdp
+#
+# OpenSSL is linked from its static archives and, on macOS, the system
+# frameworks used by FreeRDP's channels are added, so that the binary has no
+# dependency outside the operating system.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+P="$ROOT/third_party/freerdp"
+export PKG_CONFIG_PATH="$P/lib/pkgconfig:$P/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
+out=$(pkg-config --static "$@") || exit $?
+case " $* " in
+  *" --libs "*)
+    # Resolve -lssl / -lcrypto to the .a files of the -L directories.
+    dirs=$(printf '%s\n' $out | sed -n 's/^-L//p')
+    for lib in ssl crypto; do
+      for d in $dirs; do
+        if [ -f "$d/lib$lib.a" ]; then
+          out=$(printf ' %s ' "$out" | sed "s# -l$lib # $d/lib$lib.a #g")
+          break
+        fi
+      done
+    done
+    if [ "$(uname -s)" = Darwin ]; then
+      # OpenH264 is C++: macOS ships libc++, not libstdc++.
+      out=$(printf ' %s ' "$out" | sed 's# -lstdc++ # -lc++ #g')
+      out="$out -lz -framework CoreFoundation -framework CoreServices -framework Security -framework Foundation -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework CoreMedia -framework IOKit"
+    fi
+    ;;
+esac
+printf '%s\n' "$out"

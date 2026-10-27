@@ -1,6 +1,7 @@
 // Typed facade over the Wails bindings generated from app.go.
 import * as Go from '../wailsjs/go/main/App';
-import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
+import * as ViewerGo from '../wailsjs/go/main/Viewer';
+import { ClipboardGetText, ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
 
 export type Protocol = 'rdp' | 'ssh';
 
@@ -42,6 +43,7 @@ export interface Settings {
   tenantSubdomain: string;
   identityUrl: string;
   rdpMode: 'password' | 'rdpfile';
+  rdpClient: 'embedded' | 'external';
   freerdpPath: string;
   freerdpExtraArgs: string;
   rdpGatewayHost: string;
@@ -72,6 +74,7 @@ export interface AppState {
   os: string;
   freerdp: string;
   freerdpError: string;
+  rdpEmbedded: boolean;
 }
 
 export interface Mechanism {
@@ -92,7 +95,8 @@ export interface AuthStep {
 }
 
 export interface ConnectResult {
-  action: 'rdp' | 'ssh-external' | 'ssh-embedded';
+  action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded';
+  url: string;
   sessionId: string;
   name: string;
 }
@@ -112,6 +116,20 @@ export interface RdpExit {
   name: string;
   exitCode: number;
   output: string;
+}
+
+export interface RdpStateEvent {
+  id: string;
+  state: 'connecting' | 'connected' | 'closed';
+  message: string;
+}
+
+export interface ViewerInfo {
+  sessionId: string;
+  url: string;
+  title: string;
+  width: number;
+  height: number;
 }
 
 export interface ConnectionInfo {
@@ -145,7 +163,11 @@ export const api = {
   deleteEntry: (id: string) => Go.DeleteEntry(id),
   toggleFavorite: (id: string) => Go.ToggleFavorite(id),
 
-  connect: (id: string) => cast<ConnectResult>(Go.Connect(id)),
+  connect: (id: string, width: number, height: number) => cast<ConnectResult>(Go.Connect(id, width, height)),
+  rdpClose: (id: string) => Go.RDPClose(id),
+  rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
+  rdpAttach: (id: string) => Go.RDPAttach(id),
+  viewerInfo: () => cast<ViewerInfo>(ViewerGo.Info()),
   connectionInfo: (id: string) => cast<ConnectionInfo>(Go.GetConnectionInfo(id)),
   mfaPassword: () => Go.GetMFAPassword(),
   saveMfaKey: () => Go.SaveMFASSHKey(),
@@ -159,6 +181,7 @@ export const api = {
   killSession: (id: string) => Go.KillSession(id),
 
   copy: (text: string) => ClipboardSetText(text),
+  clipboardText: () => ClipboardGetText(),
   on: EventsOn,
 };
 

@@ -122,6 +122,7 @@ export namespace main {
 	    version: string;
 	    os: string;
 	    freerdp: string;
+	    rdpEmbedded: boolean;
 	    freerdpError: string;
 	
 	    static createFrom(source: any = {}) {
@@ -138,11 +139,13 @@ export namespace main {
 	        this.version = source["version"];
 	        this.os = source["os"];
 	        this.freerdp = source["freerdp"];
+	        this.rdpEmbedded = source["rdpEmbedded"];
 	        this.freerdpError = source["freerdpError"];
 	    }
 	}
 	export class ConnectResult {
 	    action: string;
+	    url: string;
 	    sessionId: string;
 	    name: string;
 	
@@ -153,6 +156,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.action = source["action"];
+	        this.url = source["url"];
 	        this.sessionId = source["sessionId"];
 	        this.name = source["name"];
 	    }
@@ -223,6 +227,26 @@ export namespace main {
 	        this.command = source["command"];
 	    }
 	}
+	export class ViewerInfo {
+	    sessionId: string;
+	    url: string;
+	    title: string;
+	    width: number;
+	    height: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ViewerInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionId = source["sessionId"];
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	    }
+	}
 
 }
 
@@ -263,6 +287,7 @@ export namespace store {
 	    tenantSubdomain: string;
 	    identityUrl: string;
 	    rdpMode: string;
+	    rdpClient: string;
 	    freerdpPath: string;
 	    freerdpExtraArgs: string;
 	    rdpGatewayHost: string;
@@ -292,6 +317,7 @@ export namespace store {
 	        this.tenantSubdomain = source["tenantSubdomain"];
 	        this.identityUrl = source["identityUrl"];
 	        this.rdpMode = source["rdpMode"];
+	        this.rdpClient = source["rdpClient"];
 	        this.freerdpPath = source["freerdpPath"];
 	        this.freerdpExtraArgs = source["freerdpExtraArgs"];
 	        this.rdpGatewayHost = source["rdpGatewayHost"];

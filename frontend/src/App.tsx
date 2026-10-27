@@ -7,6 +7,7 @@ import {
   Link2,
   ListTree,
   Loader2,
+  Monitor,
   LogOut,
   Pencil,
   Play,
@@ -29,22 +30,28 @@ import {
   errorMessage,
   ExternalSession,
   RdpExit,
+  RdpStateEvent,
   Settings,
 } from './api';
 import Login from './components/Login';
 import NavTree from './components/NavTree';
 import Dashboard from './components/Dashboard';
 import TerminalTab from './components/TerminalTab';
+import RdpTab from './rdp/RdpTab';
+import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
 import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog, SettingsDialog } from './components/Dialogs';
 import { useToast } from './components/Toasts';
 import { buildTree, findFolder, ROOT_LOCAL, ROOT_SIA, TreeNode, View } from './tree';
 
-interface SshTab {
+interface SessionTab {
+  kind: 'ssh' | 'rdp';
   tabId: string;
   connectionId: string;
   title: string;
   status: string;
+  url?: string; // rdp: viewer stream
+  detached?: boolean;
 }
 
 type Dialog =
@@ -77,7 +84,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set([ROOT_SIA, ROOT_LOCAL]));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<SshTab[]>([]);
+  const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sessions, setSessions] = useState<ExternalSession[]>([]);
   const [connecting, setConnecting] = useState<Set<string>>(new Set());
@@ -137,6 +144,12 @@ export default function App() {
   useEffect(() => {
     const offs = [
       api.on('sessions:changed', loadSessions),
+      api.on('rdp:state', (e: RdpStateEvent) => {
+        setTabs((t) => t.map((x) => (x.tabId === e.id ? { ...x, status: e.state } : x)));
+      }),
+      api.on('rdp:attached', (id: string) => {
+        setTabs((t) => t.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
+      }),
       api.on('rdp:exit', (info: RdpExit) => {
         if (info.exitCode !== 0) {
           toast('error', `Session RDP « ${info.name} » terminée (code ${info.exitCode})`, info.output || undefined);
@@ -184,12 +197,20 @@ export default function App() {
 
   // ------------------------------------------------------------ actions
   const connect = useCallback(
-    async (c: Connection) => {
+    async (c: Connection, replaceTab?: string) => {
       setConnecting((s) => new Set(s).add(c.id));
       try {
-        const r = await api.connect(c.id);
-        if (r.action === 'ssh-embedded') {
-          setTabs((t) => [...t, { tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting' }]);
+        // Room available for an embedded RDP session (tab area minus its toolbar).
+        const area = document.querySelector('.tab-content')?.getBoundingClientRect();
+        const width = Math.floor(area?.width || 1280);
+        const height = Math.floor((area?.height || 800) - 36);
+        const r = await api.connect(c.id, width, height);
+        if (r.action === 'ssh-embedded' || r.action === 'rdp-embedded') {
+          const tab: SessionTab = {
+            kind: r.action === 'rdp-embedded' ? 'rdp' : 'ssh',
+            tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting', url: r.url,
+          };
+          setTabs((t) => [...(replaceTab ? t.filter((x) => x.tabId !== replaceTab) : t), tab]);
           setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
           toast('success', `Session RDP « ${c.name} »`, 'FreeRDP démarre avec le mot de passe MFA caching SIA.');
@@ -236,6 +257,7 @@ export default function App() {
   };
 
   const closeTab = (tabId: string) => {
+    if (tabs.find((x) => x.tabId === tabId)?.kind === 'rdp') api.rdpClose(tabId);
     setTabs((t) => t.filter((x) => x.tabId !== tabId));
     setActiveTab((cur) => (cur === tabId ? 'dashboard' : cur));
   };
@@ -442,7 +464,7 @@ export default function App() {
                 onAuxClick={(e) => e.button === 1 && closeTab(t.tabId)}
               >
                 <span className={`tab-dot status-${t.status}`} />
-                <SquareTerminal size={14} />
+                {t.kind === 'rdp' ? <Monitor size={14} /> : <SquareTerminal size={14} />}
                 <span className="tab-title">{t.title}</span>
                 <button
                   className="tab-close"
@@ -476,7 +498,38 @@ export default function App() {
                 onCloseTab={closeTab}
               />
             </div>
-            {tabs.map((t) => (
+            {tabs.filter((t) => t.kind === 'rdp').map((t) => (
+              <RdpTab
+                key={t.tabId}
+                tabId={t.tabId}
+                title={t.title}
+                url={t.url!}
+                status={t.status}
+                active={activeTab === t.tabId}
+                detached={!!t.detached}
+                onStatus={(id: string, s: RdpState, msg: string) => {
+                  setTabStatus(id, s);
+                  if (s === 'closed' && msg && msg !== 'Session terminée') toast('error', `Session RDP « ${t.title} »`, msg);
+                }}
+                onInfo={(msg) => toast('info', t.title, msg)}
+                onDetach={() => {
+                  const area = document.querySelector('.tab-content')?.getBoundingClientRect();
+                  api
+                    .rdpDetach(t.tabId, t.title, Math.floor(area?.width || 1280), Math.floor(area?.height || 800))
+                    .then(() => setTabs((x) => x.map((y) => (y.tabId === t.tabId ? { ...y, detached: true } : y))))
+                    .catch((e) => toast('error', 'Détacher', errorMessage(e)));
+                }}
+                onAttach={() => api.rdpAttach(t.tabId)}
+                onClose={() => closeTab(t.tabId)}
+                onReconnect={() => {
+                  const c = connections.find((x) => x.id === t.connectionId);
+                  if (!c) return;
+                  api.rdpClose(t.tabId);
+                  connect(c, t.tabId);
+                }}
+              />
+            ))}
+            {tabs.filter((t) => t.kind === 'ssh').map((t) => (
               <TerminalTab
                 key={t.tabId}
                 tabId={t.tabId}
@@ -510,6 +563,7 @@ export default function App() {
         <SettingsDialog
           settings={settings}
           version={state.version}
+          rdpEmbedded={state.rdpEmbedded}
           onClose={() => setDialog(null)}
           onSaved={async (s) => {
             setSettings(s);

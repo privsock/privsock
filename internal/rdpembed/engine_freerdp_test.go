@@ -1,0 +1,177 @@
+//go:build freerdp
+
+package rdpembed
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// startSampleServer runs FreeRDP's sample server (sfreerdp-server) with a
+// throw-away self-signed certificate.
+func startSampleServer(t *testing.T) int {
+	bin, err := exec.LookPath("sfreerdp-server")
+	if err != nil {
+		t.Skip("sfreerdp-server not installed")
+	}
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
+	if out, err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt,
+		"-days", "1", "-subj", "/CN=localhost").CombinedOutput(); err != nil {
+		t.Skipf("openssl: %v %s", err, out)
+	}
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	cmd := exec.Command(bin, "--cert="+crt, "--key="+key, fmt.Sprintf("--port=%d", port))
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	for i := 0; i < 50; i++ {
+		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			c.Close()
+			return port
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("sample server did not start")
+	return 0
+}
+
+func TestEmbeddedSessionAgainstSampleServer(t *testing.T) {
+	port := startSampleServer(t)
+	states := make(chan StateEvent, 8)
+	m := NewManager(func(e StateEvent) { states <- e })
+
+	_, err := m.Start("t1", "test", []string{
+		fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:test", "/p:test", "/cert:ignore", "/size:800x600",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, err := m.URL("t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A wrong token must be refused.
+	if _, _, err := websocket.DefaultDialer.Dial(url+"x", nil); err == nil {
+		t.Fatal("viewer with a wrong token accepted")
+	}
+
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	deadline := time.Now().Add(20 * time.Second)
+	var gotSize, gotConnected, gotFrame bool
+	var w, h int
+	for time.Now().Before(deadline) && !(gotSize && gotConnected && gotFrame) {
+		conn.SetReadDeadline(deadline)
+		kind, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read: %v (size=%v connected=%v frame=%v)", err, gotSize, gotConnected, gotFrame)
+		}
+		if kind == websocket.TextMessage {
+			var msg map[string]interface{}
+			_ = json.Unmarshal(data, &msg)
+			switch msg["t"] {
+			case "size":
+				gotSize = true
+				w, h = int(msg["w"].(float64)), int(msg["h"].(float64))
+			case "state":
+				if msg["s"] == StateConnected {
+					gotConnected = true
+				}
+				if msg["s"] == StateClosed {
+					t.Fatalf("session closed: %v", msg["msg"])
+				}
+			}
+			continue
+		}
+		rw := int(binary.LittleEndian.Uint16(data[5:]))
+		rh := int(binary.LittleEndian.Uint16(data[7:]))
+		if data[0] == msgFill && len(data) == 13 {
+			gotFrame = true
+			continue
+		}
+		if data[0] != msgRaw || len(data) != 9+rw*rh*4 {
+			t.Fatalf("malformed frame: len=%d w=%d h=%d", len(data), rw, rh)
+		}
+		if rw > 0 && rh > 0 {
+			gotFrame = true
+		}
+	}
+	if !gotSize || !gotConnected || !gotFrame {
+		t.Fatalf("size=%v connected=%v frame=%v", gotSize, gotConnected, gotFrame)
+	}
+	if w != 800 || h != 600 {
+		t.Fatalf("unexpected desktop size %dx%d", w, h)
+	}
+
+	// Input must not crash the engine.
+	_ = conn.WriteJSON(map[string]interface{}{"t": "m", "f": 0x0800, "x": 100, "y": 100})
+	_ = conn.WriteJSON(map[string]interface{}{"t": "k", "c": 0x1E, "d": true})
+	_ = conn.WriteJSON(map[string]interface{}{"t": "k", "c": 0x1E, "d": false})
+	_ = conn.WriteJSON(map[string]interface{}{"t": "type", "s": "héllo\n"})
+	time.Sleep(300 * time.Millisecond)
+
+	m.Stop("t1")
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case e := <-states:
+			if e.State == StateClosed {
+				return
+			}
+		case <-timeout:
+			t.Fatal("session did not close")
+		}
+	}
+}
+
+func TestEmbeddedSessionConnectionFailure(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close() // nothing listens there anymore
+	states := make(chan StateEvent, 8)
+	m := NewManager(func(e StateEvent) { states <- e })
+	if _, err := m.Start("t2", "fail", []string{fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:a", "/p:b", "/cert:ignore", "/timeout:3000"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-states:
+		if e.State != StateClosed || e.Message == "" {
+			t.Fatalf("unexpected %+v", e)
+		}
+		t.Logf("failure reported as: %s", e.Message)
+	case <-time.After(30 * time.Second):
+		t.Fatal("failure not reported")
+	}
+	if _, err := m.Start("t3", "bad", []string{"/nonexistent-option-xyz"}); err == nil {
+		t.Fatal("invalid arguments must be rejected")
+	}
+	_ = os.Getpid()
+}
+
+func TestGraphicsPipelineWithH264(t *testing.T) {
+	// The arguments used for SIA sessions must request GFX with H.264 / AVC444.
+	caps := gfxCaps([]string{"/v:gw.example", "/u:secureaccess /i a@b /s t /a srv /m", "/p:x",
+		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/network:auto"})
+	if caps&7 != 7 {
+		t.Fatalf("gfx caps = %b, want GFX+H264+AVC444", caps)
+	}
+}

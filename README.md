@@ -8,8 +8,10 @@ Gestionnaire de connexions RDP / SSH « à la Remote Desktop Manager », adossé
 - récupération automatique des machines accessibles (portail **CyberArk Access** : comptes
   vaultés et cibles ZSP) ;
 - un double-clic ouvre la session :
-  - **RDP** : FreeRDP est lancé avec le **mot de passe MFA caching** SIA (`DPA-RDP`)
-    — ou, au choix, avec le fichier `.rdp` généré par SIA ;
+  - **RDP** : la session s'affiche **dans un onglet de l'application** (libfreerdp
+    intégrée). L'onglet peut être **détaché** dans une fenêtre séparée, puis rattaché, sans
+    reconnexion. L'authentification utilise le **mot de passe MFA caching** SIA (`DPA-RDP`)
+    ou le fichier `.rdp` généré par SIA. Le client FreeRDP externe reste disponible ;
   - **SSH** : un onglet terminal intégré (xterm.js) se connecte à la passerelle SIA avec la
     **clé SSH MFA caching**. Il utilise le client OpenSSH du système dans un pseudo-terminal
     (ou, au choix, le moteur natif Go). Un terminal externe est aussi possible ;
@@ -25,7 +27,9 @@ main.go / app.go            Liaison Wails : API exposée à l'interface
 internal/cyberark/identity  Dialogue MFA Identity (Start/AdvanceAuthentication) piloté par l'UI
 internal/cyberark/client    Services du SDK idsec : Access assets, SIA SSO (mot de passe,
                             clé SSH, fichier RDP) – refresh du jeton géré par le SDK
-internal/launch             FreeRDP (détection, arguments, suivi des processus), terminal externe
+internal/launch             Arguments FreeRDP, client FreeRDP externe, terminal externe
+internal/rdpembed           RDP intégré : libfreerdp (cgo, tag « freerdp »), flux WebSocket local
+frontend/src/rdp            Affichage <canvas>, clavier/souris, onglet et fenêtre détachée
 internal/sshterm            Sessions SSH intégrées (x/crypto/ssh, TOFU sur la passerelle)
 internal/store              Paramètres et entrées locales (JSON dans le dossier de config)
 frontend/                   React + TypeScript + xterm.js
@@ -37,6 +41,35 @@ rejoue donc le même dialogue Identity sous forme de machine à états. Le jeton
 obtenu est ensuite injecté dans `auth.IdsecISPAuth`, puis tous les appels passent par le SDK :
 `access/assets`, `sia/sso` et le refresh du jeton.
 
+### RDP intégré
+
+```
+libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'écran) ──WebSocket 127.0.0.1──▶ <canvas> (onglet)
+          ▲                                                    │                       └─▶ <canvas> (fenêtre détachée)
+          └──── clavier / souris / redimensionnement ◀─────────┘
+```
+
+- `shim.c` pilote le client FreeRDP 3. Il reprend l'analyseur de ligne de commande de FreeRDP,
+  donc les mêmes options que le client externe (passerelle SIA, `/cert`, résolution
+  dynamique…). Il remonte les rectangles modifiés, les curseurs, les messages de la
+  passerelle et les erreurs.
+- Le flux est servi sur `127.0.0.1`, protégé par un jeton aléatoire par session.
+- Une fenêtre détachée est un second processus de l'application, ouvert sur le même flux.
+  Le jeton lui est transmis par variable d'environnement, jamais dans la ligne de commande.
+- La session reste dans le processus principal : détacher ou rattacher ne reconnecte pas.
+- Clavier : les touches physiques sont envoyées en scancodes, donc la disposition (AZERTY…)
+  est celle de la session Windows. Le bouton « Taper le presse-papiers » saisit un texte
+  dans la session.
+- Performances :
+  - FreeRDP décode en BGRA, le format de ses chemins SIMD/NEON ;
+  - H.264 (GFX AVC420/AVC444) est décodé par OpenH264, compilé en statique ;
+  - l'écran est découpé en tuiles de 64×64 : seules les tuiles modifiées sont envoyées, et
+    une tuile d'une seule couleur part sous forme de simple remplissage ;
+  - le spectateur accuse réception de ce qu'il a dessiné et le moteur garde au plus 4 Mo en
+    vol : en cas de charge, les images intermédiaires sont sautées au lieu de s'accumuler.
+- Pas encore pris en charge en mode intégré : presse-papiers partagé, son,
+  redirection de lecteurs. Utilisez le client externe si besoin.
+
 ## Prérequis
 
 | Outil | Version |
@@ -46,7 +79,29 @@ obtenu est ensuite injecté dans `auth.IdsecISPAuth`, puis tous les appels passe
 | Wails CLI | `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
 | Linux | `libgtk-3-dev libwebkit2gtk-4.1-dev` (build avec `-tags webkit2_41`) |
 
-### FreeRDP
+### FreeRDP intégré (recommandé)
+
+Le moteur intégré est activé par l'option de compilation `-tags freerdp`. La bibliothèque
+est compilée **en statique** (FreeRDP et OpenSSL) et liée dans l'exécutable : aucune
+installation de FreeRDP n'est nécessaire sur le poste.
+
+```bash
+scripts/build-freerdp.sh          # libfreerdp minimale et statique dans third_party/freerdp (~5 min)
+PKG_CONFIG=$PWD/scripts/pkg-config-static wails build -tags freerdp
+```
+
+`scripts/build-freerdp.sh` cible macOS 12 par défaut (`MACOSX_DEPLOYMENT_TARGET`). OpenSSL
+vient de Homebrew : la version minimale de macOS du binaire est donc celle de la machine de
+compilation. Pour viser plus ancien, compilez OpenSSL avec la même cible.
+
+Sans `-tags freerdp`, l'application se compile sans cgo, par exemple pour Windows depuis
+macOS, et utilise le client FreeRDP externe.
+
+Sous Windows, le workflow CI compile avec la chaîne MSYS2 UCRT64 et son paquet FreeRDP. Les
+DLL sont copiées à côté de l'exécutable. Ce chemin n'a pas encore été validé sur un poste
+Windows.
+
+### Client FreeRDP externe (optionnel)
 
 L'application cherche, dans l'ordre : le chemin configuré dans les paramètres, puis un client
 **à côté de l'exécutable** (`./freerdp/…`, ou `Contents/Resources/freerdp/` dans le bundle
@@ -61,15 +116,17 @@ macOS), puis les emplacements standards et le `PATH`. Sont reconnus `sdl-freerdp
 ## Compiler
 
 ```bash
-wails dev                                      # développement (rechargement à chaud)
-wails build                                    # plateforme courante
-wails build -platform windows/amd64            # Windows depuis macOS/Linux
-wails build -platform linux/amd64 -tags webkit2_41   # sur une machine Linux
-go test ./internal/...
+export PKG_CONFIG=$PWD/scripts/pkg-config-static   # moteur RDP intégré (après build-freerdp.sh)
+wails dev -tags freerdp                        # développement (rechargement à chaud)
+wails build -tags freerdp                      # plateforme courante, RDP intégré
+wails build -platform windows/amd64            # Windows depuis macOS (sans RDP intégré)
+wails build -tags "freerdp webkit2_41"         # sur une machine Linux
+go test ./internal/...                         # tests unitaires
+go test -tags freerdp ./internal/rdpembed/     # RDP intégré, contre sfreerdp-server
 ```
 
-Le workflow `.github/workflows/build.yml` produit les trois binaires (macOS universel,
-Windows, Linux).
+Le workflow `.github/workflows/build.yml` produit les binaires macOS (arm64), Linux et
+Windows, avec le moteur RDP intégré.
 
 ## Utilisation
 
@@ -103,6 +160,12 @@ Raccourcis : `⌘/Ctrl+F` recherche, `F5` actualiser, `⌘/Ctrl+N` nouvelle entr
 
 ## Sécurité
 
+- Certificats RDP : par défaut `/cert:deny` sur macOS et Linux, comme le recommande
+  CyberArk. La connexion est refusée si la passerelle n'est pas authentifiée par une autorité
+  du système ; avec OpenSSL statique, les racines viennent du trousseau macOS ou du magasin
+  Linux. Sous Windows, le défaut est `/cert:tofu` (confiance au premier usage).
+- RDP intégré : le flux d'affichage n'écoute que sur `127.0.0.1` et exige un jeton aléatoire
+  par session.
 - Le mot de passe MFA caching est passé à FreeRDP via `/p:` (FreeRDP le masque dans la liste
   des processus après lecture). Il n'est jamais écrit sur disque.
 - Clé SSH MFA caching :
