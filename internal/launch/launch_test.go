@@ -100,3 +100,23 @@ func TestShellQuote(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+func TestBuildFreeRDPArgsHiDPI(t *testing.T) {
+	s := store.DefaultSettings()
+	t2 := RDPTarget{Gateway: "gw", Username: "u", Password: "p", EmbedWidth: 2880, EmbedHeight: 1720, EmbedScale: 200}
+	argv, err := BuildFreeRDPArgs(s, t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(argv, " ")
+	for _, want := range []string{"/size:2880x1720", "/scale-desktop:200", "/scale-device:180"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing %s in %s", want, args)
+		}
+	}
+	t2.EmbedScale = 100
+	argv, _ = BuildFreeRDPArgs(s, t2)
+	if args := strings.Join(argv, " "); strings.Contains(args, "/scale") {
+		t.Errorf("unexpected scaling at 100%%: %s", args)
+	}
+}

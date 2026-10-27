@@ -58,9 +58,9 @@ func (e *freerdpEngine) mouse(flags, x, y uint16) {
 	tracef("mouse-sent x=%d y=%d", x, y)
 }
 
-func (e *freerdpEngine) resize(w, h int) error {
+func (e *freerdpEngine) resize(w, h, scale int) error {
 	var rc C.int = -1
-	e.with(func(ctx unsafe.Pointer) { rc = C.srdp_resize(ctx, C.uint32_t(w), C.uint32_t(h)) })
+	e.with(func(ctx unsafe.Pointer) { rc = C.srdp_resize(ctx, C.uint32_t(w), C.uint32_t(h), C.uint16_t(scale)) })
 	if rc != 0 {
 		return fmt.Errorf("redimensionnement refusé")
 	}

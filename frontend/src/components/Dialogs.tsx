@@ -394,6 +394,10 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               <label className="check">
                 <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> Authentification NLA (CredSSP) — désactivée pour SIA, comme dans RDM
               </label>
+              <label className="check">
+                <input type="checkbox" checked={s.rdpNoHiDpi} onChange={(e) => set('rdpNoHiDpi', e.target.checked)} /> Session intégrée en résolution logique
+                (moins de pixels à transférer, mais rendu flou sur écran Retina)
+              </label>
 
               <h4>Affichage</h4>
               <label className="check">

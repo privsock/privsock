@@ -201,11 +201,13 @@ export default function App() {
     async (c: Connection, replaceTab?: string) => {
       setConnecting((s) => new Set(s).add(c.id));
       try {
-        // Room available for an embedded RDP session (tab area minus its toolbar).
+        // Room available for an embedded RDP session (tab area minus its
+        // toolbar), in physical pixels: Windows scales its UI, as RDM on Retina.
         const area = document.querySelector('.tab-content')?.getBoundingClientRect();
-        const width = Math.floor(area?.width || 1280);
-        const height = Math.floor((area?.height || 800) - 36);
-        const r = await api.connect(c.id, width, height);
+        const dpr = settingsRef.current?.rdpNoHiDpi ? 1 : window.devicePixelRatio || 1;
+        const width = Math.floor((area?.width || 1280) * dpr) & ~1;
+        const height = Math.floor(((area?.height || 800) - 36) * dpr) & ~1;
+        const r = await api.connect(c.id, width, height, Math.round(dpr * 100));
         if (r.action === 'ssh-embedded' || r.action === 'rdp-embedded') {
           const tab: SessionTab = {
             kind: r.action === 'rdp-embedded' ? 'rdp' : 'ssh',

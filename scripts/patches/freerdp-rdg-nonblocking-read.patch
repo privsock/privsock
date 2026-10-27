@@ -1,0 +1,14 @@
+--- a/libfreerdp/core/gateway/rdg.c
++++ b/libfreerdp/core/gateway/rdg.c
+@@ -2059,6 +2059,11 @@
+ 				if (!BIO_should_retry(rdg->tlsOut->bio))
+ 					return -1;
+ 
++				/* No packet started yet: return to the event loop instead of waiting
++				 * for the next server packet (blocks the session thread for seconds). */
++				if (!readCount)
++					return 0;
++
+ 				BIO_wait_read(rdg->tlsOut->bio, 50);
+ 				continue;
+ 			}

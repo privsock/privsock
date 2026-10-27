@@ -36,6 +36,6 @@ void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode);
 void srdp_unicode(void* ctx, int down, uint16_t code);
 void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y);
 // Asks the server for a new resolution (display control channel); returns 0 on success.
-int srdp_resize(void* ctx, uint32_t width, uint32_t height);
+int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale);
 
 #endif

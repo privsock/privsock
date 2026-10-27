@@ -37,7 +37,7 @@ type engine interface {
 	key(down, repeat bool, scancode uint32)
 	unicode(code uint16)
 	mouse(flags, x, y uint16)
-	resize(width, height int) error
+	resize(width, height, scale int) error
 	stop()
 }
 
@@ -115,6 +115,7 @@ type Session struct {
 	ID    string
 	Title string
 	token string
+	hiDPI bool // desktop in physical pixels: viewers draw it 1:1 on HiDPI screens
 
 	// Guarded by mu (cheap operations only: FreeRDP's thread takes it per frame).
 	mu       sync.Mutex
@@ -180,7 +181,7 @@ func (s *Session) stateMessageLocked() []byte {
 }
 
 func (s *Session) sizeMessageLocked() []byte {
-	b, _ := json.Marshal(map[string]interface{}{"t": "size", "w": s.width, "h": s.height})
+	b, _ := json.Marshal(map[string]interface{}{"t": "size", "w": s.width, "h": s.height, "hd": s.hiDPI})
 	return b
 }
 
@@ -406,6 +407,7 @@ type inputMessage struct {
 	Y  int    `json:"y"`
 	W  int    `json:"w"`
 	H  int    `json:"h"`
+	SC int    `json:"sc"` // resize: display scaling in percent
 	S  string `json:"s"`  // text to type
 	B  int64  `json:"b"`  // ack: bytes drawn so far
 	TS int64  `json:"ts"` // pong: timestamp of the ping
@@ -453,7 +455,7 @@ func (s *Session) handleInput(m inputMessage) {
 		e.mouse(m.F, clamp16(m.X, w), clamp16(m.Y, h))
 	case "resize":
 		if m.W >= 200 && m.H >= 200 && m.W <= 8192 && m.H <= 8192 {
-			_ = e.resize(m.W, m.H)
+			_ = e.resize(m.W, m.H, min(max(m.SC, 100), 500))
 		}
 	case "cad":
 		for _, sc := range []uint32{scCtrl, scAlt, scDelete} {
@@ -634,7 +636,8 @@ func randomToken() string {
 }
 
 // Start opens a session with FreeRDP command line arguments (without argv[0]).
-func (m *Manager) Start(id, title string, args []string) (*Session, error) {
+// hiDPI tells viewers the desktop is in physical pixels (drawn 1:1 on Retina).
+func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, error) {
 	if !Available() {
 		return nil, errors.New("moteur RDP intégré non disponible dans cette version")
 	}
@@ -643,7 +646,7 @@ func (m *Manager) Start(id, title string, args []string) (*Session, error) {
 	}
 	s := &Session{
 		ID: id, Title: title, token: randomToken(), state: StateConnecting,
-		viewers: map[*viewer]struct{}{}, onState: m.onState,
+		viewers: map[*viewer]struct{}{}, onState: m.onState, hiDPI: hiDPI,
 	}
 	m.mu.Lock()
 	m.sessions[id] = s

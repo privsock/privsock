@@ -303,6 +303,7 @@ export namespace store {
 	    rdpCodec: string;
 	    rdpNla: boolean;
 	    rdpLightProfile: boolean;
+	    rdpNoHiDpi: boolean;
 	    sshMode: string;
 	    sshEngine: string;
 	    sshPath: string;
@@ -336,6 +337,7 @@ export namespace store {
 	        this.rdpCodec = source["rdpCodec"];
 	        this.rdpNla = source["rdpNla"];
 	        this.rdpLightProfile = source["rdpLightProfile"];
+	        this.rdpNoHiDpi = source["rdpNoHiDpi"];
 	        this.sshMode = source["sshMode"];
 	        this.sshEngine = source["sshEngine"];
 	        this.sshPath = source["sshPath"];

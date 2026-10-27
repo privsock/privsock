@@ -1,0 +1,102 @@
+package rdpembed
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Synthetic sessions measure the display pipeline (framebuffer → WebSocket →
+// webview canvas) without an RDP server: a textured window moves over a
+// uniform desktop and the whole screen scrolls periodically. The server sends
+// pings in the stream; the viewer answers once everything before them has been
+// drawn, which gives the end-to-end display latency.
+
+type noopEngine struct{}
+
+func (noopEngine) key(bool, bool, uint32)       {}
+func (noopEngine) unicode(uint16)               {}
+func (noopEngine) mouse(uint16, uint16, uint16) {}
+func (noopEngine) resize(int, int, int) error   { return nil }
+func (noopEngine) stop()                        {}
+
+type latencyStats struct {
+	mu      sync.Mutex
+	samples []time.Duration
+}
+
+func (l *latencyStats) add(d time.Duration) {
+	l.mu.Lock()
+	l.samples = append(l.samples, d)
+	l.mu.Unlock()
+}
+
+// Report returns and resets the latency percentiles.
+func (l *latencyStats) report() string {
+	l.mu.Lock()
+	s := l.samples
+	l.samples = nil
+	l.mu.Unlock()
+	if len(s) == 0 {
+		return "latence: aucune mesure"
+	}
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	return fmt.Sprintf("latence p50=%v p95=%v max=%v (n=%d)",
+		s[len(s)/2].Round(time.Millisecond), s[len(s)*95/100].Round(time.Millisecond), s[len(s)-1].Round(time.Millisecond), len(s))
+}
+
+// StartSynthetic opens a synthetic session of the given size.
+func (m *Manager) StartSynthetic(id string, w, h int, report func(string)) (*Session, error) {
+	if err := m.ensureServer(); err != nil {
+		return nil, err
+	}
+	s := &Session{ID: id, Title: "Banc d'essai", token: randomToken(), state: StateConnected,
+		viewers: map[*viewer]struct{}{}, eng: noopEngine{}, latency: &latencyStats{}}
+	m.mu.Lock()
+	m.sessions[id] = s
+	m.mu.Unlock()
+	s.desktopSize(w, h)
+
+	go func() {
+		desk := make([]byte, w*h*4) // BGRA
+		for i := 0; i < len(desk); i += 4 {
+			desk[i], desk[i+1], desk[i+2] = 0x80, 0x50, 0x20
+		}
+		s.frame(0, 0, w, h, desk, w*4)
+		const ww, wh = 800, 600
+		win := make([]byte, ww*wh*4)
+		tick := time.NewTicker(time.Second / 60)
+		defer tick.Stop()
+		last := time.Now()
+		for n := 0; ; n++ {
+			now := <-tick.C
+			c := byte(n * 5)
+			if (n/180)%4 == 3 {
+				// Full-screen scroll, like a long page or a video.
+				for i := 0; i < len(desk); i += 4 {
+					desk[i], desk[i+1], desk[i+2] = byte(i>>9)+c, byte(i>>14), c
+				}
+				s.frame(0, 0, w, h, desk, w*4)
+			} else {
+				for i := 0; i < len(win); i += 4 {
+					win[i], win[i+1], win[i+2] = c, byte(i>>11), 255-c
+				}
+				x := (n * 6) % (w - ww)
+				s.frame(x, 100, ww, wh, win, ww*4)
+			}
+			if n%15 == 0 {
+				payload, _ := json.Marshal(map[string]interface{}{"t": "ping", "ts": now.UnixNano()})
+				s.mu.Lock()
+				s.queueTextLocked(payload)
+				s.mu.Unlock()
+			}
+			if time.Since(last) > 3*time.Second {
+				last = time.Now()
+				report(s.latency.report())
+			}
+		}
+	}()
+	return s, nil
+}

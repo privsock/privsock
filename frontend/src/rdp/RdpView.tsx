@@ -22,6 +22,19 @@ interface Props {
 }
 
 /**
+ * CSS cursor for a server pointer image. On a HiDPI session Windows draws it
+ * at its display scale: declared as a high density image so it keeps its
+ * normal size (hotspot in CSS pixels), plain image as a fallback.
+ */
+function cursorStyle(png: string, x: number, y: number, dpr: number): string {
+  const url = `url(data:image/png;base64,${png})`;
+  const plain = `${url} ${x} ${y}, auto`;
+  if (dpr <= 1) return plain;
+  const hd = `-webkit-image-set(${url} ${dpr}x) ${Math.round(x / dpr)} ${Math.round(y / dpr)}, auto`;
+  return CSS.supports('cursor', hd) ? hd : plain;
+}
+
+/**
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
@@ -30,6 +43,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
   const remote = useRef({ w: 0, h: 0 });
+  // Desktop in physical pixels (HiDPI session): drawn 1:1 on device pixels.
+  const hiDPI = useRef(false);
   const scale = useRef(1);
   const pressed = useRef(new Set<number>());
   const [state, setState] = useState<RdpState>('connecting');
@@ -43,15 +58,24 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
   }, []);
 
-  // Fit the remote desktop in the container (never upscale: keep it crisp).
+  const pixelRatio = () => (hiDPI.current ? window.devicePixelRatio || 1 : 1);
+
+  // Fit the remote desktop in the container, one remote pixel per device pixel
+  // at most (never upscale: keep it crisp), aligned on the device pixel grid.
   const layout = useCallback(() => {
     const c = canvas.current;
     const box = container.current;
     if (!c || !box || !remote.current.w) return;
-    const s = Math.min(1, box.clientWidth / remote.current.w, box.clientHeight / remote.current.h);
+    const dpr = pixelRatio();
+    const s = Math.min(1 / dpr, box.clientWidth / remote.current.w, box.clientHeight / remote.current.h);
     scale.current = s;
-    c.style.width = `${Math.floor(remote.current.w * s)}px`;
-    c.style.height = `${Math.floor(remote.current.h * s)}px`;
+    const w = remote.current.w * s;
+    const h = remote.current.h * s;
+    const snap = (v: number) => Math.round(v * dpr) / dpr;
+    c.style.width = `${snap(w)}px`;
+    c.style.height = `${snap(h)}px`;
+    c.style.left = `${snap((box.clientWidth - w) / 2)}px`;
+    c.style.top = `${snap((box.clientHeight - h) / 2)}px`;
   }, []);
 
   useImperativeHandle(ref, () => ({
@@ -155,6 +179,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       const m = JSON.parse(ev.data);
       switch (m.t) {
         case 'size':
+          hiDPI.current = !!m.hd;
           enqueue({ size: [m.w, m.h] });
           break;
         case 'ping':
@@ -167,7 +192,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           break;
         case 'cursor':
           if (m.kind === 'hidden') canvas.current!.style.cursor = 'none';
-          else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, auto`;
+          else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = cursorStyle(m.png, m.x, m.y, pixelRatio());
           else canvas.current!.style.cursor = 'default';
           break;
         case 'info':
@@ -194,10 +219,11 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       layout();
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        const w = Math.floor(box.clientWidth) & ~1;
-        const h = Math.floor(box.clientHeight);
+        const dpr = pixelRatio();
+        const w = Math.floor(box.clientWidth * dpr) & ~1;
+        const h = Math.floor(box.clientHeight * dpr) & ~1;
         if (!active || w < 200 || h < 200) return;
-        if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h });
+        if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h, sc: Math.round(dpr * 100) });
       }, 600);
     });
     ro.observe(box);

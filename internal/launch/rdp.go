@@ -102,8 +102,22 @@ type RDPTarget struct {
 	Username string // SIA connection string ("secureaccess /i ... /m")
 	Password string // MFA caching token
 	RDPFile  string // when set, the other fields are ignored
-	// Embedded engine: size of the application tab (no window options).
+	// Embedded engine: size of the application tab in physical pixels (no
+	// window options) and Windows scaling in percent (200 on Retina).
 	EmbedWidth, EmbedHeight int
+	EmbedScale              int
+}
+
+// DeviceScale returns the RDP device scale factor (100, 140 or 180) closest
+// below a desktop scale in percent.
+func DeviceScale(scale int) int {
+	switch {
+	case scale >= 180:
+		return 180
+	case scale >= 140:
+		return 140
+	}
+	return 100
 }
 
 // SIA RD Gateway credentials. They are documented constants, not secrets:
@@ -181,6 +195,11 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	switch {
 	case embedded:
 		args = append(args, fmt.Sprintf("/size:%dx%d", t.EmbedWidth&^1, t.EmbedHeight))
+		if t.EmbedScale > 100 {
+			// Physical pixels, Windows scales its UI (as RDM on Retina).
+			args = append(args, fmt.Sprintf("/scale-desktop:%d", min(t.EmbedScale, 500)),
+				fmt.Sprintf("/scale-device:%d", DeviceScale(t.EmbedScale)))
+		}
 	case s.RDPFullscreen:
 		args = append(args, "/f")
 	case s.RDPWidth > 0 && s.RDPHeight > 0:

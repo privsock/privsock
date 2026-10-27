@@ -1665,6 +1665,7 @@ code {
   background: #0d0f13;
 }
 .rdp-canvas {
+  position: absolute;
   display: block;
   outline: none;
   image-rendering: auto;

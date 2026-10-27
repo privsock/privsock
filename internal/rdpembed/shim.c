@@ -71,7 +71,7 @@ struct srdpInput
 	uint16_t flags;
 	uint16_t x, y;
 	uint32_t code; // scancode / unicode / width
-	uint32_t extra; // key: down | repeat << 1 ; resize: height
+	uint32_t extra; // key: down | repeat << 1 ; resize: height (scale in flags)
 };
 
 static void srdp_flush_input(srdpContext* c);
@@ -572,7 +572,7 @@ static void srdp_enqueue(srdpContext* c, const struct srdpInput* in)
 	(void)SetEvent(c->inputEvent);
 }
 
-static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height)
+static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height, uint32_t scale)
 {
 	if (!c->disp || !c->disp->SendMonitorLayout)
 		return;
@@ -581,8 +581,8 @@ static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height)
 	layout.Width = width & ~1u; // must be even
 	layout.Height = height;
 	layout.Orientation = ORIENTATION_LANDSCAPE;
-	layout.DesktopScaleFactor = 100;
-	layout.DeviceScaleFactor = 100;
+	layout.DesktopScaleFactor = scale;
+	layout.DeviceScaleFactor = scale >= 180 ? 180 : scale >= 140 ? 140 : 100;
 	(void)c->disp->SendMonitorLayout(c->disp, 1, &layout);
 }
 
@@ -619,7 +619,7 @@ static void srdp_flush_input(srdpContext* c)
 				(void)freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code);
 				break;
 			case SRDP_IN_RESIZE:
-				srdp_send_resize(c, in->code, in->extra);
+				srdp_send_resize(c, in->code, in->extra, in->flags);
 				break;
 			default:
 				break;
@@ -647,12 +647,12 @@ void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y)
 	srdp_enqueue((srdpContext*)ctx, &in);
 }
 
-int srdp_resize(void* ctx, uint32_t width, uint32_t height)
+int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale)
 {
 	srdpContext* c = (srdpContext*)ctx;
 	if (!c->disp)
 		return -1;
-	struct srdpInput in = { .kind = SRDP_IN_RESIZE, .code = width, .extra = height };
+	struct srdpInput in = { .kind = SRDP_IN_RESIZE, .flags = scale, .code = width, .extra = height };
 	srdp_enqueue(c, &in);
 	return 0;
 }

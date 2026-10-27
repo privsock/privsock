@@ -37,6 +37,7 @@ type Settings struct {
 	RDPCodec             string `json:"rdpCodec"`        // "rfx" (RemoteFX progressive, as Remote Desktop Manager) or "h264" (AVC420/AVC444)
 	RDPNla               bool   `json:"rdpNla"`          // CredSSP before TLS; off for the SIA proxy, as in RDM
 	RDPLightProfile      bool   `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
+	RDPNoHiDPI           bool   `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on Retina) instead of physical pixels
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"

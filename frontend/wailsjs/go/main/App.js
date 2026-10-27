@@ -26,8 +26,8 @@ export function BrowseFile(arg1) {
   return window['go']['main']['App']['BrowseFile'](arg1);
 }
 
-export function Connect(arg1, arg2, arg3) {
-  return window['go']['main']['App']['Connect'](arg1, arg2, arg3);
+export function Connect(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['Connect'](arg1, arg2, arg3, arg4);
 }
 
 export function DeleteEntry(arg1) {

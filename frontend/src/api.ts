@@ -57,6 +57,7 @@ export interface Settings {
   rdpCodec: 'rfx' | 'h264';
   rdpNla: boolean;
   rdpLightProfile: boolean;
+  rdpNoHiDpi: boolean;
   sshMode: 'embedded' | 'external';
   sshEngine: 'openssh' | 'native';
   sshPath: string;
@@ -167,7 +168,7 @@ export const api = {
   deleteEntry: (id: string) => Go.DeleteEntry(id),
   toggleFavorite: (id: string) => Go.ToggleFavorite(id),
 
-  connect: (id: string, width: number, height: number) => cast<ConnectResult>(Go.Connect(id, width, height)),
+  connect: (id: string, width: number, height: number, scale: number) => cast<ConnectResult>(Go.Connect(id, width, height, scale)),
   rdpClose: (id: string) => Go.RDPClose(id),
   rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
   rdpAttach: (id: string) => Go.RDPAttach(id),

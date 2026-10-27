@@ -435,8 +435,8 @@ func targetWithPort(address string, port, defaultPort int) string {
 // Connect opens the connection: an RDP session in the application (or a
 // FreeRDP window), an external terminal, or tells the UI to open an embedded
 // SSH tab (then SSHStart is called). width/height is the size available for
-// an embedded RDP tab.
-func (a *App) Connect(id string, width, height int) (ConnectResult, error) {
+// an embedded RDP tab in physical pixels, scale the display scaling in percent.
+func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error) {
 	c, err := a.findConnection(id)
 	if err != nil {
 		return ConnectResult{}, err
@@ -454,7 +454,7 @@ func (a *App) Connect(id string, width, height int) (ConnectResult, error) {
 		if !embedded {
 			width, height = 0, 0
 		}
-		sessionID, err := a.connectRDP(client, s, c, width, height)
+		sessionID, err := a.connectRDP(client, s, c, width, height, scale)
 		if err != nil {
 			return ConnectResult{}, err
 		}
@@ -511,10 +511,13 @@ func (a *App) rdpGatewayAndUser(claims *cyberark.Claims, s store.Settings, c Con
 	return gateway, user
 }
 
-func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection, embedWidth, embedHeight int) (string, error) {
+func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection, embedWidth, embedHeight, scale int) (string, error) {
 	sessionID := newID("rdp-")
 	embedded := embedWidth > 0 && embedHeight > 0
-	target := launch.RDPTarget{Title: c.Name + " (SIA)", EmbedWidth: embedWidth, EmbedHeight: embedHeight}
+	if s.RDPNoHiDPI || scale < 100 {
+		scale = 100
+	}
+	target := launch.RDPTarget{Title: c.Name + " (SIA)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
 	var cleanup func()
 
 	if s.RDPMode == "rdpfile" {
@@ -558,7 +561,7 @@ func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection
 		return "", err
 	}
 	if embedded {
-		_, err := a.rdp.Start(sessionID, c.Name, args)
+		_, err := a.rdp.Start(sessionID, c.Name, args, scale > 100)
 		// The .rdp file (if any) is read while parsing the arguments.
 		if cleanup != nil {
 			cleanup()

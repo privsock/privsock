@@ -81,6 +81,13 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
     autre thread bloque derrière la lecture réseau de la passerelle ;
   - trace de diagnostic : créer le fichier `rdp-trace.on` dans le dossier de données de
     l'application. Les événements sont écrits dans `rdp-trace.log`.
+- Netteté sur écran HiDPI (Retina) : comme RDM, la session intégrée est ouverte à la résolution
+  physique de l'onglet (par exemple 2880×1720 au lieu de 1440×860) avec une mise à l'échelle
+  Windows de 200 % (`/scale-desktop`, `/scale-device`, et la même échelle lors des
+  redimensionnements). Chaque pixel distant est affiché sur un pixel de l'écran, aligné sur la
+  grille. Le transport local (WebSocket, pixels bruts sans perte) n'altère pas l'image.
+  L'option « Session intégrée en résolution logique » revient à l'ancien comportement : moins de
+  pixels à transférer, mais l'image est agrandie et floue.
 - Rendu, comme dans RDM :
   - FreeRDP dessine directement dans un tampon partagé avec Go ;
   - le rappel de fin d'image ne fait que transmettre la liste précise des rectangles modifiés
