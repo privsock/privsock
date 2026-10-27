@@ -12,6 +12,7 @@ enum {
 	SRDP_EVENT_MESSAGE = 2, // logon error / gateway message, informative
 	SRDP_EVENT_CERT_REJECTED = 3,
 	SRDP_EVENT_NO_UNICODE = 4, // the server (or the gateway) does not accept Unicode keyboard events
+	SRDP_EVENT_GRAPHICS = 5,   // msg "gfx" (graphics pipeline) or "legacy" (bitmap updates)
 };
 
 enum {
@@ -33,6 +34,7 @@ const char* srdp_error_string(uint32_t code);
 // 4 full window drag, 5 menu animations, 6 font smoothing, 7 desktop composition.
 int srdp_profile(void* ctx);
 uint32_t srdp_keyboard_layout(void* ctx);
+uint32_t srdp_cache_flags(void* ctx);
 
 void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode);
 void srdp_unicode(void* ctx, int down, uint16_t code);

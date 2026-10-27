@@ -98,15 +98,21 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
   - les saisies (souris, clavier, texte, redimensionnement) sont mises en file et envoyées par
     le thread de session lui-même, réveillé immédiatement. Écrire depuis un
     autre thread bloque derrière la lecture réseau de la passerelle ;
-  - trace de diagnostic : créer le fichier `rdp-trace.on` dans le dossier de données de
-    l'application. Les événements sont écrits dans `rdp-trace.log`.
+  - trace de diagnostic : voir « Diagnostic » ci-dessous (`rdp-trace.log`).
 - Netteté sur écran HiDPI : la session intégrée est ouverte à la résolution
   physique de l'onglet (par exemple 2880×1720 au lieu de 1440×860) avec une mise à l'échelle
   Windows de 200 % (`/scale-desktop`, `/scale-device`, et la même échelle lors des
   redimensionnements). Chaque pixel distant est affiché sur un pixel de l'écran, aligné sur la
   grille. Le transport local (WebSocket, pixels bruts sans perte) n'altère pas l'image.
-  L'option « Session intégrée en résolution logique » revient à l'ancien comportement : moins de
-  pixels à transférer, mais l'image est agrandie et floue.
+  Réglage « Résolution de la session intégrée » :
+  - **Automatique** (défaut) : HiDPI, sauf si le serveur n'ouvre pas le pipeline graphique
+    (accélération graphique désactivée côté serveur). Windows envoie alors des bitmaps encodés
+    en logiciel, dont le coût suit le nombre de pixels : mesuré, le serveur ne produisait que
+    3 à 4 images par seconde d'une fenêtre déplacée en HiDPI. La session passe d'elle-même en
+    résolution logique (4 fois moins de pixels) via le canal d'affichage, sans reconnexion,
+    et les connexions suivantes vers la même cible démarrent directement ainsi ;
+  - **HiDPI** : toujours en pixels physiques ;
+  - **Logique** : toujours en points (image agrandie, moins nette, moins de pixels).
 - Rendu :
   - FreeRDP dessine directement dans un tampon partagé avec Go ;
   - le rappel de fin d'image ne fait que transmettre la liste précise des rectangles modifiés
@@ -114,7 +120,17 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
     aussitôt vers le serveur, qui règle son débit dessus ;
   - le thread de session tourne en priorité interactive sur macOS ;
   - toutes les tuiles d'une image partent dans un seul message, dessiné d'un bloc au prochain
-    rafraîchissement de l'écran : une image n'apparaît jamais à moitié peinte.
+    rafraîchissement de l'écran : une image n'apparaît jamais à moitié peinte ;
+  - au plus un message par rafraîchissement (15 ms), après 2 ms de regroupement. Sans pipeline
+    graphique (accélération graphique désactivée côté serveur), Windows envoie chaque bitmap
+    64×64 comme une mise à jour séparée, jusqu'à 2 400 par seconde quand une fenêtre bouge :
+    transmises une à une, elles dessinaient la fenêtre par morceaux ;
+  - une image peut être en vol pendant que la précédente est dessinée (fenêtre de contrôle de
+    flux = 1,5 × la dernière image) : une image HiDPI complète fait environ 20 Mo ;
+  - caches bitmap et hors écran activés (`/cache:bitmap:on,offscreen:on`), comme mstsc et RDM,
+    pour ce même chemin bitmap ;
+  - banc d'essai : `PAM_RDP_BENCH=2880x1720` (onglet HiDPI) ou `PAM_RDP_BENCH=2880x1720,tiles`
+    (mises à jour 64×64 étalées, comme sans pipeline graphique).
 - Banc d'essai de l'affichage : `PAM_RDP_BENCH=1 "…/PAM Desktop Manager.app/Contents/MacOS/pam-desktop-manager"`
   ouvre une session synthétique et affiche dans la console le débit et la latence du rendu.
   Mesure dans WKWebView : 60 images/s, latence ≈ 14 ms jusqu'à l'affichage (synchronisé sur
@@ -302,6 +318,20 @@ d'outils apparaît alors en approchant le pointeur du bord supérieur.
     lieu du MFA.
 
   Le mode **« Fichier RDP généré par le PAM »** reste disponible.
+
+## Diagnostic
+
+Paramètres → Général → Diagnostic, désactivé par défaut :
+
+- **Activer les journaux de diagnostic** : trace du RDP intégré (`rdp-trace.log` : canaux et
+  capacités négociés, statistiques de mise à jour toutes les 3 s, envois clavier) et ouvertures
+  SFTP (`sftp.log`, avec la sortie détaillée de `ssh -v`), dans le dossier de données ;
+- **Ouvrir le dossier**, **Effacer les journaux** ;
+- **Créer un rapport…** : un `.zip` (dans Téléchargements par défaut) avec les journaux,
+  la version, le système et les paramètres, à joindre à un signalement.
+
+Les journaux ne contiennent ni mot de passe ni clé, mais des noms d'utilisateurs, de machines
+et de passerelles.
 
 ## Sécurité
 

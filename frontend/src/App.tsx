@@ -47,6 +47,7 @@ import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog, SettingsDialog } 
 import { useToast } from './components/Toasts';
 import { useAsk } from './components/Ask';
 import { language, locale, setLanguage, t } from './i18n';
+import { legacyGraphics, resolutionMode } from './rdp/resolution';
 import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './tree';
 
 /** In-page drag of a tab in the tab bar. */
@@ -216,7 +217,11 @@ export default function App() {
         // Room available for an embedded RDP session (tab area minus its
         // toolbar), in physical pixels: Windows scales its UI on HiDPI screens.
         const area = document.querySelector('.tab-content')?.getBoundingClientRect();
-        const dpr = settingsRef.current?.rdpNoHiDpi ? 1 : window.devicePixelRatio || 1;
+        // Logical points when configured, or for a server already seen without
+        // graphics pipeline (automatic mode).
+        const mode = resolutionMode(settingsRef.current);
+        const logical = mode === 'logical' || (mode === 'auto' && legacyGraphics.has(c.id));
+        const dpr = logical ? 1 : window.devicePixelRatio || 1;
         const width = Math.floor((area?.width || 1280) * dpr) & ~1;
         const height = Math.floor(((area?.height || 800) - 36) * dpr) & ~1;
         const r = await api.connect(c.id, width, height, Math.round(dpr * 100));
@@ -569,6 +574,9 @@ export default function App() {
                 key={tab.tabId}
                 keyboard={settings.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode'}
                 layoutSetting={settings.rdpKeyboardLayout || ''}
+                resolution={resolutionMode(settings)}
+                initialGraphics={legacyGraphics.has(tab.connectionId) ? 'legacy' : undefined}
+                onGraphics={(g) => (g === 'legacy' ? legacyGraphics.add(tab.connectionId) : legacyGraphics.delete(tab.connectionId))}
                 tabId={tab.tabId}
                 title={tab.title}
                 url={tab.url!}

@@ -301,6 +301,7 @@ func TestSFTPOpenSSHNotSFTP(t *testing.T) {
 	port, _ := strconv.Atoi(portStr)
 	dir := t.TempDir()
 	m := NewManager(dir, &recorder{closed: make(chan string, 1)})
+	m.SetDiagnostics(true)
 
 	for _, reply := range [][]byte{[]byte("Welcome to the gateway\r\n"), {}} {
 		fakeSubsystem = reply

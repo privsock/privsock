@@ -79,10 +79,17 @@ type viewer struct {
 	// Flow control: the viewer acknowledges the bytes it has drawn; no more
 	// than flowWindow bytes are left in flight, so neither the socket nor the
 	// webview buffers frames (which would add latency).
-	sent  int64
-	acked atomic.Int64
-	ackCh chan struct{} // capacity 1
+	sent       int64
+	lastBundle int64 // size of the last bundle sent
+	acked      atomic.Int64
+	ackCh      chan struct{} // capacity 1
 }
+
+// Pacing of the bundles sent to a viewer (see serveViewer).
+const (
+	frameInterval = 15 * time.Millisecond // just under a 60 Hz display frame
+	gatherDelay   = 2 * time.Millisecond
+)
 
 const (
 	flowWindow = 4 << 20
@@ -93,7 +100,10 @@ const (
 func (v *viewer) waitWindow() bool {
 	timeout := time.NewTimer(ackTimeout)
 	defer timeout.Stop()
-	for v.sent-v.acked.Load() > flowWindow {
+	// One bundle may be in flight while the viewer draws the previous one
+	// (a full HiDPI frame is ~20 MB, more than flowWindow).
+	window := max(int64(flowWindow), v.lastBundle+v.lastBundle/2)
+	for v.sent-v.acked.Load() > window {
 		select {
 		case <-v.ackCh:
 		case <-v.done:
@@ -119,7 +129,15 @@ type Session struct {
 	token string
 	hiDPI bool // desktop in physical pixels: viewers draw it 1:1 on HiDPI screens
 
-	noUnicode bool // guarded by mu: Unicode keyboard events not accepted by the server
+	noUnicode bool   // guarded by mu: Unicode keyboard events not accepted by the server
+	graphics  string // guarded by mu: "gfx", "legacy" or "" (not known yet)
+
+	benchSent, benchBytes atomic.Int64 // bundles / bytes sent (benchmark report)
+	statSent, statBytes   atomic.Int64 // same, for the trace
+
+	// Update statistics for the trace, guarded by mu.
+	statFrames, statRects, statPixels int
+	statStart                         time.Time
 
 	// Guarded by mu (cheap operations only: FreeRDP's thread takes it per frame).
 	mu       sync.Mutex
@@ -170,12 +188,27 @@ func (s *Session) setState(state, msg string) {
 func (s *Session) setUnicode(ok bool) {
 	s.mu.Lock()
 	s.noUnicode = !ok
-	s.queueTextLocked(capsMessage(ok))
+	s.queueTextLocked(s.capsMessageLocked())
 	s.mu.Unlock()
 }
 
-func capsMessage(unicode bool) []byte {
-	b, _ := json.Marshal(map[string]interface{}{"t": "caps", "unicode": unicode})
+// setGraphics records whether the server uses the graphics pipeline: without
+// it (legacy bitmap updates), viewers in automatic resolution switch the
+// session to logical points, four times fewer pixels for the server to encode.
+func (s *Session) setGraphics(gfx bool) {
+	s.mu.Lock()
+	s.graphics = map[bool]string{true: "gfx", false: "legacy"}[gfx]
+	s.queueTextLocked(s.capsMessageLocked())
+	s.mu.Unlock()
+	tracef("graphics %s", s.graphics)
+}
+
+func (s *Session) capsMessageLocked() []byte {
+	m := map[string]interface{}{"t": "caps", "unicode": !s.noUnicode}
+	if s.graphics != "" {
+		m["graphics"] = s.graphics
+	}
+	b, _ := json.Marshal(m)
 	return b
 }
 
@@ -242,11 +275,18 @@ func (s *Session) desktopSize(w, h int) {
 // dirty marks rectangles (x, y, w, h quadruples) as changed. Called on
 // FreeRDP's thread for every frame: it must stay cheap.
 func (s *Session) dirty(rects []int32) {
-	if len(rects) >= 4 {
-		tracef("frame n=%d first=%d,%d,%dx%d", len(rects)/4, rects[0], rects[1], rects[2], rects[3])
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Trace: what the server updates, every 3 s (frames, rectangles, pixels),
+	// against what reaches the viewers (bundles).
+	s.statFrames++
+	s.statRects += len(rects) / 4
+	if d := time.Since(s.statStart); d >= 3*time.Second {
+		tracef("stats server %.0f img/s %.0f rect/s %.1f Mpx/s, sent %.0f img/s %.0f Mo/s",
+			float64(s.statFrames)/d.Seconds(), float64(s.statRects)/d.Seconds(), float64(s.statPixels)/d.Seconds()/1e6,
+			float64(s.statSent.Swap(0))/d.Seconds(), float64(s.statBytes.Swap(0))/d.Seconds()/1e6)
+		s.statFrames, s.statRects, s.statPixels, s.statStart = 0, 0, 0, time.Now()
+	}
 	for i := 0; i+3 < len(rects); i += 4 {
 		x, y, w, h := int(rects[i]), int(rects[i+1]), int(rects[i+2]), int(rects[i+3])
 		if x < 0 {
@@ -262,6 +302,7 @@ func (s *Session) dirty(rects []int32) {
 		if w <= 0 || h <= 0 {
 			continue
 		}
+		s.statPixels += w * h
 		tx0, tx1 := x/tileSize, (x+w-1)/tileSize
 		ty0, ty1 := y/tileSize, (y+h-1)/tileSize
 		for v := range s.viewers {
@@ -516,8 +557,8 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
 	v.texts = append(v.texts, s.stateMessageLocked())
-	if s.noUnicode {
-		v.texts = append(v.texts, capsMessage(false))
+	if s.noUnicode || s.graphics != "" {
+		v.texts = append(v.texts, s.capsMessageLocked())
 	}
 	if s.width > 0 && s.tilesX > 0 {
 		v.texts = append(v.texts, s.sizeMessageLocked())
@@ -565,15 +606,35 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	var lastSend time.Time
 	for {
 		select {
 		case <-v.done:
 			return
 		case <-v.wake:
 		}
-		// Send until nothing is pending; frames arriving meanwhile only mark
-		// tiles, which are picked up by the next round.
+		// Gather the updates of one display frame. Without graphics pipeline
+		// the server sends each 64×64 bitmap as a separate update, spread
+		// over the frame (thousands per second when a window moves): sent one
+		// by one, a window would be drawn in pieces over several display
+		// frames. At most one bundle per display frame, and a short gathering
+		// delay for a burst that starts.
+		wait := max(time.Until(lastSend.Add(frameInterval)), gatherDelay)
+		select {
+		case <-v.done:
+			return
+		case <-time.After(wait):
+		}
+		// Wait for the viewer to draw what it has before taking the tiles:
+		// the bundle then carries the freshest content.
+		if !v.waitWindow() {
+			return
+		}
+		// One round: control messages, then one bundle of everything dirty.
+		// Updates arriving meanwhile only mark tiles: the next round (paced)
+		// picks them up.
 		for {
+			round := time.Now() // the pace counts from the snapshot, not from the end of the send
 			s.mu.Lock()
 			texts := v.texts
 			v.texts = nil
@@ -582,12 +643,9 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 			var bundle []byte
 			if snap != nil {
 				bundle = s.encode(snap)
-			}
-			if len(texts) == 0 && bundle == nil {
-				if snap != nil {
+				if bundle == nil {
 					continue // resized meanwhile: send the new size and content
 				}
-				break
 			}
 			for _, t := range texts {
 				if conn.WriteMessage(websocket.TextMessage, t) != nil {
@@ -595,15 +653,25 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if bundle != nil {
-				if !v.waitWindow() {
-					return
-				}
 				if conn.WriteMessage(websocket.BinaryMessage, bundle) != nil {
 					return
 				}
 				v.sent += int64(len(bundle))
+				v.lastBundle = int64(len(bundle))
+				lastSend = round
+				s.benchSent.Add(1)
+				s.benchBytes.Add(int64(len(bundle)))
+				s.statSent.Add(1)
+				s.statBytes.Add(int64(len(bundle)))
 				tracef("bundle bytes=%d", len(bundle))
 			}
+			break
+		}
+		s.mu.Lock()
+		pending := v.anyDirty || len(v.texts) > 0
+		s.mu.Unlock()
+		if pending {
+			v.signal()
 		}
 	}
 }

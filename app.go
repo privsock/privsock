@@ -115,7 +115,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 	)
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
-	rdpembed.TraceDir = dataDir
+	a.applyDiagnostics(st.Settings())
 	a.viewers = map[string]*exec.Cmd{}
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
@@ -124,8 +124,13 @@ func NewApp(st *store.Store, dataDir string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	if os.Getenv("PAM_RDP_BENCH") != "" {
-		if _, err := a.rdp.StartSynthetic("bench", 1344, 800, func(r string) { fmt.Println("BENCH serveur:", r) }); err == nil {
+	if bench := os.Getenv("PAM_RDP_BENCH"); bench != "" {
+		// PAM_RDP_BENCH=1, or the desktop size: PAM_RDP_BENCH=2880x1720 (HiDPI tab).
+		w, h := 1344, 800
+		fmt.Sscanf(bench, "%dx%d", &w, &h)
+		// ",tiles": updates as 64×64 bitmaps (legacy path, no graphics pipeline).
+		tiles := strings.HasSuffix(bench, ",tiles")
+		if _, err := a.rdp.StartSynthetic("bench", w, h, tiles, func(r string) { fmt.Println("BENCH serveur:", r) }); err == nil {
 			a.benchURL, _ = a.rdp.URL("bench")
 		}
 	}
@@ -217,6 +222,7 @@ func (a *App) SaveSettings(s store.Settings) error {
 		return err
 	}
 	i18n.Set(i18n.Resolve(s.Language))
+	a.applyDiagnostics(s)
 	return nil
 }
 
@@ -540,7 +546,7 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, embedWidth, embedHeight, scale int) (string, error) {
 	sessionID := newID("rdp-")
 	embedded := embedWidth > 0 && embedHeight > 0
-	if s.RDPNoHiDPI || scale < 100 {
+	if s.Resolution() == "logical" || scale < 100 {
 		scale = 100
 	}
 	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}

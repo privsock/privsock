@@ -277,7 +277,10 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	} else {
 		args = append(args, "/gfx:RFX,progressive")
 	}
-	args = append(args, "+fonts")
+	// Caches for the legacy bitmap path (no graphics pipeline, e.g. without
+	// server-side graphics acceleration), as mstsc and RDM: the server reuses
+	// bitmaps (MemBlt orders) and off-screen surfaces instead of resending them.
+	args = append(args, "/cache:bitmap:on,offscreen:on", "+fonts")
 	if !s.RDPLightProfile {
 		args = append(args, "+window-drag", "+menu-anims", "+aero")
 	}

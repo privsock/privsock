@@ -19,7 +19,11 @@ export function BrowseFile(arg1:string):Promise<string>;
 
 export function BrowseFolder(arg1:string):Promise<string>;
 
+export function ClearLogs():Promise<void>;
+
 export function Connect(arg1:string,arg2:number,arg3:number,arg4:number):Promise<main.ConnectResult>;
+
+export function CreateDiagnosticReport():Promise<string>;
 
 export function DeleteEntry(arg1:string):Promise<void>;
 
@@ -60,6 +64,8 @@ export function ListSessions():Promise<Array<launch.Session>>;
 export function Logout():Promise<void>;
 
 export function OpenDropFolder():Promise<void>;
+
+export function OpenLogsFolder():Promise<void>;
 
 export function RDPAttach(arg1:string):Promise<void>;
 

@@ -149,6 +149,13 @@ func sessionKeyboardLayout(args []string) uint32 {
 	return layout
 }
 
+// sessionCacheFlags parses FreeRDP arguments: bit 0 bitmap cache, bit 1 off-screen cache.
+func sessionCacheFlags(args []string) uint32 {
+	var flags uint32
+	withParsedArgs(args, func(ctx unsafe.Pointer) { flags = uint32(C.srdp_cache_flags(ctx)) })
+	return flags
+}
+
 // withParsedArgs creates a FreeRDP context from arguments (not connected).
 func withParsedArgs(args []string, fn func(ctx unsafe.Pointer)) {
 	initOnce.Do(func() {
@@ -221,6 +228,8 @@ func goEvent(h C.uintptr_t, kind C.int, msg *C.char) {
 		s.setState(StateConnected, "")
 	case C.SRDP_EVENT_NO_UNICODE:
 		s.setUnicode(false)
+	case C.SRDP_EVENT_GRAPHICS:
+		s.setGraphics(text == "gfx")
 	default:
 		s.info(text)
 	}

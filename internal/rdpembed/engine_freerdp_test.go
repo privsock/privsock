@@ -55,6 +55,7 @@ func TestEmbeddedSessionAgainstSampleServer(t *testing.T) {
 
 	_, err := m.Start("t1", "test", []string{
 		fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:test", "/p:test", "/cert:ignore", "/size:800x600",
+		"/cache:bitmap:on,offscreen:on", // as in production (legacy bitmap path)
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +173,13 @@ func TestSessionProfile(t *testing.T) {
 	// Light profile.
 	if p := sessionProfile(append(base, "/gfx:RFX,progressive")); p != profGFX|profFontSmoothing {
 		t.Fatalf("light profile = %08b", p)
+	}
+	// Caches of the legacy bitmap path: off by default in FreeRDP, enabled as in mstsc / RDM.
+	if got := sessionCacheFlags(base); got != 0 {
+		t.Fatalf("caches enabled by default: %b", got)
+	}
+	if got := sessionCacheFlags(append(base, "/cache:bitmap:on,offscreen:on")); got != 3 {
+		t.Fatalf("cache flags = %b, want 11", got)
 	}
 	// Announced keyboard layout (client core data).
 	if got := sessionKeyboardLayout(append(base, "/kbd:layout:0x0000040C,unicode:on")); got != 0x040C {

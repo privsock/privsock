@@ -1,8 +1,9 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, X } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, FileArchive, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import { api, Connection, ConnectionInfo, Entry, errorMessage, Settings } from '../api';
 import { useToast } from './Toasts';
 import { LANGUAGES, t } from '../i18n';
+import { resolutionMode } from '../rdp/resolution';
 
 /** Inserts elements into a translated sentence in place of its {name} placeholders. */
 function markup(text: string, nodes: Record<string, ReactNode>): ReactNode {
@@ -340,6 +341,42 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <span>{t("URL du service d'identité (optionnel)")}</span>
                 <input value={s.identityUrl} onChange={(e) => set('identityUrl', e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
               </label>
+
+              <h4>{t('Diagnostic')}</h4>
+              <label className="check">
+                <input type="checkbox" checked={!!s.diagnostics} onChange={(e) => set('diagnostics', e.target.checked)} />{' '}
+                {t('Activer les journaux de diagnostic (sessions RDP intégrées, ouvertures SFTP)')}
+              </label>
+              <p className="hint">
+                {t('À activer pour reproduire un problème, puis à joindre au rapport. Les journaux ne contiennent ni mot de passe ni clé, mais des noms d’utilisateurs, de machines et de passerelles. Ils grossissent pendant les sessions : désactivez-les ensuite.')}
+              </p>
+              <div className="drive-row">
+                <button className="btn small" onClick={() => api.openLogsFolder()}>
+                  <FolderOpen size={14} /> {t('Ouvrir le dossier')}
+                </button>
+                <button
+                  className="btn small"
+                  onClick={() =>
+                    api
+                      .clearLogs()
+                      .then(() => toast('success', t('Journaux effacés')))
+                      .catch((e) => toast('error', t('Diagnostic'), errorMessage(e)))
+                  }
+                >
+                  <Trash2 size={14} /> {t('Effacer les journaux')}
+                </button>
+                <button
+                  className="btn small"
+                  onClick={() =>
+                    api
+                      .createDiagnosticReport()
+                      .then((path) => path && toast('success', t('Rapport de diagnostic créé'), path))
+                      .catch((e) => toast('error', t('Diagnostic'), errorMessage(e)))
+                  }
+                >
+                  <FileArchive size={14} /> {t('Créer un rapport…')}
+                </button>
+              </div>
             </>
           )}
 
@@ -417,10 +454,23 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               <label className="check">
                 <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> {t('Authentification NLA (CredSSP) — désactivée pour la passerelle PAM')}
               </label>
-              <label className="check">
-                <input type="checkbox" checked={s.rdpNoHiDpi} onChange={(e) => set('rdpNoHiDpi', e.target.checked)} />{' '}
-                {t('Session intégrée en résolution logique (moins de pixels à transférer, mais rendu flou sur écran HiDPI)')}
-              </label>
+              <div className="field">
+                <span>{t('Résolution de la session intégrée')}</span>
+                <div className="segmented">
+                  {(['auto', 'hidpi', 'logical'] as const).map((m) => (
+                    <button
+                      key={m}
+                      className={resolutionMode(s) === m ? 'on' : ''}
+                      onClick={() => setS({ ...s, rdpResolution: m, rdpNoHiDpi: false })}
+                    >
+                      {m === 'auto' ? t('Automatique') : m === 'hidpi' ? t('HiDPI (nette)') : t('Logique (fluide)')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="hint">
+                {t('Automatique : pixels physiques (net sur écran HiDPI), sauf si le serveur n’utilise pas l’accélération graphique ; la session passe alors en résolution logique, quatre fois moins de pixels à encoder pour le serveur, donc bien plus fluide.')}
+              </p>
 
               <h4>{t('Clavier')}</h4>
               <div className="field">

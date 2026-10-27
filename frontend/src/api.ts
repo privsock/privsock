@@ -58,6 +58,7 @@ export interface Settings {
   rdpNla: boolean;
   rdpLightProfile: boolean;
   rdpNoHiDpi: boolean;
+  rdpResolution: string;
   rdpKeyboard: 'scancode' | 'unicode';
   rdpKeyboardLayout: string;
   rdpDropFolder: boolean;
@@ -69,6 +70,7 @@ export interface Settings {
   sshTerminal: string;
   terminalFontSize: number;
   terminalFont: string;
+  diagnostics: boolean;
   language: string;
   theme: 'dark' | 'light';
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
@@ -245,6 +247,9 @@ export const api = {
   rdpDropFiles: (paths: string[]) => cast<DropResult>(Go.RDPDropFiles(paths)),
   openDropFolder: () => Go.OpenDropFolder(),
   browseFolder: (title: string) => Go.BrowseFolder(title),
+  openLogsFolder: () => Go.OpenLogsFolder(),
+  clearLogs: () => Go.ClearLogs(),
+  createDiagnosticReport: () => Go.CreateDiagnosticReport(),
   keyboardInfo: () => cast<{ layouts: { id: number; name: string }[]; detected: number }>(Go.GetKeyboardInfo()),
 
   sessions: () => cast<ExternalSession[]>(Go.ListSessions()),

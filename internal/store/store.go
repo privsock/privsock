@@ -42,7 +42,8 @@ type Settings struct {
 	RDPDrives            []Drive `json:"rdpDrives"`         // local folders redirected as drives
 	RDPKeyboard          string  `json:"rdpKeyboard"`       // embedded: "scancode" (physical keys) or "unicode" (characters, any remote layout)
 	RDPKeyboardLayout    string  `json:"rdpKeyboardLayout"` // layout announced to the server: "" = local one, "none", or a KLID "0x0000040C"
-	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`        // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
+	RDPResolution        string  `json:"rdpResolution"`     // embedded: "auto" (HiDPI, logical points without graphics pipeline), "hidpi" or "logical"
+	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`        // deprecated: RDPResolution "logical" (read for older configurations)
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -52,10 +53,25 @@ type Settings struct {
 	TerminalFontSize int    `json:"terminalFontSize"`
 	TerminalFont     string `json:"terminalFont"`
 
+	// Diagnostic logs (RDP trace, SFTP starts), off by default.
+	Diagnostics bool `json:"diagnostics"`
+
 	// UI
 	Language string `json:"language"` // "" = system language, or "fr", "en", "de", "es", "it"
 	Theme    string `json:"theme"`    // "dark" or "light"
 	GroupBy  string `json:"groupBy"`  // "domain", "platform", "access", "network", "none"
+}
+
+// Resolution returns the resolution mode of embedded sessions.
+func (s Settings) Resolution() string {
+	switch s.RDPResolution {
+	case "auto", "hidpi", "logical":
+		return s.RDPResolution
+	}
+	if s.RDPNoHiDPI {
+		return "logical"
+	}
+	return "auto"
 }
 
 // Drive is a local folder redirected into RDP sessions (\\tsclient\<Name>).

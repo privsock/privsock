@@ -47,8 +47,10 @@ func (l *latencyStats) report() string {
 		s[len(s)/2].Round(time.Millisecond), s[len(s)*95/100].Round(time.Millisecond), s[len(s)-1].Round(time.Millisecond), len(s))
 }
 
-// StartSynthetic opens a synthetic session of the given size.
-func (m *Manager) StartSynthetic(id string, w, h int, report func(string)) (*Session, error) {
+// StartSynthetic opens a synthetic session of the given size. With tiles, the
+// moving window is delivered as separate 64×64 updates, like the legacy
+// bitmap path of a server without graphics pipeline.
+func (m *Manager) StartSynthetic(id string, w, h int, tiles bool, report func(string)) (*Session, error) {
 	if err := m.ensureServer(); err != nil {
 		return nil, err
 	}
@@ -65,7 +67,8 @@ func (m *Manager) StartSynthetic(id string, w, h int, report func(string)) (*Ses
 			desk[i], desk[i+1], desk[i+2] = 0x80, 0x50, 0x20
 		}
 		s.frame(0, 0, w, h, desk, w*4)
-		const ww, wh = 800, 600
+		// A large window dragged across the desktop (≈ 55 % × 60 % of it).
+		ww, wh := w*55/100, h*60/100
 		win := make([]byte, ww*wh*4)
 		tick := time.NewTicker(time.Second / 60)
 		defer tick.Stop()
@@ -83,8 +86,18 @@ func (m *Manager) StartSynthetic(id string, w, h int, report func(string)) (*Ses
 				for i := 0; i < len(win); i += 4 {
 					win[i], win[i+1], win[i+2] = c, byte(i>>11), 255-c
 				}
-				x := (n * 6) % (w - ww)
-				s.frame(x, 100, ww, wh, win, ww*4)
+				x := (n * w / 200) % (w - ww)
+				if !tiles {
+					s.frame(x, h/8, ww, wh, win, ww*4)
+				}
+				for ty := 0; tiles && ty < wh; ty += 64 {
+					for tx := 0; tx < ww; tx += 64 {
+						tw, th := min(64, ww-tx), min(64, wh-ty)
+						s.frame(x+tx, h/8+ty, tw, th, win[ty*ww*4+tx*4:], ww*4)
+					}
+					// Spread over the frame, as updates arriving from the network.
+					time.Sleep(time.Second / 60 / time.Duration(wh/64+2))
+				}
 			}
 			if n%15 == 0 {
 				payload, _ := json.Marshal(map[string]interface{}{"t": "ping", "ts": now.UnixNano()})
@@ -92,9 +105,11 @@ func (m *Manager) StartSynthetic(id string, w, h int, report func(string)) (*Ses
 				s.queueTextLocked(payload)
 				s.mu.Unlock()
 			}
-			if time.Since(last) > 3*time.Second {
+			if d := time.Since(last); d > 3*time.Second {
 				last = time.Now()
-				report(s.latency.report())
+				b, by := s.benchSent.Swap(0), s.benchBytes.Swap(0)
+				report(fmt.Sprintf("%s, envoyé %.0f img/s %.0f Mo/s", s.latency.report(),
+					float64(b)/d.Seconds(), float64(by)/d.Seconds()/1e6))
 			}
 		}
 	}()

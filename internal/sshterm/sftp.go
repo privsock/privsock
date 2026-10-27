@@ -68,8 +68,10 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	// -v: ssh's diagnostics go to the log when the session cannot start.
-	args := append([]string{"-v"}, OpenSSHSFTPArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
+	args := OpenSSHSFTPArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)
+	if m.diagnostics.Load() {
+		args = append([]string{"-v"}, args...) // ssh's details for the diagnostic log
+	}
 	cmd := exec.Command(resolved, args...)
 	hideWindow(cmd)
 	stderr := &capped{max: 64 << 10}
@@ -131,7 +133,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 		}
 		stop()
 		m.logSFTP(p, args, started, res.err, stderr.String(), head.Bytes())
-		return nil, sftpError(res.err, stderr.String(), head.Bytes(), m.sftpLogPath())
+		return nil, sftpError(res.err, stderr.String(), head.Bytes())
 	}
 	m.logSFTP(p, args, started, nil, stderr.String(), nil)
 	stderr.Stop() // the session is up: stop collecting ssh's debug output
@@ -142,7 +144,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 }
 
 // sftpError explains a failed SFTP start: ssh's own error lines first.
-func sftpError(err error, stderr string, head []byte, logPath string) error {
+func sftpError(err error, stderr string, head []byte) error {
 	var lines []string
 	for _, l := range strings.Split(stderr, "\n") {
 		l = strings.TrimSpace(l)
@@ -159,7 +161,7 @@ func sftpError(err error, stderr string, head []byte, logPath string) error {
 	if len(head) > 0 {
 		msg += i18n.Tf(" — le serveur a répondu %q au lieu du protocole SFTP", printable(head, 160))
 	}
-	return i18n.Errorf("session SFTP impossible : %s (détails : %s)", msg, logPath)
+	return i18n.Errorf("session SFTP impossible : %s", msg)
 }
 
 func printable(b []byte, max int) string {
@@ -175,10 +177,20 @@ func printable(b []byte, max int) string {
 	return s
 }
 
-func (m *Manager) sftpLogPath() string { return filepath.Join(filepath.Dir(m.knownHosts), "sftp.log") }
+func (m *Manager) sftpLogPath() string { return filepath.Join(filepath.Dir(m.knownHosts), SFTPLogName) }
 
-// logSFTP appends the outcome of an SFTP start (never the key) to sftp.log.
+// SFTPLogName is the diagnostic log of SFTP starts, in the data directory.
+const SFTPLogName = "sftp.log"
+
+// SetDiagnostics enables the SFTP diagnostic log (settings → Diagnostic).
+func (m *Manager) SetDiagnostics(on bool) { m.diagnostics.Store(on) }
+
+// logSFTP appends the outcome of an SFTP start (never the key) to sftp.log,
+// when diagnostics are enabled.
 func (m *Manager) logSFTP(p Params, args []string, started time.Time, err error, stderr string, head []byte) {
+	if !m.diagnostics.Load() {
+		return
+	}
 	f, ferr := os.OpenFile(m.sftpLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if ferr != nil {
 		return

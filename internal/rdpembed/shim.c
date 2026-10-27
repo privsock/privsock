@@ -26,6 +26,7 @@
 #include <freerdp/client/disp.h>
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/disp.h>
+#include <freerdp/channels/rdpgfx.h>
 #include <freerdp/error.h>
 #include <freerdp/utils/helpers.h>
 
@@ -52,6 +53,7 @@ typedef struct
 	rdpClientContext common;
 	uintptr_t handle;
 	DispClientContext* disp;
+	BOOL gfx; // graphics pipeline channel opened by the server
 	uint8_t* buffer;  // framebuffer FreeRDP renders into (shared with Go)
 	int32_t* rects;   // dirty rectangles of the current frame (x, y, w, h)
 	size_t rectsCap;  // capacity in rectangles
@@ -234,10 +236,25 @@ static BOOL srdp_pointer_set_position(rdpContext* context, UINT32 x, UINT32 y)
 static void srdp_on_channel_connected(void* context, const ChannelConnectedEventArgs* e)
 {
 	srdpContext* c = (srdpContext*)context;
+	srdp_trace("channel %s", e->name);
 	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0)
+	{
 		c->disp = (DispClientContext*)e->pInterface;
+		// Dynamic channels are being opened: without the graphics pipeline
+		// by now, the server sends legacy bitmap updates (e.g. no graphics
+		// acceleration), whose cost grows with the number of pixels.
+		goEvent(c->handle, SRDP_EVENT_GRAPHICS, c->gfx ? "gfx" : "legacy");
+	}
 	else
+	{
+		if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0)
+		{
+			c->gfx = TRUE;
+			if (c->disp)
+				goEvent(c->handle, SRDP_EVENT_GRAPHICS, "gfx");
+		}
 		freerdp_client_OnChannelConnectedEventHandler(&c->common, e);
+	}
 }
 
 static void srdp_on_channel_disconnected(void* context, const ChannelDisconnectedEventArgs* e)
@@ -299,6 +316,12 @@ static BOOL srdp_post_connect(freerdp* instance)
 	// Requested with /kbd:unicode:on, kept only if the server announced it
 	// (input capability set).
 	const BOOL unicode = freerdp_settings_get_bool(context->settings, FreeRDP_UnicodeInput);
+	srdp_trace("caps gfx=%d bitmap-cache=%d offscreen=%d glyph=%d compression=%d",
+	           freerdp_settings_get_bool(context->settings, FreeRDP_SupportGraphicsPipeline),
+	           freerdp_settings_get_bool(context->settings, FreeRDP_BitmapCacheEnabled),
+	           freerdp_settings_get_uint32(context->settings, FreeRDP_OffscreenSupportLevel),
+	           freerdp_settings_get_uint32(context->settings, FreeRDP_GlyphSupportLevel),
+	           freerdp_settings_get_bool(context->settings, FreeRDP_CompressionEnabled));
 	srdp_trace("caps unicode=%d fastpath-input=%d keyboard-layout=0x%08x", unicode,
 	           freerdp_settings_get_bool(context->settings, FreeRDP_FastPathInput),
 	           freerdp_settings_get_uint32(context->settings, FreeRDP_KeyboardLayout));
@@ -501,8 +524,6 @@ uint32_t srdp_run(void* ctx)
 		const DWORD w = WaitForMultipleObjects(count + 1, handles, FALSE, 100);
 		if (w == WAIT_FAILED)
 			break;
-		if (w != WAIT_TIMEOUT)
-			srdp_trace("c-wake %s", w == WAIT_OBJECT_0 ? "input" : "network");
 		srdp_flush_input(c);
 		const UINT64 t0 = winpr_GetTickCount64NS();
 		if (!freerdp_check_event_handles(context))
@@ -671,6 +692,13 @@ int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale)
 uint32_t srdp_keyboard_layout(void* ctx)
 {
 	return freerdp_settings_get_uint32(((rdpContext*)ctx)->settings, FreeRDP_KeyboardLayout);
+}
+
+uint32_t srdp_cache_flags(void* ctx)
+{
+	rdpSettings* s = ((rdpContext*)ctx)->settings;
+	return (freerdp_settings_get_bool(s, FreeRDP_BitmapCacheEnabled) ? 1u : 0u) |
+	       (freerdp_settings_get_uint32(s, FreeRDP_OffscreenSupportLevel) ? 2u : 0u);
 }
 
 int srdp_profile(void* ctx)

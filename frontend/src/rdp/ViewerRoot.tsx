@@ -6,6 +6,7 @@ import { api } from '../api';
 import { t } from '../i18n';
 import RdpView, { RdpViewHandle } from './RdpView';
 import type { KeyboardMode } from './keyboard';
+import { resolutionMode } from './resolution';
 import { RdpToolbar, useDropToSession, useServerLayout } from './RdpTab';
 
 /** Root of a detached RDP window (second process of the application). */
@@ -71,7 +72,7 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
     <div className={`viewer-root ${fullscreen ? 'fullscreen' : ''}`}>
       {/* In full screen the toolbar slides in when the pointer reaches the top edge. */}
       {fullscreen ? <div className="viewer-hover-bar">{toolbar}</div> : toolbar}
-      <RdpView ref={view} url={info.url} title={info.title} active onState={(s) => setStatus(s)} onStats={bench ? (r) => api.benchReport(r) : undefined} onFiles={bench ? undefined : dropFiles} keyboard={keyboard} serverLayout={serverLayout} />
+      <RdpView ref={view} url={info.url} title={info.title} active onState={(s) => setStatus(s)} onStats={bench ? (r) => api.benchReport(r) : undefined} onFiles={bench ? undefined : dropFiles} keyboard={keyboard} serverLayout={serverLayout} resolution={resolutionMode(settings)} />
     </div>
   );
 }

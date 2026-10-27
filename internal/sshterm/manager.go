@@ -10,6 +10,7 @@ package sshterm
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"pam-desktop-manager/internal/i18n"
 )
@@ -56,6 +57,8 @@ type Manager struct {
 	sessions   map[string]*session
 	events     Events
 	knownHosts string
+	// diagnostics enables the SFTP log (see SetDiagnostics).
+	diagnostics atomic.Bool
 }
 
 // NewManager creates a manager storing gateway host keys in dataDir/known_hosts.

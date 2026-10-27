@@ -4,6 +4,7 @@ import { isFileDrag, useFileDrop } from '../filedrop';
 import { t } from '../i18n';
 import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, wheelFlags } from './keymap';
 import { KeyboardMode, KeyboardSender } from './keyboard';
+import type { ResolutionMode } from './resolution';
 
 export type RdpState = 'connecting' | 'connected' | 'closed';
 
@@ -28,6 +29,12 @@ interface Props {
   keyboard?: KeyboardMode;
   /** Keyboard layout of the remote session (Windows KLID, 0 = unknown). */
   serverLayout?: number;
+  /** Resolution mode (settings): in "auto", logical points without graphics pipeline. */
+  resolution?: ResolutionMode;
+  /** Whether the server uses the graphics pipeline ("gfx") or legacy bitmap updates. */
+  onGraphics?: (graphics: 'gfx' | 'legacy') => void;
+  /** What is already known of the server (automatic resolution). */
+  initialGraphics?: 'gfx' | 'legacy';
 }
 
 /**
@@ -47,13 +54,11 @@ function cursorStyle(png: string, x: number, y: number, dpr: number): string {
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0 }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0, resolution = 'auto', onGraphics, initialGraphics }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
   const remote = useRef({ w: 0, h: 0 });
-  // Desktop in physical pixels (HiDPI session): drawn 1:1 on device pixels.
-  const hiDPI = useRef(false);
   const scale = useRef(1);
   const keys = useRef(new KeyboardSender((msg) => send(msg)));
   const [state, setState] = useState<RdpState>('connecting');
@@ -65,14 +70,35 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     setDragOver(false);
     onFiles(paths);
   }));
-  const callbacks = useRef({ onState, onInfo, onStats });
-  callbacks.current = { onState, onInfo, onStats };
+  const callbacks = useRef({ onState, onInfo, onStats, onGraphics, resolution });
+  callbacks.current = { onState, onInfo, onStats, onGraphics, resolution };
 
   const send = useCallback((msg: object) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
   }, []);
 
-  const pixelRatio = () => (hiDPI.current ? window.devicePixelRatio || 1 : 1);
+  // Resolution: physical pixels (drawn 1:1 on device pixels) or logical
+  // points, from the setting and what is known of the server, at any time:
+  // the server simply follows the size requested (display control channel).
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+  const graphics = useRef<'gfx' | 'legacy' | undefined>(initialGraphics);
+  const wantHiDPI = () =>
+    resolutionRef.current === 'hidpi' || (resolutionRef.current === 'auto' && graphics.current !== 'legacy');
+  const pixelRatio = () => (wantHiDPI() ? window.devicePixelRatio || 1 : 1);
+
+  // Asks the server for the resolution of the container (physical pixels in HiDPI).
+  const requestSize = () => {
+    const box = container.current;
+    if (!box || !active) return;
+    const dpr = pixelRatio();
+    const w = Math.floor(box.clientWidth * dpr) & ~1;
+    const h = Math.floor(box.clientHeight * dpr) & ~1;
+    if (w < 200 || h < 200) return;
+    if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h, sc: Math.round(dpr * 100) });
+  };
+  const requestSizeRef = useRef(requestSize);
+  requestSizeRef.current = requestSize;
 
   // Fit the remote desktop in the container, one remote pixel per device pixel
   // at most (never upscale: keep it crisp), aligned on the device pixel grid.
@@ -117,17 +143,15 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       }
     };
     // Statistics: rectangles drawn, bytes, main-thread time spent drawing.
-    let statRects = 0, statBytes = 0, statDrawMs = 0, statStart = performance.now();
+    let statFrames = 0, statRects = 0, statBytes = 0, statDrawMs = 0, statStart = performance.now();
     const statTimer = window.setInterval(() => {
       const secs = (performance.now() - statStart) / 1000;
+      // Benchmark console report (not shown in the interface).
       callbacks.current.onStats?.(
-        t('{rects} rect/s, {mb} Mo/s, dessin {draw} ms/s', {
-          rects: Math.round(statRects / secs),
-          mb: (statBytes / secs / 1e6).toFixed(1),
-          draw: Math.round(statDrawMs / secs),
-        }),
+        `${Math.round(statFrames / secs)} img/s, ${Math.round(statRects / secs)} rect/s, ` +
+          `${(statBytes / secs / 1e6).toFixed(1)} Mo/s, dessin ${Math.round(statDrawMs / secs)} ms/s`,
       );
-      statRects = statBytes = statDrawMs = 0;
+      statFrames = statRects = statBytes = statDrawMs = 0;
       statStart = performance.now();
     }, 3000);
 
@@ -175,6 +199,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           drawBundle(it.bundle);
           drawn += it.bundle.byteLength;
           statBytes += it.bundle.byteLength;
+          statFrames++;
         } else if ('size' in it) {
           applySize(it.size[0], it.size[1]);
         } else {
@@ -198,7 +223,6 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       const m = JSON.parse(ev.data);
       switch (m.t) {
         case 'size':
-          hiDPI.current = !!m.hd;
           enqueue({ size: [m.w, m.h] });
           break;
         case 'ping':
@@ -215,6 +239,20 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           else canvas.current!.style.cursor = 'default';
           break;
         case 'caps':
+          if (m.graphics && m.graphics !== graphics.current) {
+            const before = wantHiDPI();
+            graphics.current = m.graphics;
+            callbacks.current.onGraphics?.(m.graphics);
+            if (before !== wantHiDPI()) {
+              layout();
+              requestSizeRef.current();
+              if (before) {
+                callbacks.current.onInfo?.(
+                  t('Le serveur n’utilise pas l’accélération graphique : session passée en résolution logique pour rester fluide (moins net).'),
+                );
+              }
+            }
+          }
           if (!m.unicode) {
             callbacks.current.onInfo?.(
               t('Le serveur ou la passerelle n’accepte pas la saisie Unicode : en mode caractères, ceux absents de la disposition du serveur ne peuvent pas être transmis.'),
@@ -237,6 +275,17 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     };
   }, [url, attempt, layout]);
 
+  // Resolution setting changed (settings, or a detached window): follow it.
+  const firstResolution = useRef(true);
+  useEffect(() => {
+    if (firstResolution.current) {
+      firstResolution.current = false;
+      return;
+    }
+    layout();
+    requestSizeRef.current();
+  }, [resolution, layout]);
+
   // Container size: re-fit, and ask the server for a matching resolution.
   useEffect(() => {
     const box = container.current!;
@@ -244,13 +293,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     const ro = new ResizeObserver(() => {
       layout();
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const dpr = pixelRatio();
-        const w = Math.floor(box.clientWidth * dpr) & ~1;
-        const h = Math.floor(box.clientHeight * dpr) & ~1;
-        if (!active || w < 200 || h < 200) return;
-        if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h, sc: Math.round(dpr * 100) });
-      }, 600);
+      timer = window.setTimeout(() => requestSizeRef.current(), 600);
     });
     ro.observe(box);
     return () => {

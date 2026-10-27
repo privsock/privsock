@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import RdpView, { RdpState, RdpViewHandle } from './RdpView';
 import type { KeyboardMode } from './keyboard';
 import { supportedLayouts } from './layouts';
+import type { ResolutionMode } from './resolution';
 
 interface ToolbarProps {
   title: string;
@@ -147,6 +148,9 @@ interface Props {
   keyboard: KeyboardMode;
   /** Layout announced in the settings ("" = local, "none", or a KLID). */
   layoutSetting: string;
+  resolution: ResolutionMode;
+  onGraphics: (graphics: 'gfx' | 'legacy') => void;
+  initialGraphics?: 'gfx' | 'legacy';
 }
 
 export default function RdpTab(p: Props) {
@@ -191,6 +195,9 @@ export default function RdpTab(p: Props) {
           onFiles={dropFiles}
           keyboard={keyboard}
           serverLayout={serverLayout}
+          resolution={p.resolution}
+          onGraphics={p.onGraphics}
+          initialGraphics={p.initialGraphics}
         />
       )}
     </div>

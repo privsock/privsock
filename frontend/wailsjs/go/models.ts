@@ -493,6 +493,7 @@ export namespace store {
 	    rdpDrives: Drive[];
 	    rdpKeyboard: string;
 	    rdpKeyboardLayout: string;
+	    rdpResolution: string;
 	    rdpNoHiDpi: boolean;
 	    sshMode: string;
 	    sshEngine: string;
@@ -500,6 +501,7 @@ export namespace store {
 	    sshTerminal: string;
 	    terminalFontSize: number;
 	    terminalFont: string;
+	    diagnostics: boolean;
 	    language: string;
 	    theme: string;
 	    groupBy: string;
@@ -533,6 +535,7 @@ export namespace store {
 	        this.rdpDrives = this.convertValues(source["rdpDrives"], Drive);
 	        this.rdpKeyboard = source["rdpKeyboard"];
 	        this.rdpKeyboardLayout = source["rdpKeyboardLayout"];
+	        this.rdpResolution = source["rdpResolution"];
 	        this.rdpNoHiDpi = source["rdpNoHiDpi"];
 	        this.sshMode = source["sshMode"];
 	        this.sshEngine = source["sshEngine"];
@@ -540,6 +543,7 @@ export namespace store {
 	        this.sshTerminal = source["sshTerminal"];
 	        this.terminalFontSize = source["terminalFontSize"];
 	        this.terminalFont = source["terminalFont"];
+	        this.diagnostics = source["diagnostics"];
 	        this.language = source["language"];
 	        this.theme = source["theme"];
 	        this.groupBy = source["groupBy"];

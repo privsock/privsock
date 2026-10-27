@@ -30,8 +30,16 @@ export function BrowseFolder(arg1) {
   return window['go']['main']['App']['BrowseFolder'](arg1);
 }
 
+export function ClearLogs() {
+  return window['go']['main']['App']['ClearLogs']();
+}
+
 export function Connect(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['Connect'](arg1, arg2, arg3, arg4);
+}
+
+export function CreateDiagnosticReport() {
+  return window['go']['main']['App']['CreateDiagnosticReport']();
 }
 
 export function DeleteEntry(arg1) {
@@ -112,6 +120,10 @@ export function Logout() {
 
 export function OpenDropFolder() {
   return window['go']['main']['App']['OpenDropFolder']();
+}
+
+export function OpenLogsFolder() {
+  return window['go']['main']['App']['OpenLogsFolder']();
 }
 
 export function RDPAttach(arg1) {
