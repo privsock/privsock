@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type stageTracker struct {
 	sent     int
 	received int
 	host     string
+	refused  error // error message of the proxy: the other addresses are not tried
 }
 
 func (s *stageTracker) mark(d *time.Duration, what string) {
@@ -53,6 +55,14 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 	s.host = cfg.Host
 	dial := cfg.DialFunc
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		// Refused by the proxy (which can take 30 s): trying its other
+		// addresses would only double the wait for the same answer.
+		s.mu.Lock()
+		refused := s.refused
+		s.mu.Unlock()
+		if refused != nil {
+			return nil, refused
+		}
 		c, err := dial(ctx, network, addr)
 		if err == nil {
 			s.mark(&s.tcp, "tcp connected")
@@ -78,6 +88,12 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 // explain turns a connection error into a message saying where it stopped.
 func (s *stageTracker) explain(err error) error {
 	tracef("pg %s connection failed: %v", s.host, err)
+	// Refused by the proxy or the server (e.g. DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE):
+	// its own message, without the driver's wrapping.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return i18n.Errorf("connexion PostgreSQL refusée : %s", pgErr.Message)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	timeout := strings.Contains(err.Error(), "deadline exceeded") || strings.Contains(err.Error(), "timeout")
@@ -108,7 +124,7 @@ func (c *countingConn) Read(p []byte) (int, error) {
 	at := time.Since(c.s.start)
 	authenticated := c.s.auth != 0
 	c.s.mu.Unlock()
-	if n > 0 && !authenticated && Trace != nil {
+	if n > 0 && !authenticated {
 		c.decode(p[:n], at)
 	}
 	if err != nil && !authenticated {
@@ -150,6 +166,11 @@ func (c *countingConn) decode(b []byte, at time.Duration) {
 				}
 			}
 			tracef("pg %s <- %s %s after %s", c.s.host, kind, strings.Join(fields, " | "), at.Round(time.Millisecond))
+			if typ == 'E' {
+				c.s.mu.Lock()
+				c.s.refused = errors.New(strings.Join(fields, " | "))
+				c.s.mu.Unlock()
+			}
 		default:
 			tracef("pg %s <- message %q (%d bytes) after %s", c.s.host, string(typ), size, at.Round(time.Millisecond))
 		}

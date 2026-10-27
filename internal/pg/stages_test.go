@@ -68,3 +68,41 @@ func TestConnectionTrace(t *testing.T) {
 	}
 	t.Log(all)
 }
+
+// A refusal of the proxy is reported with its own message, after one attempt.
+func TestProxyRefusal(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	attempts := 0
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			attempts++
+			go func() {
+				defer c.Close()
+				buf := make([]byte, 1024)
+				_, _ = c.Read(buf) // startup message
+				msg := "SERROR\x00MDPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE - There are no connectors for this target.\x00\x00"
+				out := append([]byte{'E', 0, 0, 0, 0}, msg...)
+				n := len(out) - 1
+				out[1], out[2], out[3], out[4] = byte(n>>24), byte(n>>16), byte(n>>8), byte(n)
+				_, _ = c.Write(out)
+			}()
+		}
+	}()
+	m := NewManager()
+	defer m.CloseAll()
+	_, err = m.Open("t", ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
+	if err == nil || err.Error() != "connexion PostgreSQL refusée : DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE - There are no connectors for this target." {
+		t.Fatalf("err = %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("%d attempts, want 1", attempts)
+	}
+}

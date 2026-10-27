@@ -39,6 +39,7 @@
   "connexion introuvable": "connection not found",
   "Connexion perdue : %s": "Connection lost: %s",
   "connexion PostgreSQL interrompue : %w": "PostgreSQL connection lost: %w",
+  "connexion PostgreSQL refusée : %s": "PostgreSQL connection refused: %s",
   "connexion à %s impossible : %w": "unable to connect to %s: %w",
   "connexion à %s refusée (clé %s) : %w — essayez le moteur OpenSSH dans les paramètres SSH": "connection to %s refused (key %s): %w — try the OpenSSH engine in the SSH settings",
   "connexion à PostgreSQL impossible : %w": "cannot connect to PostgreSQL: %w",
