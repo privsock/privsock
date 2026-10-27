@@ -161,9 +161,9 @@ func TestEmbeddedSessionConnectionFailure(t *testing.T) {
 
 func TestSessionProfile(t *testing.T) {
 	base := []string{"/v:gw.example", "/u:secureaccess /i a@b /s t /a srv /m", "/p:x",
-		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/sec:tls", "+fonts", "/tls:enforce:1.2"}
+		"/gateway:g:gw.example,u:user,p:pass,access-token:token,type:http", "/sec:tls", "+fonts", "/tls:enforce:1.2"}
 
-	// Default profile = Remote Desktop Manager's: auto-detect effects, GFX, no H.264, no NLA.
+	// Default profile: auto-detect effects, GFX, no H.264, no NLA.
 	p := sessionProfile(append(base, "/gfx:RFX,progressive", "+window-drag", "+menu-anims", "+aero"))
 	want := profGFX | profFontSmoothing | profWindowDrag | profMenuAnims | profComposition
 	if p != want {

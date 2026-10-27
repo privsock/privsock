@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const appDirName = "SIADesktopManager"
+const appDirName = "PAMDesktopManager"
 
 // Settings holds every user-tunable option of the application.
 type Settings struct {
@@ -21,11 +21,11 @@ type Settings struct {
 	IdentityURL     string `json:"identityUrl"`
 
 	// RDP
-	RDPMode          string `json:"rdpMode"`   // "password" (MFA caching password) or "rdpfile" (SIA generated .rdp)
+	RDPMode          string `json:"rdpMode"`   // "password" (MFA caching password) or "rdpfile" (PAM generated .rdp)
 	RDPClient        string `json:"rdpClient"` // "embedded" (in the application, libfreerdp) or "external" (FreeRDP window)
 	FreeRDPPath      string `json:"freerdpPath"`
 	FreeRDPExtraArgs string `json:"freerdpExtraArgs"`
-	// SIA RDP gateway host ("{subdomain}" / "{platformDomain}" placeholders).
+	// PAM RDP gateway host ("{subdomain}" / "{platformDomain}" placeholders).
 	RDPGatewayHost       string `json:"rdpGatewayHost"`
 	RDPFullscreen        bool   `json:"rdpFullscreen"`
 	RDPWidth             int    `json:"rdpWidth"`
@@ -34,10 +34,10 @@ type Settings struct {
 	RDPClipboard         bool   `json:"rdpClipboard"`
 	RDPIgnoreCert        bool   `json:"rdpIgnoreCert"`
 	RDPElevated          bool   `json:"rdpElevated"`
-	RDPCodec             string `json:"rdpCodec"`        // "rfx" (RemoteFX progressive, as Remote Desktop Manager) or "h264" (AVC420/AVC444)
-	RDPNla               bool   `json:"rdpNla"`          // CredSSP before TLS; off for the SIA proxy, as in RDM
+	RDPCodec             string `json:"rdpCodec"`        // "rfx" (RemoteFX progressive) or "h264" (AVC420/AVC444)
+	RDPNla               bool   `json:"rdpNla"`          // CredSSP before TLS; off for the PAM proxy
 	RDPLightProfile      bool   `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
-	RDPNoHiDPI           bool   `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on Retina) instead of physical pixels
+	RDPNoHiDPI           bool   `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -53,8 +53,8 @@ type Settings struct {
 }
 
 // Entry is a connection defined locally by the user. It still goes through
-// SIA (MFA caching password / SSH key), it simply is not returned by the
-// CyberArk access portal (e.g. a ZSP target the user knows the address of).
+// the PAM (MFA caching password / SSH key), it simply is not returned by the
+// access portal (e.g. a ZSP target the user knows the address of).
 type Entry struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`

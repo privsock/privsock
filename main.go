@@ -9,7 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
-	"sia-desktop-manager/internal/store"
+	"pam-desktop-manager/internal/store"
 )
 
 //go:embed all:frontend/dist
@@ -32,7 +32,7 @@ func main() {
 	}
 
 	err = wails.Run(&options.App{
-		Title:     "SIA Desktop Manager",
+		Title:     "PAM Desktop Manager",
 		Width:     1360,
 		Height:    840,
 		MinWidth:  980,
@@ -50,8 +50,8 @@ func main() {
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{
-				Title:   "SIA Desktop Manager",
-				Message: "Connexions RDP / SSH via CyberArk Secure Infrastructure Access\nVersion " + Version,
+				Title:   "PAM Desktop Manager",
+				Message: "Connexions RDP / SSH via la passerelle PAM\nVersion " + Version,
 			},
 		},
 	})
@@ -68,7 +68,7 @@ func runViewer(app *App, viewer *Viewer) {
 		w, h = 1280, 800
 	}
 	err := wails.Run(&options.App{
-		Title:            viewer.info.Title + " — SIA Desktop Manager",
+		Title:            viewer.info.Title + " — PAM Desktop Manager",
 		Width:            w,
 		Height:           h + 36, // viewer toolbar
 		MinWidth:         480,

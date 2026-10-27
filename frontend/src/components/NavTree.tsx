@@ -18,8 +18,8 @@ interface Props {
 
 function FolderGlyph({ icon, open }: { icon: FolderIcon; open: boolean }) {
   switch (icon) {
-    case 'sia':
-      return <ShieldCheck size={16} className="folder-glyph sia" />;
+    case 'pam':
+      return <ShieldCheck size={16} className="folder-glyph pam" />;
     case 'local':
       return <HardDrive size={16} className="folder-glyph local" />;
     case 'star':

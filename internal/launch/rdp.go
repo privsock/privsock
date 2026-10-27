@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"sia-desktop-manager/internal/store"
+	"pam-desktop-manager/internal/store"
 )
 
 // freerdpNames lists the FreeRDP clients by preference (SDL client first: it
@@ -98,12 +98,12 @@ func FreeRDPVersion(path string) string {
 // RDPTarget is everything needed to build a FreeRDP command line.
 type RDPTarget struct {
 	Title    string
-	Gateway  string // SIA RDP gateway host
-	Username string // SIA connection string ("secureaccess /i ... /m")
+	Gateway  string // PAM RDP gateway host
+	Username string // PAM connection string ("secureaccess /i ... /m")
 	Password string // MFA caching token
 	RDPFile  string // when set, the other fields are ignored
 	// Embedded engine: size of the application tab in physical pixels (no
-	// window options) and Windows scaling in percent (200 on Retina).
+	// window options) and Windows scaling in percent (200 on HiDPI screens).
 	EmbedWidth, EmbedHeight int
 	EmbedScale              int
 }
@@ -120,15 +120,21 @@ func DeviceScale(scale int) int {
 	return 100
 }
 
-// SIA RD Gateway credentials. They are documented constants, not secrets:
+// PAM RD Gateway credentials. They are documented constants, not secrets:
 // the real authentication is carried by the connection string and the token.
 const (
-	siaGatewayUser        = "secureaccess@cyberark"
-	siaGatewayPassword    = "cyberark"
-	siaGatewayAccessToken = "secureaccess"
+	pamGatewayUser        = "secureaccess@cyberark"
+	pamGatewayPassword    = "cyberark"
+	pamGatewayAccessToken = "secureaccess"
 )
 
-// RDPConnectionParams describe the target encoded in the SIA connection string.
+// GatewayOption is the FreeRDP /gateway option for the PAM RD Gateway.
+func GatewayOption(gateway string) string {
+	return fmt.Sprintf("/gateway:g:%s,u:%s,p:%s,access-token:%s,type:http",
+		gateway, pamGatewayUser, pamGatewayPassword, pamGatewayAccessToken)
+}
+
+// RDPConnectionParams describe the target encoded in the PAM connection string.
 type RDPConnectionParams struct {
 	Identity   string // user@login-suffix (unique_name claim)
 	Subdomain  string
@@ -142,7 +148,7 @@ type RDPConnectionParams struct {
 	MFACaching bool   // the password is an MFA caching token
 }
 
-// RDPConnectionString builds the SIA RDP username, as documented for RDP clients:
+// RDPConnectionString builds the PAM RDP username, as documented for RDP clients:
 //
 //	secureaccess /i <user@suffix> /s <subdomain> /a <address> [/u <user>] [/d <domain>]
 //	             [/p <port>] [/n <network>] [/v <account id>] [/e] [/m]
@@ -182,11 +188,10 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		// The "computer" is the gateway itself; the target is encoded in the username.
 		args = append(args,
 			"/v:"+t.Gateway, "/u:"+t.Username, "/p:"+t.Password,
-			fmt.Sprintf("/gateway:g:%s,u:%s,p:%s,access-token:%s,type:http,usage-method:direct",
-				t.Gateway, siaGatewayUser, siaGatewayPassword, siaGatewayAccessToken),
+			GatewayOption(t.Gateway)+",usage-method:direct",
 		)
-		// The SIA proxy is reached with TLS security only (no CredSSP round
-		// trips), like the entries Remote Desktop Manager creates for SIA.
+		// The PAM proxy is reached with TLS security only (no CredSSP round
+		// trips).
 		if !s.RDPNla {
 			args = append(args, "/sec:tls")
 		}
@@ -196,7 +201,7 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	case embedded:
 		args = append(args, fmt.Sprintf("/size:%dx%d", t.EmbedWidth&^1, t.EmbedHeight))
 		if t.EmbedScale > 100 {
-			// Physical pixels, Windows scales its UI (as RDM on Retina).
+			// Physical pixels, Windows scales its UI (HiDPI screens).
 			args = append(args, fmt.Sprintf("/scale-desktop:%d", min(t.EmbedScale, 500)),
 				fmt.Sprintf("/scale-device:%d", DeviceScale(t.EmbedScale)))
 		}
@@ -222,12 +227,10 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		// The bundled OpenSSL may not find the Windows roots: trust on first use.
 		args = append(args, "/cert:tofu")
 	default:
-		// As recommended by CyberArk: never connect to an unauthenticated server.
+		// As recommended by the vendor: never connect to an unauthenticated server.
 		args = append(args, "/cert:deny")
 	}
-	// Session profile of Remote Desktop Manager (which also embeds libfreerdp,
-	// see Devolutions' DevolutionsRdp / RDPSession): network auto-detection
-	// with its visual effects, graphics pipeline with RemoteFX progressive and
+	// Session profile: network auto-detection with its visual effects, graphics pipeline with RemoteFX progressive and
 	// no H.264, TLS 1.2. The codecs are selected explicitly (/network:auto
 	// would turn H.264 back on), so the effects are listed explicitly too.
 	if s.RDPCodec == "h264" {

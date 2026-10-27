@@ -153,7 +153,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
             <div>
               <strong>Connexion à {title}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> Récupération de la clé SSH MFA caching SIA…
+                <ShieldCheck size={13} /> Récupération de la clé SSH MFA caching PAM…
               </p>
             </div>
           </div>

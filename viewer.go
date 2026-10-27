@@ -7,7 +7,7 @@ import (
 )
 
 // viewerEnv carries the ViewerInfo of a detached RDP window (second process).
-const viewerEnv = "SIA_RDP_VIEWER"
+const viewerEnv = "PAM_RDP_VIEWER"
 
 // ViewerInfo describes the session shown by a detached RDP window.
 type ViewerInfo struct {

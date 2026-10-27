@@ -1,18 +1,17 @@
-# SIA Desktop Manager
+# PAM Desktop Manager
 
-Gestionnaire de connexions RDP / SSH « à la Remote Desktop Manager », adossé à
-**CyberArk Secure Infrastructure Access (SIA)** :
+Gestionnaire de connexions RDP / SSH adossé à la **passerelle d'accès PAM** :
 
-- authentification sur CyberArk Identity Security Platform (mot de passe, push mobile,
+- authentification sur la plateforme PAM (mot de passe, push mobile,
   OTP/OATH, SMS, e-mail, appel, IdP fédéré SAML/OIDC) avec une interface graphique ;
-- récupération automatique des machines accessibles (portail **CyberArk Access** : comptes
+- récupération automatique des machines accessibles (portail d'accès PAM : comptes
   vaultés et cibles ZSP) ;
 - un double-clic ouvre la session :
   - **RDP** : la session s'affiche **dans un onglet de l'application** (libfreerdp
     intégrée). L'onglet peut être **détaché** dans une fenêtre séparée, puis rattaché, sans
-    reconnexion. L'authentification utilise le **mot de passe MFA caching** SIA (`DPA-RDP`)
-    ou le fichier `.rdp` généré par SIA. Le client FreeRDP externe reste disponible ;
-  - **SSH** : un onglet terminal intégré (xterm.js) se connecte à la passerelle SIA avec la
+    reconnexion. L'authentification utilise le **mot de passe MFA caching** (`DPA-RDP`)
+    ou le fichier `.rdp` généré par la plateforme. Le client FreeRDP externe reste disponible ;
+  - **SSH** : un onglet terminal intégré (xterm.js) se connecte à la passerelle PAM avec la
     **clé SSH MFA caching**. Il utilise le client OpenSSH du système dans un pseudo-terminal
     (ou, au choix, le moteur natif Go). Un terminal externe est aussi possible ;
 - entrées locales (cibles connues mais absentes du portail), dossiers, favoris, récents,
@@ -24,8 +23,8 @@ Fonctionne sur macOS, Windows et Linux (Wails v2 + React).
 
 ```
 main.go / app.go            Liaison Wails : API exposée à l'interface
-internal/cyberark/identity  Dialogue MFA Identity (Start/AdvanceAuthentication) piloté par l'UI
-internal/cyberark/client    Services du SDK idsec : Access assets, SIA SSO (mot de passe,
+internal/pam/identity       Dialogue MFA (Start/AdvanceAuthentication) piloté par l'UI
+internal/pam/client         Services du SDK : assets du portail, SSO (mot de passe,
                             clé SSH, fichier RDP) – refresh du jeton géré par le SDK
 internal/launch             Arguments FreeRDP, client FreeRDP externe, terminal externe
 internal/rdpembed           RDP intégré : libfreerdp (cgo, tag « freerdp »), flux WebSocket local
@@ -35,9 +34,9 @@ internal/store              Paramètres et entrées locales (JSON dans le dossie
 frontend/                   React + TypeScript + xterm.js
 ```
 
-Le SDK [`idsec-sdk-golang`](https://github.com/cyberark/idsec-sdk-golang) gère le MFA
-interactif via des invites terminal, inutilisables dans une GUI. `internal/cyberark/identity.go`
-rejoue donc le même dialogue Identity sous forme de machine à états. Le jeton plateforme
+Le SDK (`github.com/cyberark/idsec-sdk-golang`) gère le MFA
+interactif via des invites terminal, inutilisables dans une GUI. `internal/pam/identity.go`
+rejoue donc le même dialogue d'authentification sous forme de machine à états. Le jeton plateforme
 obtenu est ensuite injecté dans `auth.IdsecISPAuth`, puis tous les appels passent par le SDK :
 `access/assets`, `sia/sso` et le refresh du jeton.
 
@@ -50,7 +49,7 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
 ```
 
 - `shim.c` pilote le client FreeRDP 3. Il reprend l'analyseur de ligne de commande de FreeRDP,
-  donc les mêmes options que le client externe (passerelle SIA, `/cert`, résolution
+  donc les mêmes options que le client externe (passerelle PAM, `/cert`, résolution
   dynamique…). Il remonte les rectangles modifiés, les curseurs, les messages de la
   passerelle et les erreurs.
 - Le flux est servi sur `127.0.0.1`, protégé par un jeton aléatoire par session.
@@ -60,35 +59,33 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
 - Clavier : les touches physiques sont envoyées en scancodes, donc la disposition (AZERTY…)
   est celle de la session Windows. Le bouton « Taper le presse-papiers » saisit un texte
   dans la session.
-- Profil de session identique à celui de Remote Desktop Manager (moteur intégré **et** client
-  `sdl-freerdp` externe, qui reçoivent les mêmes arguments). Il est relevé dans le code de RDM :
-  couche `DevolutionsRdp` du fork FreeRDP de Devolutions, `RDPSession` et
-  `EmbeddedFreeRDPAPIView` décompilés, et valeurs par défaut d'une fiche RDP :
+- Profil de session (moteur intégré **et** client `sdl-freerdp` externe, qui reçoivent les
+  mêmes arguments) :
   - pipeline graphique, RemoteFX progressif, **sans H.264** (option dans les paramètres) ;
   - effets visuels du profil « détection automatique » (glissement plein contenu, animations,
     composition), et un « profil allégé » en option pour les liaisons lentes ;
   - lissage des polices, compression RDP 6.1 (défaut FreeRDP) ;
-  - TLS seul vers le proxy SIA (pas de NLA), TLS 1.2.
-- Réactivité à travers la passerelle SIA (mesurée : 67 ms entre le geste et l'affichage du
-  survol Windows, contre 50 ms pour RDM et plus d'une seconde auparavant) :
+  - TLS seul vers le proxy PAM (pas de NLA), TLS 1.2.
+- Réactivité à travers la passerelle PAM (mesurée : 67 ms entre le geste et l'affichage du
+  survol Windows, contre plus d'une seconde auparavant) :
   - **correctif FreeRDP** (`scripts/patches/freerdp-rdg-nonblocking-read.patch`, appliqué par
     `build-freerdp.sh`). Via une RD Gateway, FreeRDP 3.32 attend le paquet suivant du serveur
     quand la boucle de session interroge le réseau sans données, ce qui gèle la session 1 à 2 s
-    au repos. Le fork de Devolutions utilisé par RDM rend la main immédiatement. Le client
-    `sdl-freerdp` 3.32 de Homebrew présente le même défaut ;
+    au repos. Le correctif rend la main immédiatement. Le client `sdl-freerdp` 3.32 de
+    Homebrew présente le même défaut ;
   - les saisies (souris, clavier, texte, redimensionnement) sont mises en file et envoyées par
-    le thread de session lui-même, réveillé immédiatement, comme dans RDM. Écrire depuis un
+    le thread de session lui-même, réveillé immédiatement. Écrire depuis un
     autre thread bloque derrière la lecture réseau de la passerelle ;
   - trace de diagnostic : créer le fichier `rdp-trace.on` dans le dossier de données de
     l'application. Les événements sont écrits dans `rdp-trace.log`.
-- Netteté sur écran HiDPI (Retina) : comme RDM, la session intégrée est ouverte à la résolution
+- Netteté sur écran HiDPI : la session intégrée est ouverte à la résolution
   physique de l'onglet (par exemple 2880×1720 au lieu de 1440×860) avec une mise à l'échelle
   Windows de 200 % (`/scale-desktop`, `/scale-device`, et la même échelle lors des
   redimensionnements). Chaque pixel distant est affiché sur un pixel de l'écran, aligné sur la
   grille. Le transport local (WebSocket, pixels bruts sans perte) n'altère pas l'image.
   L'option « Session intégrée en résolution logique » revient à l'ancien comportement : moins de
   pixels à transférer, mais l'image est agrandie et floue.
-- Rendu, comme dans RDM :
+- Rendu :
   - FreeRDP dessine directement dans un tampon partagé avec Go ;
   - le rappel de fin d'image ne fait que transmettre la liste précise des rectangles modifiés
     (environ 15 µs, contre 2 ms pour l'ancienne copie) : l'accusé de réception d'image repart
@@ -96,7 +93,7 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
   - le thread de session tourne en priorité interactive sur macOS ;
   - toutes les tuiles d'une image partent dans un seul message, dessiné d'un bloc au prochain
     rafraîchissement de l'écran : une image n'apparaît jamais à moitié peinte.
-- Banc d'essai de l'affichage : `SIA_RDP_BENCH=1 "…/SIA Desktop Manager.app/Contents/MacOS/sia-desktop-manager"`
+- Banc d'essai de l'affichage : `PAM_RDP_BENCH=1 "…/PAM Desktop Manager.app/Contents/MacOS/pam-desktop-manager"`
   ouvre une session synthétique et affiche dans la console le débit et la latence du rendu.
   Mesure dans WKWebView : 60 images/s, latence ≈ 14 ms jusqu'à l'affichage (synchronisé sur
   le rafraîchissement de l'écran).
@@ -151,7 +148,7 @@ macOS), puis les emplacements standards et le `PATH`. Sont reconnus `sdl-freerdp
 - macOS : `brew install freerdp` (fournit `sdl-freerdp`, sans XQuartz)
 - Linux : `apt install freerdp3-sdl` (ou `freerdp2-x11`)
 - Windows : déposer `sdl-freerdp3.exe` (ou `wfreerdp.exe`) et ses DLL dans un dossier
-  `freerdp\` à côté de `sia-desktop-manager.exe`
+  `freerdp\` à côté de `pam-desktop-manager.exe`
 
 ## Compiler
 
@@ -170,10 +167,10 @@ Windows, avec le moteur RDP intégré.
 
 ## Utilisation
 
-1. Saisir son identifiant `prenom.nom@cyberark.cloud.12345` (le tenant est découvert
+1. Saisir son identifiant `prenom.nom@domaine.12345` (le tenant est découvert
    automatiquement ; sinon, renseigner le sous-domaine dans « Options avancées »).
 2. Valider le MFA demandé.
-3. Les machines du portail CyberArk apparaissent dans l'arbre, groupées par domaine,
+3. Les machines du portail PAM apparaissent dans l'arbre, groupées par domaine,
    plateforme, méthode d'accès ou réseau. Double-clic (ou Entrée) pour se connecter.
 4. Le bouton **MFA caching** affiche ou copie le mot de passe MFA caching. Il permet aussi
    d'exporter la clé SSH, pour l'utiliser avec d'autres outils.
@@ -181,27 +178,25 @@ Windows, avec le moteur RDP intégré.
 Raccourcis : `⌘/Ctrl+F` recherche, `F5` actualiser, `⌘/Ctrl+N` nouvelle entrée,
 `⌘/Ctrl+Shift+W` fermer l'onglet SSH courant.
 
-## Chaînes de connexion SIA
+## Chaînes de connexion PAM
 
-- **SSH** (format public SIA, identique au SDK) :
+- **SSH** (format public de la passerelle, identique au SDK) :
   `<user>#<subdomain>@[<compte cible>@]<cible>[:port][#<réseau>]@<subdomain>.ssh.<domaine>`.
-- **RDP** (format de la documentation CyberArk
-  [« Connect to a Windows target via an RDP client »](https://docs.cyberark.com/access/latest/en/content/privileged-access/end-user/dpa_connect-using-rdp-login-rdp-client.htm)) :
+- **RDP** (format documenté pour les clients RDP) :
   - ordinateur (`/v`) : `<subdomain>.rdp.<domaine>`, c'est-à-dire la passerelle elle-même ;
-  - passerelle RD : `<subdomain>.rdp.<domaine>`, utilisateur `secureaccess@cyberark`,
-    mot de passe `cyberark`, jeton d'accès `secureaccess` (constantes documentées, non
-    secrètes) ;
+  - passerelle RD : `<subdomain>.rdp.<domaine>`, avec les identifiants et le jeton d'accès
+    documentés de la passerelle (constantes non secrètes, voir `internal/launch/rdp.go`) ;
   - nom d'utilisateur (`/u`) :
     `secureaccess /i <user@suffixe> /s <subdomain> /a <cible> [/u compte /d domaine /p port /n réseau /v id-compte /e] /m` ;
   - mot de passe (`/p`) : le jeton MFA caching. `/m` indique que l'on fournit ce jeton au
     lieu du MFA.
 
-  Le mode **« Fichier RDP généré par SIA »** reste disponible.
+  Le mode **« Fichier RDP généré par le PAM »** reste disponible.
 
 ## Sécurité
 
 - Certificats RDP : par défaut `/cert:deny` sur macOS et Linux, comme le recommande
-  CyberArk. La connexion est refusée si la passerelle n'est pas authentifiée par une autorité
+  l'éditeur. La connexion est refusée si la passerelle n'est pas authentifiée par une autorité
   du système ; avec OpenSSL statique, les racines viennent du trousseau macOS ou du magasin
   Linux. Sous Windows, le défaut est `/cert:tofu` (confiance au premier usage).
 - RDP intégré : le flux d'affichage n'écoute que sur `127.0.0.1` et exige un jeton aléatoire
@@ -215,8 +210,8 @@ Raccourcis : `⌘/Ctrl+F` recherche, `F5` actualiser, `⌘/Ctrl+N` nouvelle entr
   - terminal externe : la clé est supprimée au bout de 2 minutes ou à la fermeture de
     l'application.
 - Les clés d'hôte des passerelles SSH sont épinglées (TOFU) dans
-  `<config>/SIADesktopManager/known_hosts`. Un changement de clé bloque la connexion.
-- La session CyberArk n'est pas persistée : une nouvelle authentification est demandée à
+  `<config>/PAMDesktopManager/known_hosts`. Un changement de clé bloque la connexion.
+- La session PAM n'est pas persistée : une nouvelle authentification est demandée à
   chaque lancement.
 - Le SDK envoie une télémétrie limitée. Pour la désactiver, définissez
   `IDSEC_DISABLE_TELEMETRY_COLLECTION=true`.

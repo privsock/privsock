@@ -275,7 +275,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         ref={canvas}
         className="rdp-canvas"
         tabIndex={0}
-        // Sent right away (as in RDM): the engine merges moves queued between two
+        // Sent right away: the engine merges moves queued between two
         // iterations of the session loop.
         onMouseMove={(e) => send({ t: 'm', f: PTR_FLAGS_MOVE, ...position(e) })}
         onMouseDown={(e) => onMouseButton(e, true)}
@@ -296,7 +296,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
             <div>
               <strong>Connexion à {title}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> Passerelle SIA, jeton MFA caching…
+                <ShieldCheck size={13} /> Passerelle PAM, jeton MFA caching…
               </p>
             </div>
           </div>

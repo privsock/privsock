@@ -2,8 +2,8 @@
 
 // Thin C layer over libfreerdp used by the embedded RDP engine. It owns the
 // FreeRDP client context and forwards frames, pointer shapes and events to Go.
-#ifndef SIA_RDP_SHIM_H
-#define SIA_RDP_SHIM_H
+#ifndef PAM_RDP_SHIM_H
+#define PAM_RDP_SHIM_H
 
 #include <stdint.h>
 

@@ -19,7 +19,7 @@ jobs:
           - os: ubuntu-24.04
             platform: linux/amd64
             tags: freerdp,webkit2_41
-            artifact: build/bin/sia-desktop-manager
+            artifact: build/bin/pam-desktop-manager
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
         run: PKG_CONFIG=$PWD/scripts/pkg-config-static wails build -clean -platform ${{ matrix.platform }} -tags ${{ matrix.tags }}
       - uses: actions/upload-artifact@v4
         with:
-          name: sia-desktop-manager-${{ runner.os }}
+          name: pam-desktop-manager-${{ runner.os }}
           path: ${{ matrix.artifact }}
 
   # Windows: MSYS2 (UCRT64) toolchain and FreeRDP package, DLLs shipped next to the exe.
@@ -67,8 +67,8 @@ jobs:
       - name: Build
         run: $(go env GOPATH)/bin/wails build -clean -platform windows/amd64 -tags freerdp
       - name: Bundle FreeRDP DLLs
-        run: ldd build/bin/sia-desktop-manager.exe | awk '/ucrt64/ {print $3}' | xargs -I{} cp {} build/bin/
+        run: ldd build/bin/pam-desktop-manager.exe | awk '/ucrt64/ {print $3}' | xargs -I{} cp {} build/bin/
       - uses: actions/upload-artifact@v4
         with:
-          name: sia-desktop-manager-Windows
+          name: pam-desktop-manager-Windows
           path: build/bin/

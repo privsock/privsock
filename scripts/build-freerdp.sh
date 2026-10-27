@@ -6,7 +6,7 @@
 #   wails build -tags freerdp           # PKG_CONFIG is set by scripts/pkg-config-static
 #
 # H.264 (RDP GFX AVC420/AVC444) is decoded by OpenH264, built statically too:
-# compared to RemoteFX it divides the bandwidth used through the SIA gateway.
+# compared to RemoteFX it divides the bandwidth used through the PAM gateway.
 #
 # Requirements: cmake, ninja, make, a C/C++ compiler, OpenSSL development files
 # (macOS: brew install cmake ninja openssl@3 ; Debian/Ubuntu: apt install
@@ -28,8 +28,7 @@ fi
 # Patches applied to FreeRDP (idempotent), see scripts/patches/*.patch:
 #  - freerdp-rdg-nonblocking-read: through an RD Gateway, FreeRDP 3.32 waits for
 #    the next server packet when polled with no data, freezing the session
-#    thread (and the input) for seconds. Devolutions' fork used by Remote
-#    Desktop Manager returns immediately; same fix here.
+#    thread (and the input) for seconds. The fix returns immediately instead.
 for p in "$ROOT"/scripts/patches/freerdp-*.patch; do
   # Already applied if it can be reverted cleanly.
   if ! patch -d "$SRC" -p1 -R --dry-run --silent -f < "$p" >/dev/null 2>&1; then
@@ -49,6 +48,8 @@ if [ "$(uname -s)" = Darwin ]; then
               LDFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-12.0}")
 fi
 make -C "$H264" -j"$(getconf _NPROCESSORS_ONLN)" "${H264_OPTS[@]}" install-static
+# Relocatable, like FreeRDP's own .pc files: the project folder may move.
+sed -i.bak 's#^prefix=.*#prefix=${pcfiledir}/../..#; s#^libdir=.*#libdir=${prefix}/lib#' "$PREFIX/lib/pkgconfig/openh264.pc" && rm -f "$PREFIX/lib/pkgconfig/openh264.pc.bak"
 
 EXTRA=()
 case "$(uname -s)" in

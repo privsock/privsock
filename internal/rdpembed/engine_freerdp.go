@@ -77,7 +77,7 @@ func startEngine(s *Session, args []string) error {
 		C.srdp_global_init()
 	})
 
-	argv := append([]string{"sia-desktop-manager"}, args...)
+	argv := append([]string{"pam-desktop-manager"}, args...)
 	cargs := make([]*C.char, len(argv))
 	for i, a := range argv {
 		cargs[i] = C.CString(a)
@@ -136,7 +136,7 @@ func sessionProfile(args []string) int {
 		configureTrustStore()
 		C.srdp_global_init()
 	})
-	argv := append([]string{"sia-desktop-manager"}, args...)
+	argv := append([]string{"pam-desktop-manager"}, args...)
 	cargs := make([]*C.char, len(argv))
 	for i, a := range argv {
 		cargs[i] = C.CString(a)

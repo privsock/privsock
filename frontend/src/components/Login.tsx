@@ -119,9 +119,9 @@ export default function Login({ settings, onLoggedIn }: Props) {
           <div className="brand-mark large">
             <ShieldCheck size={34} />
           </div>
-          <h1>SIA Desktop Manager</h1>
+          <h1>PAM Desktop Manager</h1>
           <p className="hero-sub">
-            Vos connexions RDP et SSH, sécurisées par CyberArk Secure Infrastructure Access.
+            Vos connexions RDP et SSH, sécurisées par la passerelle PAM.
           </p>
           <ul className="hero-features">
             <li>
@@ -133,8 +133,8 @@ export default function Login({ settings, onLoggedIn }: Props) {
               Terminaux SSH intégrés avec clé SSH MFA caching
             </li>
             <li>
-              <span className="feat-icon sia"><ShieldCheck size={16} /></span>
-              Liste des machines synchronisée depuis le portail CyberArk
+              <span className="feat-icon pam"><ShieldCheck size={16} /></span>
+              Liste des machines synchronisée depuis le portail PAM
             </li>
           </ul>
         </div>
@@ -145,7 +145,7 @@ export default function Login({ settings, onLoggedIn }: Props) {
           {!step && (
             <form onSubmit={submitLogin}>
               <h2>Connexion</h2>
-              <p className="muted">Authentifiez-vous sur votre tenant CyberArk Identity Security Platform.</p>
+              <p className="muted">Authentifiez-vous sur votre tenant PAM.</p>
 
               <label className="field">
                 <span>Nom d'utilisateur</span>
@@ -155,7 +155,7 @@ export default function Login({ settings, onLoggedIn }: Props) {
                     autoFocus
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="prenom.nom@cyberark.cloud.12345"
+                    placeholder="prenom.nom@domaine.12345"
                     autoComplete="username"
                     spellCheck={false}
                   />
@@ -185,8 +185,8 @@ export default function Login({ settings, onLoggedIn }: Props) {
                     <input value={subdomain} onChange={(e) => setSubdomain(e.target.value)} placeholder="moncompte" spellCheck={false} />
                   </label>
                   <label className="field">
-                    <span>URL Identity (optionnel)</span>
-                    <input value={identityUrl} onChange={(e) => setIdentityUrl(e.target.value)} placeholder="https://abc1234.id.cyberark.cloud" spellCheck={false} />
+                    <span>URL du service d'identité (optionnel)</span>
+                    <input value={identityUrl} onChange={(e) => setIdentityUrl(e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
                   </label>
                 </div>
               )}
@@ -302,7 +302,6 @@ export default function Login({ settings, onLoggedIn }: Props) {
             </div>
           )}
         </div>
-        <div className="login-footer muted">Propulsé par le SDK CyberArk idsec · FreeRDP</div>
       </div>
     </div>
   );

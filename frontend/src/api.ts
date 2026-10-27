@@ -7,7 +7,7 @@ export type Protocol = 'rdp' | 'ssh';
 
 export interface Connection {
   id: string;
-  source: 'sia' | 'local';
+  source: 'pam' | 'local';
   name: string;
   protocol: Protocol;
   address: string;

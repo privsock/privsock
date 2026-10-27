@@ -135,7 +135,7 @@ export default function Dashboard(p: Props) {
             <Play size={17} /> {busy ? 'Connexion…' : 'Ouvrir la session'}
           </button>
           <button className="btn" onClick={() => p.onInfo(c)}>
-            <Link2 size={15} /> Chaîne de connexion SIA
+            <Link2 size={15} /> Chaîne de connexion PAM
           </button>
           <button className="btn" onClick={() => api.copy(c.address)}>
             <Copy size={15} /> Copier l'adresse
@@ -161,11 +161,11 @@ export default function Dashboard(p: Props) {
             <Prop label="Compte cible" value={c.targetUser || (c.accessMethod === 'zsp' ? 'Compte éphémère (ZSP)' : '')} mono />
             <Prop label="Domaine" value={c.domain} />
             <Prop label="Méthode d'accès" value={accessLabel(c)} />
-            <Prop label="Authentification" value={c.protocol === 'rdp' ? 'Mot de passe MFA caching SIA' : 'Clé SSH MFA caching SIA'} />
+            <Prop label="Authentification" value={c.protocol === 'rdp' ? 'Mot de passe MFA caching PAM' : 'Clé SSH MFA caching PAM'} />
           </section>
           <section className="card">
-            <h3>CyberArk</h3>
-            <Prop label="Source" value={c.source === 'sia' ? 'Portail CyberArk Access' : 'Entrée locale'} />
+            <h3>PAM</h3>
+            <Prop label="Source" value={c.source === 'pam' ? 'Portail PAM' : 'Entrée locale'} />
             <Prop label="Plateforme" value={c.platformId || c.platformType || c.osType} />
             <Prop label="Réseau" value={c.networkName} />
             <Prop label="Dernière ouverture" value={c.lastUsed ? since(c.lastUsed) : ''} />

@@ -1,5 +1,5 @@
 // Package launch starts external clients (FreeRDP, OpenSSH in a terminal)
-// and builds the SIA connection strings.
+// and builds the PAM connection strings.
 package launch
 
 import (

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sia-desktop-manager/internal/store"
+	"pam-desktop-manager/internal/store"
 )
 
 func TestSSHConnectionUser(t *testing.T) {
@@ -14,17 +14,17 @@ func TestSSHConnectionUser(t *testing.T) {
 		port                         int
 		want                         string
 	}{
-		{"ec2-user", "10.0.0.1", "", 0, "john@cyberark.cloud.1#acme@ec2-user@10.0.0.1"},
-		{"", "10.0.0.1", "", 22, "john@cyberark.cloud.1#acme@10.0.0.1"},
-		{"root", "srv", "aws-net", 2222, "john@cyberark.cloud.1#acme@root@srv:2222#aws-net"},
+		{"ec2-user", "10.0.0.1", "", 0, "john@example.cloud.1#acme@ec2-user@10.0.0.1"},
+		{"", "10.0.0.1", "", 22, "john@example.cloud.1#acme@10.0.0.1"},
+		{"root", "srv", "aws-net", 2222, "john@example.cloud.1#acme@root@srv:2222#aws-net"},
 	}
 	for _, c := range cases {
-		got := SSHConnectionUser("john@cyberark.cloud.1", "acme", c.targetUser, c.address, c.port, c.network)
+		got := SSHConnectionUser("john@example.cloud.1", "acme", c.targetUser, c.address, c.port, c.network)
 		if got != c.want {
 			t.Errorf("got %q want %q", got, c.want)
 		}
 	}
-	if gw := SSHGateway("acme", "cyberark.cloud"); gw != "acme.ssh.cyberark.cloud" {
+	if gw := SSHGateway("acme", "example.cloud"); gw != "acme.ssh.example.cloud" {
 		t.Errorf("gateway %q", gw)
 	}
 }
@@ -44,16 +44,16 @@ func TestSplitArgs(t *testing.T) {
 }
 
 func TestRDPConnectionString(t *testing.T) {
-	zsp := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.cyberark.cloud", Subdomain: "acme", Address: "srv01.corp.local", Domain: "corp.local", MFACaching: true})
-	if zsp != "secureaccess /i john@acme.cyberark.cloud /s acme /a srv01.corp.local /m" {
+	zsp := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "srv01.corp.local", Domain: "corp.local", MFACaching: true})
+	if zsp != "secureaccess /i john@acme.example.cloud /s acme /a srv01.corp.local /m" {
 		t.Errorf("zsp: %q", zsp)
 	}
-	aws := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.cyberark.cloud", Subdomain: "acme", Address: "i-0127", Domain: "local", Network: "aws"})
-	if aws != "secureaccess /i john@acme.cyberark.cloud /s acme /a i-0127 /d local /n aws" {
+	aws := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "i-0127", Domain: "local", Network: "aws"})
+	if aws != "secureaccess /i john@acme.example.cloud /s acme /a i-0127 /d local /n aws" {
 		t.Errorf("aws: %q", aws)
 	}
-	vaulted := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.cyberark.cloud", Subdomain: "acme", Address: "srv01", TargetUser: "Administrator", Domain: "corp", AccountID: "12_34", Elevate: true, MFACaching: true})
-	if vaulted != "secureaccess /i john@acme.cyberark.cloud /s acme /a srv01 /u Administrator /d corp /v 12_34 /e /m" {
+	vaulted := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "srv01", TargetUser: "Administrator", Domain: "corp", AccountID: "12_34", Elevate: true, MFACaching: true})
+	if vaulted != "secureaccess /i john@acme.example.cloud /s acme /a srv01 /u Administrator /d corp /v 12_34 /e /m" {
 		t.Errorf("vaulted: %q", vaulted)
 	}
 }
@@ -61,7 +61,7 @@ func TestRDPConnectionString(t *testing.T) {
 func TestBuildFreeRDPArgs(t *testing.T) {
 	s := store.DefaultSettings()
 	s.FreeRDPExtraArgs = "/sound"
-	gw := Expand(s.RDPGatewayHost, map[string]string{"subdomain": "acme", "platformDomain": "cyberark.cloud"})
+	gw := Expand(s.RDPGatewayHost, map[string]string{"subdomain": "acme", "platformDomain": "example.cloud"})
 	args, err := BuildFreeRDPArgs(s, RDPTarget{Title: "srv01", Gateway: gw, Username: "secureaccess /i j /s acme /a srv01 /m", Password: "pw"})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestBuildFreeRDPArgs(t *testing.T) {
 		t.Errorf("username must be a single argument: %q", args)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"/v:acme.rdp.cyberark.cloud", "/gateway:g:acme.rdp.cyberark.cloud,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/p:pw", "/size:1600x900", "/sound", "/sec:tls", "/gfx:RFX,progressive", "+fonts", "+window-drag", "+menu-anims", "+aero", "/tls:enforce:1.2"} {
+	for _, want := range []string{"/v:acme.rdp.example.cloud", GatewayOption("acme.rdp.example.cloud"), "/p:pw", "/size:1600x900", "/sound", "/sec:tls", "/gfx:RFX,progressive", "+fonts", "+window-drag", "+menu-anims", "+aero", "/tls:enforce:1.2"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}

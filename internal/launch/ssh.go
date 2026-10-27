@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// SSHGatewayPort is the port of the SIA SSH proxy.
+// SSHGatewayPort is the port of the PAM SSH proxy.
 const SSHGatewayPort = 22
 
-// SSHConnectionUser builds the SIA SSH connection user-part, following the
-// public SIA syntax (same as the idsec SDK ssh service):
+// SSHConnectionUser builds the PAM SSH connection user-part, following the
+// public gateway syntax (same as the SDK ssh service):
 //
 //	<user>#<subdomain>@[<target_user>@]<target_address>[:port][#<network>]
 func SSHConnectionUser(user, subdomain, targetUser, address string, port int, network string) string {
@@ -31,7 +31,7 @@ func SSHConnectionUser(user, subdomain, targetUser, address string, port int, ne
 	return fmt.Sprintf("%s#%s@%s", user, subdomain, target)
 }
 
-// SSHGateway is the SIA SSH proxy host for the tenant.
+// SSHGateway is the PAM SSH proxy host for the tenant.
 func SSHGateway(subdomain, platformDomain string) string {
 	return fmt.Sprintf("%s.ssh.%s", subdomain, platformDomain)
 }
@@ -40,7 +40,7 @@ func SSHGateway(subdomain, platformDomain string) string {
 // terminals: long enough for ssh to read it, short enough to limit exposure.
 const keyFileTTL = 2 * time.Minute
 
-// LaunchExternalSSH opens the system terminal running OpenSSH with the SIA
+// LaunchExternalSSH opens the system terminal running OpenSSH with the PAM
 // MFA caching key. terminalTpl is an optional custom command where "{ssh}"
 // expands to the ssh argv.
 func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway string) error {

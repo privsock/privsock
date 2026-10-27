@@ -83,7 +83,7 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="Jetons MFA caching SIA"
+      title="Jetons MFA caching PAM"
       onClose={onClose}
       footer={
         <>
@@ -97,7 +97,7 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <p className="muted">
-        Mot de passe à usage RDP généré par SIA à partir de votre session authentifiée (MFA caching). Il permet de se connecter
+        Mot de passe à usage RDP généré par le PAM à partir de votre session authentifiée (MFA caching). Il permet de se connecter
         avec n'importe quel client RDP sans repasser par le MFA, pendant sa durée de validité.
       </p>
       {busy && !password && <div className="center-pad"><Loader2 className="spin" /></div>}
@@ -116,7 +116,7 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
     api.connectionInfo(conn.id).then(setInfo).catch((e) => setError(errorMessage(e)));
   }, [conn.id]);
   return (
-    <Modal title={`Connexion SIA — ${conn.name}`} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Fermer</button>}>
+    <Modal title={`Connexion PAM — ${conn.name}`} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Fermer</button>}>
       {!info && !error && <div className="center-pad"><Loader2 className="spin" /></div>}
       {error && <div className="alert error">{error}</div>}
       {info && (
@@ -127,7 +127,7 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
               : 'Utilisez ces paramètres avec votre client RDP et le mot de passe MFA caching.'}
           </p>
           {info.protocol === 'ssh' ? (
-            <CopyField label="Passerelle SSH SIA" value={info.port ? `${info.host}:${info.port}` : info.host} />
+            <CopyField label="Passerelle SSH PAM" value={info.port ? `${info.host}:${info.port}` : info.host} />
           ) : (
             <>
               {info.gateway && <CopyField label="Passerelle Bureau à distance (RD Gateway)" value={info.gateway} />}
@@ -199,7 +199,7 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
           <input value={e.domain} onChange={(x) => set('domain', x.target.value)} spellCheck={false} />
         </label>
         <label className="field">
-          <span>Nom du réseau SIA</span>
+          <span>Nom du réseau PAM</span>
           <input value={e.networkName} onChange={(x) => set('networkName', x.target.value)} spellCheck={false} />
         </label>
         <label className="field">
@@ -300,23 +300,23 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 </div>
               </div>
               <label className="field">
-                <span>Regrouper les machines CyberArk par</span>
+                <span>Regrouper les machines PAM par</span>
                 <select value={s.groupBy} onChange={(e) => set('groupBy', e.target.value as Settings['groupBy'])}>
                   <option value="domain">Domaine</option>
                   <option value="platform">Plateforme / OS</option>
                   <option value="access">Méthode d'accès (vaulté / ZSP)</option>
-                  <option value="network">Réseau SIA</option>
+                  <option value="network">Réseau PAM</option>
                   <option value="none">Aucun regroupement</option>
                 </select>
               </label>
-              <h4>Tenant CyberArk</h4>
+              <h4>Tenant PAM</h4>
               <label className="field">
                 <span>Sous-domaine du tenant (optionnel)</span>
                 <input value={s.tenantSubdomain} onChange={(e) => set('tenantSubdomain', e.target.value)} spellCheck={false} />
               </label>
               <label className="field">
-                <span>URL Identity (optionnel)</span>
-                <input value={s.identityUrl} onChange={(e) => set('identityUrl', e.target.value)} placeholder="https://abc1234.id.cyberark.cloud" spellCheck={false} />
+                <span>URL du service d'identité (optionnel)</span>
+                <input value={s.identityUrl} onChange={(e) => set('identityUrl', e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
               </label>
             </>
           )}
@@ -348,23 +348,23 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               </label>
               {detect && <div className={`alert ${detect.ok ? 'success' : 'error'}`}>{detect.text}</div>}
 
-              <h4>Authentification SIA</h4>
+              <h4>Authentification PAM</h4>
               <div className="field">
                 <span>Mode de connexion</span>
                 <div className="segmented">
                   <button className={s.rdpMode === 'password' ? 'on' : ''} onClick={() => set('rdpMode', 'password')}>Mot de passe MFA caching</button>
-                  <button className={s.rdpMode === 'rdpfile' ? 'on' : ''} onClick={() => set('rdpMode', 'rdpfile')}>Fichier RDP généré par SIA</button>
+                  <button className={s.rdpMode === 'rdpfile' ? 'on' : ''} onClick={() => set('rdpMode', 'rdpfile')}>Fichier RDP généré par le PAM</button>
                 </div>
               </div>
               {s.rdpMode === 'password' ? (
                 <div className="form-grid">
                   <label className="field span2">
-                    <span>Passerelle RDP SIA</span>
+                    <span>Passerelle RDP PAM</span>
                     <input className="mono" value={s.rdpGatewayHost} onChange={(e) => set('rdpGatewayHost', e.target.value)} spellCheck={false} />
                   </label>
                   <p className="hint span2">
                     Nom d'utilisateur généré : <code>secureaccess /i &lt;vous&gt; /s &lt;tenant&gt; /a &lt;cible&gt; [/u compte /d domaine /n réseau /v id] /m</code>,
-                    mot de passe : jeton MFA caching. Passerelle authentifiée avec <code>secureaccess@cyberark</code> (valeurs documentées par CyberArk).
+                    mot de passe : jeton MFA caching. La passerelle est authentifiée avec ses identifiants documentés.
                   </p>
                   <label className="check span2">
                     <input type="checkbox" checked={s.rdpElevated} onChange={(e) => set('rdpElevated', e.target.checked)} />
@@ -384,19 +384,19 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <button className={s.rdpCodec === 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'h264')}>H.264 / AVC444</button>
               </div>
               <p className="hint">
-                Même profil que Remote Desktop Manager : pipeline graphique RemoteFX sans H.264, effets visuels de la détection
-                automatique, TLS 1.2. H.264 réduit la bande passante mais charge davantage le proxy SIA et le décodage.
+                Pipeline graphique RemoteFX sans H.264, effets visuels de la détection
+                automatique, TLS 1.2. H.264 réduit la bande passante mais charge davantage le proxy PAM et le décodage.
               </p>
               <label className="check">
                 <input type="checkbox" checked={s.rdpLightProfile} onChange={(e) => set('rdpLightProfile', e.target.checked)} /> Profil allégé
                 (sans glissement de fenêtre plein contenu, animations ni composition) pour les liaisons lentes
               </label>
               <label className="check">
-                <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> Authentification NLA (CredSSP) — désactivée pour SIA, comme dans RDM
+                <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> Authentification NLA (CredSSP) — désactivée pour la passerelle PAM
               </label>
               <label className="check">
                 <input type="checkbox" checked={s.rdpNoHiDpi} onChange={(e) => set('rdpNoHiDpi', e.target.checked)} /> Session intégrée en résolution logique
-                (moins de pixels à transférer, mais rendu flou sur écran Retina)
+                (moins de pixels à transférer, mais rendu flou sur écran HiDPI)
               </label>
 
               <h4>Affichage</h4>
@@ -482,15 +482,15 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
 
           {tab === 'about' && (
             <div className="about">
-              <h3>SIA Desktop Manager <span className="muted">v{version}</span></h3>
-              <p>Gestionnaire de connexions RDP et SSH s'appuyant sur CyberArk Secure Infrastructure Access (SIA).</p>
+              <h3>PAM Desktop Manager <span className="muted">v{version}</span></h3>
+              <p>Gestionnaire de connexions RDP et SSH s'appuyant sur la passerelle PAM.</p>
               <ul>
-                <li>Authentification CyberArk Identity (MFA, IdP fédéré)</li>
-                <li>Inventaire des machines via le portail CyberArk Access</li>
-                <li>Mot de passe et clé SSH MFA caching fournis par SIA</li>
+                <li>Authentification MFA (IdP fédéré possible)</li>
+                <li>Inventaire des machines via le portail PAM</li>
+                <li>Mot de passe et clé SSH MFA caching fournis par le PAM</li>
                 <li>Bureau à distance via FreeRDP, terminal via xterm.js</li>
               </ul>
-              <p className="muted">Basé sur github.com/cyberark/idsec-sdk-golang, Wails et FreeRDP.</p>
+              <p className="muted">Basé sur Wails et FreeRDP.</p>
             </div>
           )}
         </div>

@@ -48,7 +48,7 @@ type StateEvent struct {
 	Message string `json:"message"`
 }
 
-// Rendering model (same as Remote Desktop Manager's FreeRDP integration):
+// Rendering model:
 // FreeRDP draws straight into a buffer we own; on each frame its callback only
 // reports the rectangles that changed, which mark 64×64 tiles dirty — no copy
 // on FreeRDP's thread, so frame acknowledgements leave immediately. Each
@@ -636,7 +636,7 @@ func randomToken() string {
 }
 
 // Start opens a session with FreeRDP command line arguments (without argv[0]).
-// hiDPI tells viewers the desktop is in physical pixels (drawn 1:1 on Retina).
+// hiDPI tells viewers the desktop is in physical pixels (drawn 1:1 on HiDPI screens).
 func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, error) {
 	if !Available() {
 		return nil, errors.New("moteur RDP intégré non disponible dans cette version")

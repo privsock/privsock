@@ -1,4 +1,4 @@
-module sia-desktop-manager
+module pam-desktop-manager
 
 go 1.26.0
 

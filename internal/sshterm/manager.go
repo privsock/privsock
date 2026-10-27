@@ -1,9 +1,9 @@
 // Package sshterm runs SSH sessions inside the application (rendered by
-// xterm.js in the UI) using the SIA MFA caching key.
+// xterm.js in the UI) using the PAM MFA caching key.
 //
 // Two engines are available:
 //   - "openssh" (default): the system OpenSSH client runs in a pseudo-terminal
-//     (PTY on Unix, ConPTY on Windows). Same behaviour as the idsec SDK.
+//     (PTY on Unix, ConPTY on Windows). Same behaviour as the vendor SDK.
 //   - "native": golang.org/x/crypto/ssh, no external dependency.
 package sshterm
 
@@ -25,7 +25,7 @@ type Events interface {
 	Closed(sessionID string, reason string)
 }
 
-// Params describe an SSH connection through the SIA gateway.
+// Params describe an SSH connection through the PAM gateway.
 type Params struct {
 	Engine     string
 	SSHPath    string // OpenSSH client, "ssh" by default

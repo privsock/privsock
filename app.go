@@ -20,11 +20,11 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"sia-desktop-manager/internal/cyberark"
-	"sia-desktop-manager/internal/launch"
-	"sia-desktop-manager/internal/rdpembed"
-	"sia-desktop-manager/internal/sshterm"
-	"sia-desktop-manager/internal/store"
+	"pam-desktop-manager/internal/launch"
+	"pam-desktop-manager/internal/pam"
+	"pam-desktop-manager/internal/rdpembed"
+	"pam-desktop-manager/internal/sshterm"
+	"pam-desktop-manager/internal/store"
 )
 
 // Version of the application.
@@ -47,15 +47,15 @@ type App struct {
 	viewers   map[string]*exec.Cmd // detached RDP windows by session
 
 	mu     sync.Mutex
-	client *cyberark.Client
-	flow   *cyberark.Flow
-	assets []cyberark.Asset
+	client *pam.Client
+	flow   *pam.Flow
+	assets []pam.Asset
 }
 
-// Connection is the merged view of a CyberArk asset or a local entry.
+// Connection is the merged view of a PAM asset or a local entry.
 type Connection struct {
 	ID           string `json:"id"`
-	Source       string `json:"source"` // "sia" or "local"
+	Source       string `json:"source"` // "pam" or "local"
 	Name         string `json:"name"`
 	Protocol     string `json:"protocol"`
 	Address      string `json:"address"`
@@ -84,7 +84,7 @@ type AppState struct {
 	OS             string `json:"os"`
 	FreeRDP        string `json:"freerdp"`
 	RDPEmbedded    bool   `json:"rdpEmbedded"`
-	BenchURL       string `json:"benchUrl,omitempty"` // SIA_RDP_BENCH: synthetic display benchmark
+	BenchURL       string `json:"benchUrl,omitempty"` // PAM_RDP_BENCH: synthetic display benchmark
 	FreeRDPError   string `json:"freerdpError"`
 }
 
@@ -96,7 +96,7 @@ type ConnectResult struct {
 	Name      string `json:"name"`
 }
 
-// ConnectionInfo exposes the SIA connection strings for manual use.
+// ConnectionInfo exposes the PAM connection strings for manual use.
 type ConnectionInfo struct {
 	Protocol string `json:"protocol"`
 	Gateway  string `json:"gateway"`
@@ -122,7 +122,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	if os.Getenv("SIA_RDP_BENCH") != "" {
+	if os.Getenv("PAM_RDP_BENCH") != "" {
 		if _, err := a.rdp.StartSynthetic("bench", 1344, 800, func(r string) { fmt.Println("BENCH serveur:", r) }); err == nil {
 			a.benchURL, _ = a.rdp.URL("bench")
 		}
@@ -166,11 +166,11 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-func (a *App) currentClient() (*cyberark.Client, error) {
+func (a *App) currentClient() (*pam.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.client == nil {
-		return nil, errors.New("vous n'êtes pas connecté à CyberArk")
+		return nil, errors.New("vous n'êtes pas connecté au PAM")
 	}
 	return a.client, nil
 }
@@ -230,12 +230,12 @@ func (a *App) BrowseFile(title string) (string, error) {
 
 // ---------------------------------------------------------------- authentication
 
-func (a *App) newFlow() *cyberark.Flow {
-	return cyberark.NewFlow(
-		func(step cyberark.Step) { a.emit("auth:step", step) },
+func (a *App) newFlow() *pam.Flow {
+	return pam.NewFlow(
+		func(step pam.Step) { a.emit("auth:step", step) },
 		func(url string) { wruntime.BrowserOpenURL(a.ctx, url) },
-		func(res *cyberark.Result) error {
-			client, err := cyberark.NewClient(res)
+		func(res *pam.Result) error {
+			client, err := pam.NewClient(res)
 			if err != nil {
 				return err
 			}
@@ -248,11 +248,11 @@ func (a *App) newFlow() *cyberark.Flow {
 	)
 }
 
-// AuthStart begins the CyberArk Identity authentication.
-func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string) (cyberark.Step, error) {
+// AuthStart begins the PAM identity authentication.
+func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string) (pam.Step, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
-		return cyberark.Step{}, errors.New("le nom d'utilisateur est obligatoire")
+		return pam.Step{}, errors.New("le nom d'utilisateur est obligatoire")
 	}
 	_ = a.store.UpdateSettings(func(s *store.Settings) {
 		s.LastUsername = username
@@ -269,7 +269,7 @@ func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string)
 	return flow.Start(username, password, strings.TrimSpace(tenantSubdomain), strings.TrimSpace(identityURL))
 }
 
-func (a *App) currentFlow() (*cyberark.Flow, error) {
+func (a *App) currentFlow() (*pam.Flow, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.flow == nil {
@@ -279,19 +279,19 @@ func (a *App) currentFlow() (*cyberark.Flow, error) {
 }
 
 // AuthSelect picks an MFA mechanism.
-func (a *App) AuthSelect(mechanismID string) (cyberark.Step, error) {
+func (a *App) AuthSelect(mechanismID string) (pam.Step, error) {
 	flow, err := a.currentFlow()
 	if err != nil {
-		return cyberark.Step{}, err
+		return pam.Step{}, err
 	}
 	return flow.Select(mechanismID)
 }
 
 // AuthAnswer answers the current challenge (password, OTP code, PIN).
-func (a *App) AuthAnswer(answer string) (cyberark.Step, error) {
+func (a *App) AuthAnswer(answer string) (pam.Step, error) {
 	flow, err := a.currentFlow()
 	if err != nil {
-		return cyberark.Step{}, err
+		return pam.Step{}, err
 	}
 	return flow.Answer(answer)
 }
@@ -306,7 +306,7 @@ func (a *App) AuthCancel() {
 	}
 }
 
-// Logout forgets the CyberArk session and closes the embedded SSH sessions.
+// Logout forgets the PAM session and closes the embedded SSH sessions.
 func (a *App) Logout() {
 	a.AuthCancel()
 	a.ssh.CloseAll()
@@ -319,7 +319,7 @@ func (a *App) Logout() {
 
 // ---------------------------------------------------------------- connections
 
-// ListConnections returns the CyberArk assets and the local entries.
+// ListConnections returns the PAM assets and the local entries.
 func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	var fetchErr error
 	a.mu.Lock()
@@ -328,12 +328,12 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	if client != nil && (refresh || cached == nil) {
 		list, err := client.ListAssets()
 		if err != nil {
-			fetchErr = fmt.Errorf("récupération des machines CyberArk impossible : %w", err)
+			fetchErr = fmt.Errorf("récupération des machines PAM impossible : %w", err)
 			if cached == nil {
 				// Remember the failure so the UI's follow-up call (without refresh)
 				// returns the local entries instead of retrying the fetch.
 				a.mu.Lock()
-				a.assets = []cyberark.Asset{}
+				a.assets = []pam.Asset{}
 				a.mu.Unlock()
 			}
 		} else {
@@ -347,7 +347,7 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	var out []Connection
 	for _, as := range cached {
 		out = append(out, a.decorate(Connection{
-			ID: as.ID, Source: "sia", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
+			ID: as.ID, Source: "pam", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
 			TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
 			AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
 			OsType: as.OsType, Favorite: as.Favorite,
@@ -389,7 +389,7 @@ func (a *App) findConnection(id string) (Connection, error) {
 	for _, as := range a.assets {
 		if as.ID == id {
 			return Connection{
-				ID: as.ID, Source: "sia", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
+				ID: as.ID, Source: "pam", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
 				TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
 				AccessMethod: as.AccessMethod, PlatformID: as.PlatformID,
 			}, nil
@@ -487,8 +487,8 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 	return ConnectResult{}, fmt.Errorf("protocole non supporté : %s", c.Protocol)
 }
 
-// rdpGatewayAndUser returns the SIA RDP gateway and the connection string (username).
-func (a *App) rdpGatewayAndUser(claims *cyberark.Claims, s store.Settings, c Connection) (string, string) {
+// rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
+func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connection) (string, string) {
 	gateway := launch.Expand(s.RDPGatewayHost, map[string]string{
 		"subdomain": claims.Subdomain, "platformDomain": claims.PlatformDomain,
 	})
@@ -511,13 +511,13 @@ func (a *App) rdpGatewayAndUser(claims *cyberark.Claims, s store.Settings, c Con
 	return gateway, user
 }
 
-func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection, embedWidth, embedHeight, scale int) (string, error) {
+func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, embedWidth, embedHeight, scale int) (string, error) {
 	sessionID := newID("rdp-")
 	embedded := embedWidth > 0 && embedHeight > 0
 	if s.RDPNoHiDPI || scale < 100 {
 		scale = 100
 	}
-	target := launch.RDPTarget{Title: c.Name + " (SIA)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
+	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
 	var cleanup func()
 
 	if s.RDPMode == "rdpfile" {
@@ -525,12 +525,12 @@ func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection
 		if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.ID) {
 			vaultedID = c.ID
 		}
-		path, err := client.RDPFile(cyberark.RDPFileRequest{
+		path, err := client.RDPFile(pam.RDPFileRequest{
 			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
 			VaultedAccountID: vaultedID, Elevated: s.RDPElevated,
 		})
 		if err != nil {
-			return "", fmt.Errorf("génération du fichier RDP SIA impossible : %w", err)
+			return "", fmt.Errorf("génération du fichier RDP PAM impossible : %w", err)
 		}
 		dir := filepath.Dir(path)
 		launch.RemoveLater(dir, 10*time.Minute)
@@ -578,7 +578,7 @@ func (a *App) connectRDP(client *cyberark.Client, s store.Settings, c Connection
 	return sessionID, a.procs.Start(sessionID, c.ID, c.Name, "rdp", c.Address, freerdp, args, cleanup)
 }
 
-// GetConnectionInfo returns the SIA connection strings of a connection, to
+// GetConnectionInfo returns the PAM connection strings of a connection, to
 // use them with another client.
 func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	c, err := a.findConnection(id)
@@ -603,12 +603,12 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	}
 	s := a.store.Settings()
 	gateway, user := a.rdpGatewayAndUser(claims, s, c)
-	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:<jeton MFA caching> /gateway:g:%s,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http",
-		gateway, launch.ShellQuote(user), gateway)
+	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:<jeton MFA caching> %s",
+		gateway, launch.ShellQuote(user), launch.GatewayOption(gateway))
 	return ConnectionInfo{Protocol: "rdp", Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
 }
 
-// GetMFAPassword returns a fresh SIA MFA caching password (RDP).
+// GetMFAPassword returns a fresh PAM MFA caching password (RDP).
 func (a *App) GetMFAPassword() (string, error) {
 	client, err := a.currentClient()
 	if err != nil {
@@ -617,7 +617,7 @@ func (a *App) GetMFAPassword() (string, error) {
 	return client.MFACachingPassword()
 }
 
-// SaveMFASSHKey writes the SIA MFA caching SSH key where the user chooses.
+// SaveMFASSHKey writes the PAM MFA caching SSH key where the user chooses.
 func (a *App) SaveMFASSHKey() (string, error) {
 	client, err := a.currentClient()
 	if err != nil {

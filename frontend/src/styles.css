@@ -514,7 +514,7 @@ code {
   background: rgba(60, 207, 145, 0.18);
   color: #6fe3b1;
 }
-.feat-icon.sia {
+.feat-icon.pam {
   background: rgba(150, 120, 255, 0.2);
   color: #b9a8ff;
 }
@@ -540,11 +540,6 @@ code {
 .login-card > div > .muted {
   margin: 0 0 22px;
   line-height: 1.5;
-}
-.login-footer {
-  position: absolute;
-  bottom: 18px;
-  font-size: 11px;
 }
 .advanced-box {
   padding: 12px 12px 0;
@@ -671,7 +666,8 @@ code {
   flex-shrink: 0;
 }
 .ribbon.mac {
-  padding-left: 84px;
+  /* Room for the window buttons (traffic lights) plus a margin. */
+  padding-left: 100px;
 }
 .ribbon button,
 .ribbon input {
@@ -892,7 +888,7 @@ code {
   color: #d9a44a;
   flex-shrink: 0;
 }
-.folder-glyph.sia {
+.folder-glyph.pam {
   color: #8f7dff;
 }
 .folder-glyph.local {

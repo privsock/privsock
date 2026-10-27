@@ -266,7 +266,7 @@ static BOOL srdp_pre_connect(freerdp* instance)
 
 static BOOL srdp_post_connect(freerdp* instance)
 {
-	// FreeRDP renders into our buffer (as in Remote Desktop Manager). BGRA is
+	// FreeRDP renders into our buffer. BGRA is
 	// the format its SIMD decoders are optimised for; the conversion to the
 	// canvas' RGBA happens when a viewer encodes the tiles (session.go).
 	rdpContext* context = instance->context;
@@ -426,7 +426,7 @@ static int srdp_client_stop(rdpContext* context)
 void srdp_global_init(void)
 {
 	// Separate FreeRDP configuration namespace (certificate store...).
-	(void)freerdp_setApplicationDetails("SIADesktopManager", "SIADesktopManager", -1);
+	(void)freerdp_setApplicationDetails("PAMDesktopManager", "PAMDesktopManager", -1);
 }
 
 void* srdp_new(uintptr_t handle, int argc, char** argv, int* status)
@@ -466,7 +466,7 @@ uint32_t srdp_run(void* ctx)
 	uint32_t result = 0;
 
 #if defined(__APPLE__)
-	// Like RDM's high-priority session thread: decoding and frame
+	// High-priority session thread: decoding and frame
 	// acknowledgements are latency sensitive.
 	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
@@ -539,7 +539,7 @@ const char* srdp_error_string(uint32_t code)
 // Input must not be written from another thread: through the RD Gateway the
 // transport shares its TLS lock with the session thread's network reads, so a
 // foreign write waits until the next packet arrives from the server (up to
-// seconds when the session is idle). Like Remote Desktop Manager, events are
+// seconds when the session is idle). Events are therefore
 // queued and sent by the session thread, woken up by inputEvent.
 
 static void srdp_enqueue(srdpContext* c, const struct srdpInput* in)

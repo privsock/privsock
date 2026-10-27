@@ -43,7 +43,7 @@ import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
 import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog, SettingsDialog } from './components/Dialogs';
 import { useToast } from './components/Toasts';
-import { buildTree, findFolder, ROOT_LOCAL, ROOT_SIA, TreeNode, View } from './tree';
+import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './tree';
 
 interface SessionTab {
   kind: 'ssh' | 'rdp';
@@ -83,7 +83,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [view, setView] = useState<View>('all');
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set([ROOT_SIA, ROOT_LOCAL]));
+  const [expanded, setExpanded] = useState<Set<string>>(new Set([ROOT_PAM, ROOT_LOCAL]));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -113,11 +113,11 @@ export default function App() {
       try {
         const list = await api.connections(refresh);
         setConnections(list);
-        // First sync of a small inventory: open every group, like RDM.
+        // First sync of a small inventory: open every group.
         if (!autoExpanded.current && list.length > 0) {
           autoExpanded.current = true;
           if (list.length <= 60) {
-            const ids = new Set<string>([ROOT_SIA, ROOT_LOCAL]);
+            const ids = new Set<string>([ROOT_PAM, ROOT_LOCAL]);
             const walk = (nodes: TreeNode[]) =>
               nodes.forEach((n) => {
                 if (n.kind === 'folder') {
@@ -131,7 +131,7 @@ export default function App() {
         }
       } catch (e) {
         // Local entries are still returned alongside the error.
-        toast('error', 'Inventaire CyberArk', errorMessage(e));
+        toast('error', 'Inventaire PAM', errorMessage(e));
         setConnections(await api.connections(false).catch(() => []));
       } finally {
         setLoading(false);
@@ -169,7 +169,7 @@ export default function App() {
 
   const onLoggedIn = async () => {
     setState(await api.state());
-    toast('success', 'Connecté à CyberArk', 'Synchronisation des machines…');
+    toast('success', 'Connecté au PAM', 'Synchronisation des machines…');
   };
 
   const logout = async () => {
@@ -202,7 +202,7 @@ export default function App() {
       setConnecting((s) => new Set(s).add(c.id));
       try {
         // Room available for an embedded RDP session (tab area minus its
-        // toolbar), in physical pixels: Windows scales its UI, as RDM on Retina.
+        // toolbar), in physical pixels: Windows scales its UI on HiDPI screens.
         const area = document.querySelector('.tab-content')?.getBoundingClientRect();
         const dpr = settingsRef.current?.rdpNoHiDpi ? 1 : window.devicePixelRatio || 1;
         const width = Math.floor((area?.width || 1280) * dpr) & ~1;
@@ -216,7 +216,7 @@ export default function App() {
           setTabs((t) => [...(replaceTab ? t.filter((x) => x.tabId !== replaceTab) : t), tab]);
           setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
-          toast('success', `Session RDP « ${c.name} »`, 'FreeRDP démarre avec le mot de passe MFA caching SIA.');
+          toast('success', `Session RDP « ${c.name} »`, 'FreeRDP démarre avec le mot de passe MFA caching PAM.');
         } else {
           toast('success', `Session SSH « ${c.name} »`, 'Ouverture du terminal externe…');
         }
@@ -319,7 +319,7 @@ export default function App() {
         { separator: true, label: '' },
         { label: c.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris', icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
         { label: "Copier l'adresse", icon: <Copy size={15} />, onClick: () => api.copy(c.address) },
-        { label: 'Chaîne de connexion SIA…', icon: <Link2 size={15} />, onClick: () => setDialog({ kind: 'info', conn: c }) },
+        { label: 'Chaîne de connexion PAM…', icon: <Link2 size={15} />, onClick: () => setDialog({ kind: 'info', conn: c }) },
         { separator: true, label: '' },
         { label: 'Modifier…', icon: <Pencil size={15} />, disabled: c.source !== 'local', onClick: () => editEntry(c) },
         { label: 'Supprimer', icon: <Trash2 size={15} />, danger: true, disabled: c.source !== 'local', onClick: () => deleteEntry(c) },
@@ -393,7 +393,7 @@ export default function App() {
       <header className={`ribbon ${isMac ? 'mac' : ''}`} onDoubleClick={(e) => e.target === e.currentTarget && WindowToggleMaximise()}>
         <div className="ribbon-brand">
           <div className="brand-mark small"><ShieldCheck size={16} /></div>
-          <span>SIA Desktop Manager</span>
+          <span>PAM Desktop Manager</span>
         </div>
         <div className="ribbon-groups">
           <div className="ribbon-group">
@@ -407,7 +407,7 @@ export default function App() {
           </div>
           <div className="ribbon-group">
             <RibbonButton icon={<Star size={20} className={selectedConn?.favorite ? 'fav-fill' : ''} />} label="Favori" disabled={!selectedConn} onClick={() => selectedConn && toggleFavorite(selectedConn)} />
-            <RibbonButton icon={<Link2 size={20} />} label="Chaîne SIA" disabled={!selectedConn} onClick={() => selectedConn && setDialog({ kind: 'info', conn: selectedConn })} />
+            <RibbonButton icon={<Link2 size={20} />} label="Chaîne PAM" disabled={!selectedConn} onClick={() => selectedConn && setDialog({ kind: 'info', conn: selectedConn })} />
             <RibbonButton icon={<KeyRound size={20} />} label="MFA caching" onClick={() => setDialog({ kind: 'mfa' })} />
           </div>
           <div className="ribbon-group">

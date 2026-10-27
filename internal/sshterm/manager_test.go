@@ -37,7 +37,7 @@ func (r *recorder) output() string {
 }
 
 // startServer runs an SSH server that accepts only clientKey and the expected
-// SIA user, and echoes the shell input back.
+// PAM user, and echoes the shell input back.
 func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string {
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, _ := ssh.NewSignerFromKey(hostPriv)
@@ -117,7 +117,7 @@ func testEmbeddedSession(t *testing.T, engine string) {
 	}
 	keyPEM := pem.EncodeToMemory(block)
 	sshPub, _ := ssh.NewPublicKey(pub)
-	user := "john@cyberark.cloud.1#acme@ec2-user@10.0.0.1"
+	user := "john@example.cloud.1#acme@ec2-user@10.0.0.1"
 	addr := startServer(t, sshPub, user)
 	host, portStr, _ := net.SplitHostPort(addr)
 	var port int

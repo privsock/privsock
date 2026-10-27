@@ -1,7 +1,7 @@
 import type { Connection, Settings } from './api';
 import { accessLabel } from './components/icons';
 
-export type FolderIcon = 'sia' | 'local' | 'folder' | 'star' | 'clock';
+export type FolderIcon = 'pam' | 'local' | 'folder' | 'star' | 'clock';
 
 export interface FolderNode {
   kind: 'folder';
@@ -22,7 +22,7 @@ export type TreeNode = FolderNode | ConnNode;
 
 export type View = 'all' | 'favorites' | 'recent';
 
-export const ROOT_SIA = 'folder:sia';
+export const ROOT_PAM = 'folder:pam';
 export const ROOT_LOCAL = 'folder:local';
 
 export function matches(c: Connection, q: string): boolean {
@@ -93,19 +93,19 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     return [root];
   }
 
-  const sia = folder(ROOT_SIA, 'CyberArk SIA', 'sia');
+  const pam = folder(ROOT_PAM, 'PAM', 'pam');
   const groups = new Map<string, FolderNode>();
-  for (const c of list.filter((x) => x.source === 'sia')) {
+  for (const c of list.filter((x) => x.source === 'pam')) {
     const key = groupKey(c, groupBy);
     if (!key) {
-      sia.children.push({ kind: 'conn', id: c.id, conn: c });
+      pam.children.push({ kind: 'conn', id: c.id, conn: c });
       continue;
     }
     let g = groups.get(key);
     if (!g) {
-      g = folder(`${ROOT_SIA}/${key}`, key, 'folder');
+      g = folder(`${ROOT_PAM}/${key}`, key, 'folder');
       groups.set(key, g);
-      sia.children.push(g);
+      pam.children.push(g);
     }
     g.children.push({ kind: 'conn', id: c.id, conn: c });
   }
@@ -129,7 +129,7 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     parent.children.push({ kind: 'conn', id: c.id, conn: c });
   }
 
-  return [finalize(sia), finalize(local)];
+  return [finalize(pam), finalize(local)];
 }
 
 /** Flattens the visible rows (for keyboard navigation). */
