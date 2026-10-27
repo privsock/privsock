@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // FS is one side of a transfer.
@@ -203,7 +205,7 @@ func CopyPairs(ctx context.Context, src FS, pairs []Pair, dst FS, progress Progr
 		}
 		if it.dir {
 			if err := dst.MkdirAll(it.dst); err != nil {
-				return fmt.Errorf("%s : %w", it.dst, err)
+				return i18n.Errorf("%s : %w", it.dst, err)
 			}
 			continue
 		}
@@ -213,7 +215,7 @@ func CopyPairs(ctx context.Context, src FS, pairs []Pair, dst FS, progress Progr
 			report(name, false)
 		})
 		if err != nil {
-			return fmt.Errorf("%s : %w", it.src, err)
+			return i18n.Errorf("%s : %w", it.src, err)
 		}
 		report(name, true)
 	}

@@ -51,8 +51,9 @@ type Settings struct {
 	TerminalFont     string `json:"terminalFont"`
 
 	// UI
-	Theme   string `json:"theme"`   // "dark" or "light"
-	GroupBy string `json:"groupBy"` // "domain", "platform", "access", "network", "none"
+	Language string `json:"language"` // "" = system language, or "fr", "en", "de", "es", "it"
+	Theme    string `json:"theme"`    // "dark" or "light"
+	GroupBy  string `json:"groupBy"`  // "domain", "platform", "access", "network", "none"
 }
 
 // Drive is a local folder redirected into RDP sessions (\\tsclient\<Name>).

@@ -15,6 +15,8 @@ import (
 	"pam-desktop-manager/internal/launch"
 	"pam-desktop-manager/internal/sshterm"
 	"pam-desktop-manager/internal/store"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // File transfer tabs: a local pane and an SFTP pane through the PAM gateway.
@@ -71,7 +73,7 @@ func (a *App) sftpTab(tabID string) (*sftpTab, error) {
 	defer a.fx.mu.Unlock()
 	t, ok := a.fx.tabs[tabID]
 	if !ok {
-		return nil, errors.New("session SFTP fermée")
+		return nil, i18n.Error("session SFTP fermée")
 	}
 	return t, nil
 }
@@ -104,7 +106,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 	}
 	key, err := client.MFACachingSSHKey()
 	if err != nil {
-		return SFTPInfo{}, fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+		return SFTPInfo{}, i18n.Errorf("clé SSH MFA caching indisponible : %w", err)
 	}
 	s := a.store.Settings()
 	sess, err := a.ssh.OpenSFTP(sshterm.Params{
@@ -194,7 +196,7 @@ func (a *App) FilesList(tabID, side, dir string) (Listing, error) {
 	}
 	entries, err := files.List(f, dir)
 	if err != nil {
-		return Listing{}, fmt.Errorf("%s : %w", dir, err)
+		return Listing{}, i18n.Errorf("%s : %w", dir, err)
 	}
 	return Listing{Path: dir, Parent: parent, Entries: entries}, nil
 }
@@ -210,7 +212,7 @@ func (a *App) FilesMkdir(tabID, side, dir, name string) (string, error) {
 	}
 	p := f.Join(dir, name)
 	if _, err := f.Stat(p); err == nil {
-		return "", fmt.Errorf("« %s » existe déjà", name)
+		return "", i18n.Errorf("« %s » existe déjà", name)
 	}
 	return p, f.MkdirAll(p)
 }
@@ -226,7 +228,7 @@ func (a *App) FilesRename(tabID, side, oldPath, newName string) error {
 	}
 	newPath := f.Join(f.Dir(oldPath), newName)
 	if _, err := f.Stat(newPath); err == nil {
-		return fmt.Errorf("« %s » existe déjà", newName)
+		return i18n.Errorf("« %s » existe déjà", newName)
 	}
 	return f.Rename(oldPath, newPath)
 }
@@ -239,10 +241,10 @@ func (a *App) FilesDelete(tabID, side string, paths []string) error {
 	}
 	for _, p := range paths {
 		if p == "" || p == "/" || f.Dir(p) == p {
-			return fmt.Errorf("suppression de %q refusée", p)
+			return i18n.Errorf("suppression de %q refusée", p)
 		}
 		if err := f.RemoveAll(p); err != nil {
-			return fmt.Errorf("%s : %w", f.Base(p), err)
+			return i18n.Errorf("%s : %w", f.Base(p), err)
 		}
 	}
 	return nil
@@ -253,7 +255,7 @@ func (a *App) FilesOpenLocal(p string) error { return launch.OpenWithSystem(p) }
 
 func checkName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return fmt.Errorf("nom invalide : %q", name)
+		return i18n.Errorf("nom invalide : %q", name)
 	}
 	return nil
 }
@@ -267,10 +269,10 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 		return Transfer{}, err
 	}
 	if len(sources) == 0 {
-		return Transfer{}, errors.New("aucun fichier sélectionné")
+		return Transfer{}, i18n.Error("aucun fichier sélectionné")
 	}
 	if direction != "upload" && direction != "download" {
-		return Transfer{}, fmt.Errorf("sens de transfert inconnu : %s", direction)
+		return Transfer{}, i18n.Errorf("sens de transfert inconnu : %s", direction)
 	}
 	label := path.Base(filepath.ToSlash(sources[0]))
 	if len(sources) > 1 {
@@ -291,7 +293,7 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 	case t.queue <- job:
 	default:
 		a.forgetJob(job)
-		return Transfer{}, errors.New("trop de transferts en attente")
+		return Transfer{}, i18n.Error("trop de transferts en attente")
 	}
 	a.emit("xfer:update", job.t)
 	return job.t, nil
@@ -372,7 +374,7 @@ type DropResult struct {
 func (a *App) RDPDropFiles(paths []string) (DropResult, error) {
 	s := a.store.Settings()
 	if !s.RDPDropFolder {
-		return DropResult{}, errors.New("le dossier d'échange est désactivé dans les paramètres RDP")
+		return DropResult{}, i18n.Error("le dossier d'échange est désactivé dans les paramètres RDP")
 	}
 	dir := s.DropDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

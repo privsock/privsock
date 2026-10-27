@@ -209,8 +209,51 @@ go test ./internal/...                         # tests unitaires
 go test -tags freerdp ./internal/rdpembed/     # RDP intégré, contre sfreerdp-server
 ```
 
-Le workflow `.github/workflows/build.yml` produit les binaires macOS (arm64), Linux et
-Windows, avec le moteur RDP intégré.
+### Intégration continue et releases (GitLab)
+
+`.gitlab-ci.yml` utilise les runners SaaS de GitLab.com :
+
+| Événement | Jobs |
+|---|---|
+| Push, merge request | `test` : vérification des traductions, types TypeScript, `go vet`, tests Go (Linux) |
+| Tag `v*` (`git tag v1.0.6 && git push origin v1.0.6`) | builds Linux, macOS, Windows, puis release |
+| Autres branches | builds Linux / macOS / Windows lancés à la main |
+
+- **Linux** (`golang:1.26-trixie`) : libfreerdp statique, build `freerdp webkit2_41`, archive
+  `.tar.gz` (nécessite GTK 3 et WebKitGTK 4.1 sur le poste).
+- **macOS** (`saas-macos-medium-m1`, Apple Silicon) : bundle `.app` compressé avec `ditto`.
+  Les runners macOS sont réservés aux offres GitLab Premium et Ultimate. Le bundle n'est ni
+  signé ni notarisé : Gatekeeper demande une confirmation au premier lancement.
+- **Windows** (`saas-windows-medium-amd64`, bêta) : MSYS2 UCRT64 et son paquet FreeRDP
+  (`scripts/ci-windows.sh`), DLL livrées à côté de l'exécutable dans un `.zip`. Ce paquet
+  FreeRDP n'inclut pas le correctif de la passerelle (voir « Réactivité »).
+- **Release** : les archives sont déposées dans le registre de paquets génériques du projet
+  (`pam-desktop-manager/<tag>`), puis la release GitLab est créée avec les liens. Le message
+  d'un tag annoté (`git tag -a v1.0.6 -m "…"`) sert de notes de version.
+- libfreerdp (≈ 5 min) est mise en cache par plateforme et reconstruite quand
+  `scripts/build-freerdp.sh` ou les correctifs changent.
+
+Le workflow GitHub `.github/workflows/build.yml` reste disponible.
+
+## Langues
+
+L'interface et les messages sont disponibles en **français**, **anglais**, **allemand**,
+**espagnol** et **italien**. La langue suit celle du système (macOS : préférences de langue,
+Windows : paramètres régionaux, Linux : `LANGUAGE` / `LANG`), à défaut l'anglais. Elle peut
+être imposée dans Paramètres → Général → Langue.
+
+Le français est la langue source : les textes sont écrits en français dans le code, dans
+`t('…')` (interface, `frontend/src/i18n`) et `i18n.T / Tf / Errorf / Error("…")` (Go,
+`internal/i18n`), et servent de clés aux catalogues JSON.
+
+```bash
+scripts/i18n.py extract   # ajoute les nouveaux textes aux catalogues, retire les obsolètes
+scripts/i18n.py check     # échoue s'il manque une traduction (job test de la CI)
+scripts/i18n.py lint      # textes français oubliés hors de t() / i18n
+```
+
+Pour ajouter une langue : son code dans `Supported` (`internal/i18n/i18n.go`), `LANGS`
+(`scripts/i18n.py`) et `LANGUAGES` (`frontend/src/i18n/index.ts`), puis `extract` et traduire.
 
 ## Utilisation
 
@@ -224,6 +267,10 @@ Windows, avec le moteur RDP intégré.
 
 Raccourcis : `⌘/Ctrl+F` recherche, `F5` actualiser, `⌘/Ctrl+N` nouvelle entrée,
 `⌘/Ctrl+Shift+W` fermer l'onglet SSH courant.
+
+Les onglets se réorganisent par glisser-déposer dans la barre d'onglets. Une session RDP
+détachée passe en plein écran avec le bouton « Plein écran » ou `Ctrl+Alt+Entrée`. La barre
+d'outils apparaît alors en approchant le pointeur du bord supérieur.
 
 ## Chaînes de connexion PAM
 

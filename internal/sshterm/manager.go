@@ -8,9 +8,10 @@
 package sshterm
 
 import (
-	"errors"
 	"path/filepath"
 	"sync"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // Engines.
@@ -114,7 +115,7 @@ func (m *Manager) get(id string) (backend, bool) {
 func (m *Manager) Write(id string, data []byte) error {
 	b, ok := m.get(id)
 	if !ok {
-		return errors.New("session fermée")
+		return i18n.Error("session fermée")
 	}
 	return b.write(data)
 }
@@ -147,7 +148,7 @@ func (m *Manager) finished(id, reason string) {
 
 // Close terminates a session.
 func (m *Manager) Close(id string) {
-	m.finished(id, "Session fermée")
+	m.finished(id, i18n.T("Session fermée"))
 }
 
 // Count returns the number of open sessions.

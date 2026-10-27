@@ -17,6 +17,7 @@ import type { AppState, Connection, ExternalSession } from '../api';
 import type { FolderNode } from '../tree';
 import { folderConnections } from '../tree';
 import { accessLabel, ProtocolIcon, protocolLabel } from './icons';
+import { locale, t } from '../i18n';
 
 interface Props {
   state: AppState;
@@ -41,10 +42,10 @@ function since(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '';
   const s = Math.round((Date.now() - d.getTime()) / 1000);
-  if (s < 60) return "à l'instant";
-  if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
-  if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
-  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  if (s < 60) return t("à l'instant");
+  if (s < 3600) return t('il y a {n} min', { n: Math.floor(s / 60) });
+  if (s < 86400) return t('il y a {n} h', { n: Math.floor(s / 3600) });
+  return d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 function Prop({ label, value, mono }: { label: string; value?: string | number; mono?: boolean }) {
@@ -66,7 +67,7 @@ function ConnTile({ c, onSelect, onConnect, busy }: { c: Connection; onSelect: (
       </div>
       <button
         className="icon-btn tile-play"
-        title="Ouvrir la session"
+        title={t('Ouvrir la session')}
         disabled={busy}
         onClick={(e) => {
           e.stopPropagation();
@@ -84,22 +85,22 @@ export default function Dashboard(p: Props) {
 
   const sessionsBlock = (p.sessions.length > 0 || p.sshTabs.length > 0) && (
     <section className="card">
-      <h3>Sessions actives</h3>
+      <h3>{t('Sessions actives')}</h3>
       <div className="session-list">
-        {p.sshTabs.map((t) => (
-          <div key={t.tabId} className="session-row" onDoubleClick={() => p.onFocusTab(t.tabId)}>
-            {t.kind === 'rdp' ? (
+        {p.sshTabs.map((tab) => (
+          <div key={tab.tabId} className="session-row" onDoubleClick={() => p.onFocusTab(tab.tabId)}>
+            {tab.kind === 'rdp' ? (
               <span className="proto-icon proto-rdp small"><Monitor size={12} /></span>
-            ) : t.kind === 'sftp' ? (
+            ) : tab.kind === 'sftp' ? (
               <span className="proto-icon proto-ssh small"><FolderSync size={12} /></span>
             ) : (
               <span className="proto-icon proto-ssh small"><SquareTerminal size={12} /></span>
             )}
-            <span className="session-name">{t.title}</span>
-            <span className={`badge status-${t.status}`}>{statusLabel(t.status)}</span>
-            <span className="muted">{t.kind === 'rdp' ? (t.detached ? 'Bureau à distance (fenêtre détachée)' : 'Bureau à distance intégré') : t.kind === 'sftp' ? 'Transfert de fichiers' : 'Terminal intégré'}</span>
-            <button className="btn small ghost" onClick={() => p.onFocusTab(t.tabId)}>Afficher</button>
-            <button className="icon-btn small" title="Fermer" onClick={() => p.onCloseTab(t.tabId)}><X size={14} /></button>
+            <span className="session-name">{tab.title}</span>
+            <span className={`badge status-${tab.status}`}>{statusLabel(tab.status)}</span>
+            <span className="muted">{tab.kind === 'rdp' ? (tab.detached ? t('Bureau à distance (fenêtre détachée)') : t('Bureau à distance intégré')) : tab.kind === 'sftp' ? t('Transfert de fichiers') : t('Terminal intégré')}</span>
+            <button className="btn small ghost" onClick={() => p.onFocusTab(tab.tabId)}>{t('Afficher')}</button>
+            <button className="icon-btn small" title={t('Fermer')} onClick={() => p.onCloseTab(tab.tabId)}><X size={14} /></button>
           </div>
         ))}
         {p.sessions.map((s) => (
@@ -109,7 +110,7 @@ export default function Dashboard(p: Props) {
             <span className="badge status-connected">FreeRDP</span>
             <span className="muted">{s.target} · {since(s.startedAt)}</span>
             <span />
-            <button className="icon-btn small" title="Terminer la session" onClick={() => p.onKill(s.id)}><X size={14} /></button>
+            <button className="icon-btn small" title={t('Terminer la session')} onClick={() => p.onKill(s.id)}><X size={14} /></button>
           </div>
         ))}
       </div>
@@ -129,55 +130,55 @@ export default function Dashboard(p: Props) {
               {c.port ? `:${c.port}` : ''}
             </div>
           </div>
-          <button className={`icon-btn big ${c.favorite ? 'fav-on' : ''}`} title="Favori" onClick={() => p.onToggleFavorite(c)}>
+          <button className={`icon-btn big ${c.favorite ? 'fav-on' : ''}`} title={t('Favori')} onClick={() => p.onToggleFavorite(c)}>
             <Star size={18} />
           </button>
         </div>
 
         <div className="action-bar">
           <button className="btn primary large" disabled={busy} onClick={() => p.onConnect(c)}>
-            <Play size={17} /> {busy ? 'Connexion…' : 'Ouvrir la session'}
+            <Play size={17} /> {busy ? t('Connexion…') : t('Ouvrir la session')}
           </button>
           {c.protocol === 'ssh' && (
             <button className="btn" onClick={() => p.onSftp(c)}>
-              <FolderSync size={15} /> Transfert de fichiers
+              <FolderSync size={15} /> {t('Transfert de fichiers')}
             </button>
           )}
           <button className="btn" onClick={() => p.onInfo(c)}>
-            <Link2 size={15} /> Chaîne de connexion PAM
+            <Link2 size={15} /> {t('Chaîne de connexion PAM')}
           </button>
           <button className="btn" onClick={() => api.copy(c.address)}>
-            <Copy size={15} /> Copier l'adresse
+            <Copy size={15} /> {t("Copier l'adresse")}
           </button>
           {c.source === 'local' && (
             <button className="btn" onClick={() => p.onEdit(c)}>
-              <Pencil size={15} /> Modifier
+              <Pencil size={15} /> {t('Modifier')}
             </button>
           )}
         </div>
 
         <div className="cards-grid">
           <section className="card">
-            <h3>Général</h3>
-            <Prop label="Nom" value={c.name} />
-            <Prop label="Hôte" value={c.address} mono />
-            <Prop label="Port" value={c.port || (c.protocol === 'rdp' ? '3389 (défaut)' : '22 (défaut)')} />
-            <Prop label="Protocole" value={protocolLabel(c.protocol)} />
-            {c.description && <Prop label="Description" value={c.description} />}
+            <h3>{t('Général')}</h3>
+            <Prop label={t('Nom')} value={c.name} />
+            <Prop label={t('Hôte')} value={c.address} mono />
+            <Prop label={t('Port')} value={c.port || t('{port} (défaut)', { port: c.protocol === 'rdp' ? 3389 : 22 })} />
+            <Prop label={t('Protocole')} value={protocolLabel(c.protocol)} />
+            {c.description && <Prop label={t('Description')} value={c.description} />}
           </section>
           <section className="card">
-            <h3>Identifiants</h3>
-            <Prop label="Compte cible" value={c.targetUser || (c.accessMethod === 'zsp' ? 'Compte éphémère (ZSP)' : '')} mono />
-            <Prop label="Domaine" value={c.domain} />
-            <Prop label="Méthode d'accès" value={accessLabel(c)} />
-            <Prop label="Authentification" value={c.protocol === 'rdp' ? 'Mot de passe MFA caching PAM' : 'Clé SSH MFA caching PAM'} />
+            <h3>{t('Identifiants')}</h3>
+            <Prop label={t('Compte cible')} value={c.targetUser || (c.accessMethod === 'zsp' ? t('Compte éphémère (ZSP)') : '')} mono />
+            <Prop label={t('Domaine')} value={c.domain} />
+            <Prop label={t("Méthode d'accès")} value={accessLabel(c)} />
+            <Prop label={t('Authentification')} value={c.protocol === 'rdp' ? t('Mot de passe MFA caching PAM') : t('Clé SSH MFA caching PAM')} />
           </section>
           <section className="card">
             <h3>PAM</h3>
-            <Prop label="Source" value={c.source === 'pam' ? 'Portail PAM' : 'Entrée locale'} />
-            <Prop label="Plateforme" value={c.platformId || c.platformType || c.osType} />
-            <Prop label="Réseau" value={c.networkName} />
-            <Prop label="Dernière ouverture" value={c.lastUsed ? since(c.lastUsed) : ''} />
+            <Prop label={t('Source')} value={c.source === 'pam' ? t('Portail PAM') : t('Entrée locale')} />
+            <Prop label={t('Plateforme')} value={c.platformId || c.platformType || c.osType} />
+            <Prop label={t('Réseau')} value={c.networkName} />
+            <Prop label={t('Dernière ouverture')} value={c.lastUsed ? since(c.lastUsed) : ''} />
           </section>
         </div>
         {sessionsBlock}
@@ -194,7 +195,7 @@ export default function Dashboard(p: Props) {
           <div className="entry-hero-text">
             <h2>{f.name}</h2>
             <div className="muted">
-              {list.length} entrée{list.length > 1 ? 's' : ''} · {list.filter((x) => x.protocol === 'rdp').length} RDP ·{' '}
+              {list.length > 1 ? t('{n} entrées', { n: list.length }) : t('{n} entrée', { n: list.length })} · {list.filter((x) => x.protocol === 'rdp').length} RDP ·{' '}
               {list.filter((x) => x.protocol === 'ssh').length} SSH
             </div>
           </div>
@@ -203,7 +204,7 @@ export default function Dashboard(p: Props) {
           {list.map((x) => (
             <ConnTile key={x.id} c={x} busy={p.connecting.has(x.id)} onSelect={() => p.onSelect(x.id)} onConnect={() => p.onConnect(x)} />
           ))}
-          {list.length === 0 && <div className="empty-state">Ce dossier est vide.</div>}
+          {list.length === 0 && <div className="empty-state">{t('Ce dossier est vide.')}</div>}
         </div>
         {sessionsBlock}
       </div>
@@ -217,22 +218,22 @@ export default function Dashboard(p: Props) {
       <div className="welcome">
         <div className="brand-mark"><ShieldCheck size={26} /></div>
         <div>
-          <h2>Bienvenue{p.state.username ? `, ${p.state.username.split('@')[0]}` : ''}</h2>
+          <h2>{p.state.username ? t('Bienvenue, {name}', { name: p.state.username.split('@')[0] }) : t('Bienvenue')}</h2>
           <div className="muted">
-            Tenant <strong>{p.state.subdomain || '—'}</strong> · {p.connections.length} connexions disponibles
+            {t('Tenant')} <strong>{p.state.subdomain || '—'}</strong> · {t('{n} connexions disponibles', { n: p.connections.length })}
           </div>
         </div>
       </div>
       <div className="stats">
-        <div className="stat"><Monitor size={18} /><strong>{p.connections.filter((x) => x.protocol === 'rdp').length}</strong><span>Machines RDP</span></div>
-        <div className="stat"><SquareTerminal size={18} /><strong>{p.connections.filter((x) => x.protocol === 'ssh').length}</strong><span>Machines SSH</span></div>
-        <div className="stat"><Star size={18} /><strong>{p.connections.filter((x) => x.favorite).length}</strong><span>Favoris</span></div>
-        <div className="stat"><Clock size={18} /><strong>{p.sessions.length + p.sshTabs.length}</strong><span>Sessions actives</span></div>
+        <div className="stat"><Monitor size={18} /><strong>{p.connections.filter((x) => x.protocol === 'rdp').length}</strong><span>{t('Machines RDP')}</span></div>
+        <div className="stat"><SquareTerminal size={18} /><strong>{p.connections.filter((x) => x.protocol === 'ssh').length}</strong><span>{t('Machines SSH')}</span></div>
+        <div className="stat"><Star size={18} /><strong>{p.connections.filter((x) => x.favorite).length}</strong><span>{t('Favoris')}</span></div>
+        <div className="stat"><Clock size={18} /><strong>{p.sessions.length + p.sshTabs.length}</strong><span>{t('Sessions actives')}</span></div>
       </div>
       {sessionsBlock}
       {favorites.length > 0 && (
         <section>
-          <h3 className="section-title">Favoris</h3>
+          <h3 className="section-title">{t('Favoris')}</h3>
           <div className="tile-grid">
             {favorites.map((x) => (
               <ConnTile key={x.id} c={x} busy={p.connecting.has(x.id)} onSelect={() => p.onSelect(x.id)} onConnect={() => p.onConnect(x)} />
@@ -242,7 +243,7 @@ export default function Dashboard(p: Props) {
       )}
       {recent.length > 0 && (
         <section>
-          <h3 className="section-title">Récemment utilisées</h3>
+          <h3 className="section-title">{t('Récemment utilisées')}</h3>
           <div className="tile-grid">
             {recent.map((x) => (
               <ConnTile key={x.id} c={x} busy={p.connecting.has(x.id)} onSelect={() => p.onSelect(x.id)} onConnect={() => p.onConnect(x)} />
@@ -252,7 +253,7 @@ export default function Dashboard(p: Props) {
       )}
       {recent.length === 0 && favorites.length === 0 && (
         <div className="empty-state">
-          Sélectionnez une machine dans l'arborescence puis double-cliquez pour ouvrir la session.
+          {t("Sélectionnez une machine dans l'arborescence puis double-cliquez pour ouvrir la session.")}
         </div>
       )}
     </div>
@@ -262,13 +263,13 @@ export default function Dashboard(p: Props) {
 function statusLabel(s: string) {
   switch (s) {
     case 'connecting':
-      return 'Connexion…';
+      return t('Connexion…');
     case 'connected':
-      return 'Connecté';
+      return t('Connecté');
     case 'closed':
-      return 'Terminée';
+      return t('Terminée');
     case 'error':
-      return 'Erreur';
+      return t('Erreur');
     default:
       return s;
   }

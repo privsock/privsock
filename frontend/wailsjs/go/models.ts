@@ -88,6 +88,7 @@ export namespace main {
 	    freerdp: string;
 	    rdpEmbedded: boolean;
 	    benchUrl?: string;
+	    language: string;
 	    freerdpError: string;
 	
 	    static createFrom(source: any = {}) {
@@ -106,6 +107,7 @@ export namespace main {
 	        this.freerdp = source["freerdp"];
 	        this.rdpEmbedded = source["rdpEmbedded"];
 	        this.benchUrl = source["benchUrl"];
+	        this.language = source["language"];
 	        this.freerdpError = source["freerdpError"];
 	    }
 	}
@@ -450,6 +452,7 @@ export namespace store {
 	    sshTerminal: string;
 	    terminalFontSize: number;
 	    terminalFont: string;
+	    language: string;
 	    theme: string;
 	    groupBy: string;
 	
@@ -487,6 +490,7 @@ export namespace store {
 	        this.sshTerminal = source["sshTerminal"];
 	        this.terminalFontSize = source["terminalFontSize"];
 	        this.terminalFont = source["terminalFont"];
+	        this.language = source["language"];
 	        this.theme = source["theme"];
 	        this.groupBy = source["groupBy"];
 	    }

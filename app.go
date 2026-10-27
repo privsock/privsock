@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,6 +19,7 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"pam-desktop-manager/internal/i18n"
 	"pam-desktop-manager/internal/launch"
 	"pam-desktop-manager/internal/pam"
 	"pam-desktop-manager/internal/rdpembed"
@@ -83,6 +83,7 @@ type AppState struct {
 	FreeRDP        string `json:"freerdp"`
 	RDPEmbedded    bool   `json:"rdpEmbedded"`
 	BenchURL       string `json:"benchUrl,omitempty"` // PAM_RDP_BENCH: synthetic display benchmark
+	Language       string `json:"language"`           // language of the UI (resolved)
 	FreeRDPError   string `json:"freerdpError"`
 }
 
@@ -107,6 +108,7 @@ type ConnectionInfo struct {
 // NewApp creates the application.
 func NewApp(st *store.Store, dataDir string) *App {
 	a := &App{store: st, dataDir: dataDir}
+	i18n.Set(i18n.Resolve(st.Settings().Language))
 	a.procs = launch.NewProcesses(
 		func() { a.emit("sessions:changed") },
 		func(info launch.ExitInfo) { a.emit("rdp:exit", info) },
@@ -171,7 +173,7 @@ func (a *App) currentClient() (*pam.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.client == nil {
-		return nil, errors.New("vous n'êtes pas connecté au PAM")
+		return nil, i18n.Error("vous n'êtes pas connecté au PAM")
 	}
 	return a.client, nil
 }
@@ -180,7 +182,7 @@ func (a *App) currentClient() (*pam.Client, error) {
 
 // GetState returns the session summary.
 func (a *App) GetState() AppState {
-	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL}
+	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL, Language: i18n.Lang()}
 	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
 		st.FreeRDP = p
 	} else {
@@ -210,7 +212,13 @@ func (a *App) GetSettings() store.Settings { return a.store.Settings() }
 func (a *App) GetDefaultSettings() store.Settings { return store.DefaultSettings() }
 
 // SaveSettings persists the settings.
-func (a *App) SaveSettings(s store.Settings) error { return a.store.SaveSettings(s) }
+func (a *App) SaveSettings(s store.Settings) error {
+	if err := a.store.SaveSettings(s); err != nil {
+		return err
+	}
+	i18n.Set(i18n.Resolve(s.Language))
+	return nil
+}
 
 // DetectFreeRDP returns the FreeRDP client that will be used, with its version.
 func (a *App) DetectFreeRDP(custom string) (string, error) {
@@ -258,7 +266,7 @@ func (a *App) newFlow() *pam.Flow {
 func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string) (pam.Step, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
-		return pam.Step{}, errors.New("le nom d'utilisateur est obligatoire")
+		return pam.Step{}, i18n.Error("le nom d'utilisateur est obligatoire")
 	}
 	_ = a.store.UpdateSettings(func(s *store.Settings) {
 		s.LastUsername = username
@@ -279,7 +287,7 @@ func (a *App) currentFlow() (*pam.Flow, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.flow == nil {
-		return nil, errors.New("aucune authentification en cours")
+		return nil, i18n.Error("aucune authentification en cours")
 	}
 	return a.flow, nil
 }
@@ -335,7 +343,7 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	if client != nil && (refresh || cached == nil) {
 		list, err := client.ListAssets()
 		if err != nil {
-			fetchErr = fmt.Errorf("récupération des machines PAM impossible : %w", err)
+			fetchErr = i18n.Errorf("récupération des machines PAM impossible : %w", err)
 			if cached == nil {
 				// Remember the failure so the UI's follow-up call (without refresh)
 				// returns the local entries instead of retrying the fetch.
@@ -402,7 +410,7 @@ func (a *App) findConnection(id string) (Connection, error) {
 			}, nil
 		}
 	}
-	return Connection{}, errors.New("connexion introuvable")
+	return Connection{}, i18n.Error("connexion introuvable")
 }
 
 // SaveEntry creates or updates a local entry.
@@ -410,10 +418,10 @@ func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
 	e.Name = strings.TrimSpace(e.Name)
 	e.Address = strings.TrimSpace(e.Address)
 	if e.Address == "" {
-		return e, errors.New("l'adresse est obligatoire")
+		return e, i18n.Error("l'adresse est obligatoire")
 	}
 	if e.Protocol != "rdp" && e.Protocol != "ssh" {
-		return e, errors.New("protocole invalide")
+		return e, i18n.Error("protocole invalide")
 	}
 	if e.Name == "" {
 		e.Name = e.Address
@@ -481,7 +489,7 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 			}
 			key, err := client.MFACachingSSHKey()
 			if err != nil {
-				return ConnectResult{}, fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+				return ConnectResult{}, i18n.Errorf("clé SSH MFA caching indisponible : %w", err)
 			}
 			user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
 			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)); err != nil {
@@ -491,7 +499,7 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 		}
 		return ConnectResult{Action: "ssh-embedded", SessionID: newID("ssh-"), Name: c.Name}, nil
 	}
-	return ConnectResult{}, fmt.Errorf("protocole non supporté : %s", c.Protocol)
+	return ConnectResult{}, i18n.Errorf("protocole non supporté : %s", c.Protocol)
 }
 
 // rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
@@ -541,7 +549,7 @@ func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, emb
 			VaultedAccountID: vaultedID, Elevated: s.RDPElevated,
 		})
 		if err != nil {
-			return "", fmt.Errorf("génération du fichier RDP PAM impossible : %w", err)
+			return "", i18n.Errorf("génération du fichier RDP PAM impossible : %w", err)
 		}
 		dir := filepath.Dir(path)
 		launch.RemoveLater(dir, 10*time.Minute)
@@ -558,7 +566,7 @@ func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, emb
 		}
 		password, err := client.MFACachingPassword()
 		if err != nil {
-			return "", fmt.Errorf("mot de passe MFA caching indisponible : %w", err)
+			return "", i18n.Errorf("mot de passe MFA caching indisponible : %w", err)
 		}
 		target.Gateway, target.Username = a.rdpGatewayAndUser(claims, s, c)
 		target.Password = password
@@ -614,8 +622,8 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	}
 	s := a.store.Settings()
 	gateway, user := a.rdpGatewayAndUser(claims, s, c)
-	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:<jeton MFA caching> %s",
-		gateway, launch.ShellQuote(user), launch.GatewayOption(gateway))
+	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:%s %s",
+		gateway, launch.ShellQuote(user), i18n.T("<jeton MFA caching>"), launch.GatewayOption(gateway))
 	return ConnectionInfo{Protocol: "rdp", Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
 }
 
@@ -635,7 +643,7 @@ func (a *App) SaveMFASSHKey() (string, error) {
 		return "", err
 	}
 	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title: "Enregistrer la clé SSH MFA caching", DefaultFilename: "pam_mfa_caching_key",
+		Title: i18n.T("Enregistrer la clé SSH MFA caching"), DefaultFilename: "pam_mfa_caching_key",
 	})
 	if err != nil || path == "" {
 		return "", err
@@ -665,7 +673,7 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) error {
 	}
 	key, err := client.MFACachingSSHKey()
 	if err != nil {
-		return fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+		return i18n.Errorf("clé SSH MFA caching indisponible : %w", err)
 	}
 	s := a.store.Settings()
 	err = a.ssh.Open(tabID, sshterm.Params{
@@ -728,7 +736,7 @@ func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 	// Passed through the environment rather than argv: the URL carries the session token.
 	cmd.Env = append(os.Environ(), viewerEnv+"="+base64.StdEncoding.EncodeToString(info))
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("ouverture de la fenêtre détachée impossible : %w", err)
+		return i18n.Errorf("ouverture de la fenêtre détachée impossible : %w", err)
 	}
 	a.viewersMu.Lock()
 	a.viewers[sessionID] = cmd

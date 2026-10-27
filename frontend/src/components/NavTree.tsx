@@ -3,6 +3,7 @@ import { ChevronRight, Clock, Folder, FolderOpen, HardDrive, ShieldCheck, Star }
 import type { Connection } from '../api';
 import { FolderIcon, FolderNode, TreeNode, visibleRows } from '../tree';
 import { ProtocolIcon } from './icons';
+import { t } from '../i18n';
 
 interface Props {
   nodes: FolderNode[];
@@ -109,12 +110,12 @@ export default function NavTree(props: Props) {
             <ProtocolIcon protocol={c.protocol} size={14} />
             <span className="tree-label">{c.name}</span>
             {c.targetUser && <span className="tree-sub">{c.targetUser}</span>}
-            {activeSessions.has(c.id) && <span className="live-dot" title="Session ouverte" />}
+            {activeSessions.has(c.id) && <span className="live-dot" title={t('Session ouverte')} />}
             {c.favorite && <Star size={12} className="fav-star" />}
           </div>
         );
       })}
-      {rows.length === 0 && <div className="tree-empty">Aucune entrée</div>}
+      {rows.length === 0 && <div className="tree-empty">{t('Aucune entrée')}</div>}
     </div>
   );
 }

@@ -67,6 +67,7 @@ export interface Settings {
   sshTerminal: string;
   terminalFontSize: number;
   terminalFont: string;
+  language: string;
   theme: 'dark' | 'light';
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
 }
@@ -81,6 +82,7 @@ export interface AppState {
   os: string;
   freerdp: string;
   freerdpError: string;
+  language: string;
   rdpEmbedded: boolean;
   benchUrl?: string;
 }

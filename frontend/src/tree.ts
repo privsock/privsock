@@ -1,5 +1,6 @@
 import type { Connection, Settings } from './api';
 import { accessLabel } from './components/icons';
+import { t } from './i18n';
 
 export type FolderIcon = 'pam' | 'local' | 'folder' | 'star' | 'clock';
 
@@ -32,19 +33,19 @@ export function matches(c: Connection, q: string): boolean {
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
-    .every((t) => hay.includes(t));
+    .every((w) => hay.includes(w));
 }
 
 function groupKey(c: Connection, groupBy: Settings['groupBy']): string {
   switch (groupBy) {
     case 'domain':
-      return c.domain || 'Sans domaine';
+      return c.domain || t('Sans domaine');
     case 'platform':
       return c.platformType || c.osType || (c.protocol === 'rdp' ? 'Windows' : 'Linux / Unix');
     case 'access':
       return accessLabel(c);
     case 'network':
-      return c.networkName || 'Réseau par défaut';
+      return c.networkName || t('Réseau par défaut');
     default:
       return '';
   }
@@ -77,13 +78,13 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
   const list = conns.filter((c) => matches(c, query));
 
   if (view === 'favorites') {
-    const root = folder('folder:favorites', 'Favoris', 'star');
+    const root = folder('folder:favorites', t('Favoris'), 'star');
     root.children = list.filter((c) => c.favorite).map((c) => ({ kind: 'conn', id: c.id, conn: c }));
     return [finalize(root)];
   }
   if (view === 'recent') {
     // Most recent first: built without finalize() which would sort by name.
-    const root = folder('folder:recent', 'Récents', 'clock');
+    const root = folder('folder:recent', t('Récents'), 'clock');
     root.children = list
       .filter((c) => c.lastUsed)
       .sort((a, b) => b.lastUsed.localeCompare(a.lastUsed))
@@ -110,7 +111,7 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     g.children.push({ kind: 'conn', id: c.id, conn: c });
   }
 
-  const local = folder(ROOT_LOCAL, 'Entrées locales', 'local');
+  const local = folder(ROOT_LOCAL, t('Entrées locales'), 'local');
   const localFolders = new Map<string, FolderNode>();
   for (const c of list.filter((x) => x.source === 'local')) {
     let parent = local;

@@ -15,6 +15,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // SFTP is an SFTP session through the gateway.
@@ -60,7 +62,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	}
 	resolved, err := exec.LookPath(sshPath)
 	if err != nil {
-		return nil, fmt.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
+		return nil, i18n.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
 	}
 	keyPath, err := writeKey(p.PrivateKey)
 	if err != nil {
@@ -85,7 +87,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		os.Remove(keyPath)
-		return nil, fmt.Errorf("lancement de ssh impossible : %w", err)
+		return nil, i18n.Errorf("lancement de ssh impossible : %w", err)
 	}
 	var once sync.Once
 	stop := func() {
@@ -113,7 +115,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	case <-time.After(sftpOpenTimeout):
 		stop() // unblocks NewClientPipe
 		<-done
-		res.err = fmt.Errorf("pas de réponse SFTP après %s", sftpOpenTimeout)
+		res.err = i18n.Errorf("pas de réponse SFTP après %s", sftpOpenTimeout)
 	}
 	if res.err != nil {
 		// The SFTP client stopped at the first 4 bytes: read a little more
@@ -155,9 +157,9 @@ func sftpError(err error, stderr string, head []byte, logPath string) error {
 		msg = strings.Join(lines, " · ")
 	}
 	if len(head) > 0 {
-		msg += fmt.Sprintf(" — le serveur a répondu %q au lieu du protocole SFTP", printable(head, 160))
+		msg += i18n.Tf(" — le serveur a répondu %q au lieu du protocole SFTP", printable(head, 160))
 	}
-	return fmt.Errorf("session SFTP impossible : %s (détails : %s)", msg, logPath)
+	return i18n.Errorf("session SFTP impossible : %s (détails : %s)", msg, logPath)
 }
 
 func printable(b []byte, max int) string {
@@ -228,7 +230,7 @@ func (c *capped) Bytes() []byte {
 func (m *Manager) openSFTPNative(p Params) (*SFTP, error) {
 	signer, err := ssh.ParsePrivateKey(p.PrivateKey)
 	if err != nil {
-		return nil, fmt.Errorf("clé SSH MFA caching invalide : %w", err)
+		return nil, i18n.Errorf("clé SSH MFA caching invalide : %w", err)
 	}
 	hostKeys, err := m.hostKeyCallback()
 	if err != nil {
@@ -242,7 +244,7 @@ func (m *Manager) openSFTPNative(p Params) (*SFTP, error) {
 		Timeout:         20 * time.Second,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("connexion à %s impossible : %w", addr, err)
+		return nil, i18n.Errorf("connexion à %s impossible : %w", addr, err)
 	}
 	type result struct {
 		c   *sftp.Client
@@ -259,12 +261,12 @@ func (m *Manager) openSFTPNative(p Params) (*SFTP, error) {
 	case <-time.After(sftpOpenTimeout):
 		conn.Close() // unblocks NewClient
 		<-done
-		res.err = fmt.Errorf("pas de réponse SFTP après %s", sftpOpenTimeout)
+		res.err = i18n.Errorf("pas de réponse SFTP après %s", sftpOpenTimeout)
 	}
 	client, err := res.c, res.err
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("session SFTP refusée : %w", err)
+		return nil, i18n.Errorf("session SFTP refusée : %w", err)
 	}
 	return &SFTP{Client: client, closeFn: func() {
 		client.Close()

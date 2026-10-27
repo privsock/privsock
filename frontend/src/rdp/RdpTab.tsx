@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import { ClipboardType, ExternalLink, FolderOpen, Keyboard, MonitorUp, Power } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { useToast } from '../components/Toasts';
+import { t } from '../i18n';
 import RdpView, { RdpState, RdpViewHandle } from './RdpView';
 
 interface ToolbarProps {
@@ -21,8 +22,14 @@ export function useDropToSession() {
     (paths: string[]) => {
       api
         .rdpDropFiles(paths)
-        .then((r) => toast('success', `${r.count} élément(s) copié(s) dans la session`, `Disponible(s) dans ${r.share} (${r.dir})`))
-        .catch((e) => toast('error', 'Copie vers la session impossible', errorMessage(e)));
+        .then((r) =>
+          toast(
+            'success',
+            t('{count} élément(s) copié(s) dans la session', { count: r.count }),
+            t('Disponible(s) dans {share} ({dir})', { share: r.share, dir: r.dir }),
+          ),
+        )
+        .catch((e) => toast('error', t('Copie vers la session impossible'), errorMessage(e)));
     },
     [toast],
   );
@@ -40,14 +47,14 @@ export function RdpToolbar({ title, status, view, children }: ToolbarProps) {
       <span className={`tab-dot status-${status}`} />
       <span className="rdp-title">{title}</span>
       <span className="spacer" />
-      <button className="btn small ghost" title="Envoyer Ctrl+Alt+Suppr" onClick={() => view.current?.ctrlAltDel()} disabled={status !== 'connected'}>
-        <Keyboard size={14} /> Ctrl+Alt+Suppr
+      <button className="btn small ghost" title={t('Envoyer Ctrl+Alt+Suppr')} onClick={() => view.current?.ctrlAltDel()} disabled={status !== 'connected'}>
+        <Keyboard size={14} /> {t('Ctrl+Alt+Suppr')}
       </button>
-      <button className="btn small ghost" title="Saisir le texte du presse-papiers dans la session" onClick={typeClipboard} disabled={status !== 'connected'}>
-        <ClipboardType size={14} /> Taper le presse-papiers
+      <button className="btn small ghost" title={t('Saisir le texte du presse-papiers dans la session')} onClick={typeClipboard} disabled={status !== 'connected'}>
+        <ClipboardType size={14} /> {t('Taper le presse-papiers')}
       </button>
-      <button className="btn small ghost" title="Ouvrir le dossier d'échange (\\tsclient\Transferts dans la session)" onClick={() => api.openDropFolder()}>
-        <FolderOpen size={14} /> Dossier d'échange
+      <button className="btn small ghost" title={t("Ouvrir le dossier d'échange ({share} dans la session)", { share: '\\\\tsclient\\Transferts' })} onClick={() => api.openDropFolder()}>
+        <FolderOpen size={14} /> {t("Dossier d'échange")}
       </button>
       {children}
     </div>
@@ -77,24 +84,24 @@ export default function RdpTab(p: Props) {
       <RdpToolbar title={p.title} status={p.status} view={view}>
         {p.detached ? (
           <button className="btn small ghost" onClick={p.onAttach}>
-            <MonitorUp size={14} /> Rattacher
+            <MonitorUp size={14} /> {t('Rattacher')}
           </button>
         ) : (
           <button className="btn small ghost" onClick={p.onDetach}>
-            <ExternalLink size={14} /> Détacher
+            <ExternalLink size={14} /> {t('Détacher')}
           </button>
         )}
         <button className="btn small ghost danger-text" onClick={p.onClose}>
-          <Power size={14} /> Déconnecter
+          <Power size={14} /> {t('Déconnecter')}
         </button>
       </RdpToolbar>
       {p.detached ? (
         <div className="rdp-detached">
           <ExternalLink size={28} />
-          <strong>Session affichée dans une fenêtre séparée</strong>
-          <span className="muted">La connexion reste ouverte dans l’application.</span>
+          <strong>{t('Session affichée dans une fenêtre séparée')}</strong>
+          <span className="muted">{t('La connexion reste ouverte dans l’application.')}</span>
           <button className="btn primary" onClick={p.onAttach}>
-            <MonitorUp size={15} /> Rattacher à l’onglet
+            <MonitorUp size={15} /> {t('Rattacher à l’onglet')}
           </button>
         </div>
       ) : (

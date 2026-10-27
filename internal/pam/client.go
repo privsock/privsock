@@ -4,8 +4,6 @@ package pam
 
 import (
 	"encoding/base64"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,6 +23,8 @@ import (
 	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso"
 	ssomodels "github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso/models"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 const defaultTokenLifetime = 3600
@@ -93,17 +93,17 @@ func NewClient(res *Result) (*Client, error) {
 
 	assetsService, err := assets.NewIdsecAccessAssetsService(ispAuth)
 	if err != nil {
-		return nil, fmt.Errorf("service Access : %w", err)
+		return nil, i18n.Errorf("service Access : %w", err)
 	}
 	siaBase, err := services.NewIdsecISPBaseService(ispAuth, "dpa", ".", "", func(c *common.IdsecClient) error {
 		return isp.RefreshClient(c, ispAuth)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("service PAM : %w", err)
+		return nil, i18n.Errorf("service PAM : %w", err)
 	}
 	ssoService, err := sso.NewIdsecSIASSOService(siaBase)
 	if err != nil {
-		return nil, fmt.Errorf("service PAM SSO : %w", err)
+		return nil, i18n.Errorf("service PAM SSO : %w", err)
 	}
 	return &Client{isp: ispAuth, assets: assetsService, sso: ssoService, username: res.Username}, nil
 }
@@ -115,7 +115,7 @@ func parseClaims(token string) (*Claims, error) {
 	}
 	mc, ok := parsed.Claims.(jwt.MapClaims)
 	if !ok {
-		return nil, errors.New("jeton invalide")
+		return nil, i18n.Error("jeton invalide")
 	}
 	str := func(k string) string {
 		v, _ := mc[k].(string)
@@ -133,10 +133,10 @@ func parseClaims(token string) (*Claims, error) {
 func (c *Client) currentToken() (string, error) {
 	tok, err := c.isp.LoadAuthentication(nil, true)
 	if err != nil {
-		return "", fmt.Errorf("session expirée, reconnectez-vous : %w", err)
+		return "", i18n.Errorf("session expirée, reconnectez-vous : %w", err)
 	}
 	if tok == nil {
-		return "", errors.New("session expirée, reconnectez-vous")
+		return "", i18n.Error("session expirée, reconnectez-vous")
 	}
 	return tok.Token, nil
 }
@@ -320,7 +320,7 @@ func (c *Client) RDPFile(req RDPFileRequest) (string, error) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.rdp"))
 	if len(matches) == 0 {
 		_ = os.RemoveAll(dir)
-		return "", errors.New("le PAM n'a retourné aucun fichier RDP")
+		return "", i18n.Error("le PAM n'a retourné aucun fichier RDP")
 	}
 	return matches[0], nil
 }

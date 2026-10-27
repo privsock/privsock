@@ -1,5 +1,6 @@
 import { Monitor, SquareTerminal } from 'lucide-react';
 import type { Connection, Protocol } from '../api';
+import { t } from '../i18n';
 
 export function ProtocolIcon({ protocol, size = 16 }: { protocol: Protocol; size?: number }) {
   return protocol === 'rdp' ? (
@@ -16,16 +17,16 @@ export function ProtocolIcon({ protocol, size = 16 }: { protocol: Protocol; size
 export function accessLabel(c: Connection): string {
   switch (c.accessMethod) {
     case 'vaulted':
-      return 'Compte vaulté';
+      return t('Compte vaulté');
     case 'zsp':
       return 'Zero Standing Privileges';
     case 'local':
-      return 'Entrée locale';
+      return t('Entrée locale');
     default:
       return c.accessMethod || '—';
   }
 }
 
 export function protocolLabel(p: Protocol): string {
-  return p === 'rdp' ? 'RDP (Bureau à distance)' : 'SSH (Terminal)';
+  return p === 'rdp' ? t('RDP (Bureau à distance)') : t('SSH (Terminal)');
 }

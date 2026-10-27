@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Modal } from './Dialogs';
+import { t } from '../i18n';
 
 // Confirmation and text input dialogs. window.confirm / window.prompt are not
 // available in the application's web view (they return immediately).
@@ -53,9 +54,9 @@ export function AskProvider({ children }: { children: ReactNode }) {
           onClose={() => close(false)}
           footer={
             <>
-              <button className="btn" onClick={() => close(false)}>Annuler</button>
+              <button className="btn" onClick={() => close(false)}>{t('Annuler')}</button>
               <button className={`btn ${pending.o.danger ? 'danger' : 'primary'}`} autoFocus onClick={() => close(true)}>
-                {pending.o.confirmLabel || 'Confirmer'}
+                {pending.o.confirmLabel || t('Confirmer')}
               </button>
             </>
           }
@@ -86,8 +87,8 @@ function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | nu
       onClose={() => onClose(null)}
       footer={
         <>
-          <button className="btn" onClick={() => onClose(null)}>Annuler</button>
-          <button className="btn primary" disabled={!value.trim()} onClick={submit}>{o.confirmLabel || 'Valider'}</button>
+          <button className="btn" onClick={() => onClose(null)}>{t('Annuler')}</button>
+          <button className="btn primary" disabled={!value.trim()} onClick={submit}>{o.confirmLabel || t('Valider')}</button>
         </>
       }
     >

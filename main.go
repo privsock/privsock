@@ -10,6 +10,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
 	"pam-desktop-manager/internal/store"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 //go:embed all:frontend/dist
@@ -54,7 +56,7 @@ func main() {
 			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{
 				Title:   "PAM Desktop Manager",
-				Message: "Connexions RDP / SSH via la passerelle PAM\nVersion " + Version,
+				Message: i18n.Tf("Connexions RDP / SSH via la passerelle PAM\nVersion %s", Version),
 			},
 		},
 	})

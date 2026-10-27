@@ -2070,3 +2070,39 @@ code {
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* ------------------------------------------------------------------ tab reordering */
+.tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+.tab[draggable='true']:active {
+  cursor: grabbing;
+}
+
+/* ------------------------------------------------------------------ detached window, full screen */
+.viewer-root.fullscreen {
+  position: relative;
+}
+.viewer-hover-bar {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 20;
+  width: min(760px, 90%);
+  padding-top: 6px; /* hover zone above the bar */
+  transform: translate(-50%, calc(-100% + 6px));
+  transition: transform 0.18s ease;
+}
+.viewer-hover-bar:hover,
+.viewer-hover-bar:focus-within {
+  transform: translate(-50%, 0);
+}
+.viewer-hover-bar .rdp-toolbar {
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  box-shadow: var(--shadow);
+}

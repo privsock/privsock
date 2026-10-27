@@ -3,11 +3,12 @@
 package launch
 
 import (
-	"errors"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // Expand replaces {name} placeholders in tpl.
@@ -48,7 +49,7 @@ func SplitArgs(s string) ([]string, error) {
 		}
 	}
 	if quote != 0 {
-		return nil, errors.New("guillemet non fermé dans les arguments")
+		return nil, i18n.Error("guillemet non fermé dans les arguments")
 	}
 	if inArg {
 		args = append(args, cur.String())

@@ -15,6 +15,8 @@ import (
 	"runtime/cgo"
 	"sync"
 	"unsafe"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 var initOnce sync.Once
@@ -62,7 +64,7 @@ func (e *freerdpEngine) resize(w, h, scale int) error {
 	var rc C.int = -1
 	e.with(func(ctx unsafe.Pointer) { rc = C.srdp_resize(ctx, C.uint32_t(w), C.uint32_t(h), C.uint16_t(scale)) })
 	if rc != 0 {
-		return fmt.Errorf("redimensionnement refusé")
+		return i18n.Errorf("redimensionnement refusé")
 	}
 	return nil
 }
@@ -93,7 +95,7 @@ func startEngine(s *Session, args []string) error {
 	ctx := C.srdp_new(C.uintptr_t(h), C.int(len(cargs)), &cargs[0], &status)
 	if ctx == nil {
 		h.Delete()
-		return fmt.Errorf("paramètres FreeRDP invalides (code %d)", int(status))
+		return i18n.Errorf("paramètres FreeRDP invalides (code %d)", int(status))
 	}
 	e := &freerdpEngine{ctx: ctx}
 	s.mu.Lock()
@@ -108,8 +110,9 @@ func startEngine(s *Session, args []string) error {
 		C.srdp_free(ctx)
 		h.Delete()
 
-		msg := "Session terminée"
-		// Codes of a user-requested disconnection are not errors.
+		// A normal end has no message (the viewer shows "Session terminée");
+		// codes of a user-requested disconnection are not errors.
+		msg := ""
 		if code != 0 && code != 0x0002000B /* ERRCONNECT_CONNECT_CANCELLED */ {
 			msg = fmt.Sprintf("%s (0x%08X)", C.GoString(C.srdp_error_string(C.uint32_t(code))), code)
 		}

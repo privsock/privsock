@@ -2,12 +2,12 @@
 
 package rdpembed
 
-import "errors"
+import "pam-desktop-manager/internal/i18n"
 
 // Available reports whether the embedded FreeRDP engine is compiled in
 // (build with -tags freerdp).
 func Available() bool { return false }
 
 func startEngine(*Session, []string) error {
-	return errors.New("moteur RDP intégré non compilé (option -tags freerdp)")
+	return i18n.Error("moteur RDP intégré non compilé (option -tags freerdp)")
 }

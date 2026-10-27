@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { FolderDown, Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
 import { isFileDrag, useFileDrop } from '../filedrop';
+import { t } from '../i18n';
 import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, scancodes, wheelFlags } from './keymap';
 
 export type RdpState = 'connecting' | 'connected' | 'closed';
@@ -114,7 +115,11 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     const statTimer = window.setInterval(() => {
       const secs = (performance.now() - statStart) / 1000;
       callbacks.current.onStats?.(
-        `${Math.round(statRects / secs)} rect/s, ${(statBytes / secs / 1e6).toFixed(1)} Mo/s, dessin ${Math.round(statDrawMs / secs)} ms/s`,
+        t('{rects} rect/s, {mb} Mo/s, dessin {draw} ms/s', {
+          rects: Math.round(statRects / secs),
+          mb: (statBytes / secs / 1e6).toFixed(1),
+          draw: Math.round(statDrawMs / secs),
+        }),
       );
       statRects = statBytes = statDrawMs = 0;
       statStart = performance.now();
@@ -289,8 +294,19 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       {dragOver && (
         <div className="drop-overlay">
           <FolderDown size={30} />
-          <strong>Déposer pour copier dans la session</strong>
-          <span>Les fichiers seront disponibles dans <code>\\tsclient\Transferts</code></span>
+          <strong>{t('Déposer pour copier dans la session')}</strong>
+          <span>
+            {(() => {
+              const [before, after = ''] = t('Les fichiers seront disponibles dans {dir}').split('{dir}');
+              return (
+                <>
+                  {before}
+                  <code>\\tsclient\Transferts</code>
+                  {after}
+                </>
+              );
+            })()}
+          </span>
         </div>
       )}
       <canvas
@@ -316,9 +332,9 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           <div className="overlay-card">
             <Loader2 className="spin" size={26} />
             <div>
-              <strong>Connexion à {title}</strong>
+              <strong>{t('Connexion à {title}', { title })}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> Passerelle PAM, jeton MFA caching…
+                <ShieldCheck size={13} /> {t('Passerelle PAM, jeton MFA caching…')}
               </p>
             </div>
           </div>
@@ -327,15 +343,15 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       {(state === 'closed' || streamLost) && (
         <div className="terminal-banner rdp-banner error">
           <Unplug size={16} />
-          <span>{state === 'closed' ? message || 'Session terminée' : 'Flux d’affichage interrompu'}</span>
+          <span>{state === 'closed' ? message || t('Session terminée') : t('Flux d’affichage interrompu')}</span>
           {state === 'closed' && onReconnect ? (
             <button className="btn small" onClick={onReconnect}>
-              <RotateCw size={14} /> Reconnecter
+              <RotateCw size={14} /> {t('Reconnecter')}
             </button>
           ) : (
             state !== 'closed' && (
               <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
-                <RotateCw size={14} /> Rétablir l’affichage
+                <RotateCw size={14} /> {t('Rétablir l’affichage')}
               </button>
             )
           )}

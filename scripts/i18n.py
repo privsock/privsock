@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Translation catalogs of PAM Desktop Manager.
+
+French is the source language: texts are written in French in the code, in
+t('...') calls (frontend) and i18n.T / Tf / Errorf / Error("...") calls (Go).
+They are the keys of the catalogs:
+
+  frontend/src/i18n/<lang>.json   interface
+  internal/i18n/locales/<lang>.json   messages from the Go side
+
+  scripts/i18n.py extract   add the new texts (empty) and drop the obsolete ones
+  scripts/i18n.py check     fail if a translation is missing (used by the CI)
+  scripts/i18n.py lint      list French-looking literals not passed to t() / i18n
+"""
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LANGS = ["en", "de", "es", "it"]
+
+FRONT_DIR = ROOT / "frontend" / "src"
+FRONT_CATALOGS = FRONT_DIR / "i18n"
+GO_CATALOGS = ROOT / "internal" / "i18n" / "locales"
+
+# t('...'), t("..."), t(`...`) — first argument, a literal.
+FRONT_CALL = re.compile(r"""(?<![\w.$])t\(\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\$])*)`)""", re.S)
+# i18n.T("..."), i18n.Tf(`...`, ...), i18n.Errorf, i18n.Error
+GO_CALL = re.compile(r"""i18n\.(?:T|Tf|Errorf|Error)\(\s*(?:"((?:\\.|[^"\\])*)"|`([^`]*)`)""", re.S)
+
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
+
+
+def unescape(s):
+    return re.sub(r"\\(.)", lambda m: ESCAPES.get(m.group(1), m.group(1)), s)
+
+
+def front_files():
+    for p in sorted(FRONT_DIR.rglob("*")):
+        if p.suffix in (".ts", ".tsx") and "i18n" not in p.parts:
+            yield p
+
+
+def go_files():
+    for p in sorted(ROOT.rglob("*.go")):
+        rel = p.relative_to(ROOT).parts
+        if rel[0] in ("third_party", "frontend", "build") or p.name.endswith("_test.go"):
+            continue
+        if rel[:2] == ("internal", "i18n"):
+            continue
+        yield p
+
+
+def keys(files, pattern):
+    found = {}
+    for p in files:
+        text = p.read_text(encoding="utf-8")
+        for m in pattern.finditer(text):
+            raw = next(g for g in m.groups() if g is not None)
+            key = unescape(raw)
+            line = text.count("\n", 0, m.start()) + 1
+            found.setdefault(key, f"{p.relative_to(ROOT)}:{line}")
+    return found
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save(path, data):
+    path.write_text(json.dumps(dict(sorted(data.items(), key=lambda kv: kv[0].lower())), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def sets():
+    return [
+        ("interface", FRONT_CATALOGS, keys(front_files(), FRONT_CALL)),
+        ("go", GO_CATALOGS, keys(go_files(), GO_CALL)),
+    ]
+
+
+def extract():
+    for name, folder, found in sets():
+        for lang in LANGS:
+            path = folder / f"{lang}.json"
+            cat = load(path)
+            obsolete = [k for k in cat if k not in found]
+            new = {k: cat.get(k, "") for k in found}
+            save(path, new)
+            missing = sum(1 for v in new.values() if not v)
+            print(f"{name} {lang}: {len(new)} textes, {missing} à traduire, {len(obsolete)} supprimés")
+
+
+def placeholders(s):
+    return sorted(re.findall(r"\{\w+\}|%[-+# 0]*[\d.]*[vsdqwxXftT%]", s))
+
+
+def check():
+    errors = 0
+    for name, folder, found in sets():
+        for lang in LANGS:
+            cat = load(folder / f"{lang}.json")
+            for k, where in found.items():
+                v = cat.get(k)
+                if not v:
+                    print(f"{name} {lang}: traduction manquante ({where}) : {k!r}")
+                    errors += 1
+                elif placeholders(v) != placeholders(k):
+                    print(f"{name} {lang}: paramètres différents ({where}) : {k!r} → {v!r}")
+                    errors += 1
+            for k in cat:
+                if k not in found:
+                    print(f"{name} {lang}: texte obsolète : {k!r}")
+                    errors += 1
+    if errors:
+        print(f"{errors} problème(s) — lancez scripts/i18n.py extract puis traduisez")
+        sys.exit(1)
+    print("catalogues complets")
+
+
+FRENCH = re.compile(r"[éèêàâùûîôçœÉÈÀÇ«»]|\b(le|la|les|des|une|du|aux|pour|dans|avec|sans|impossible|connexion|fichier|dossier|session|serveur)\b", re.I)
+
+
+def lint():
+    literal = re.compile(r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|>([^<>{}]+)<""")
+    for p in list(front_files()) + list(go_files()):
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            s = line.strip()
+            if s.startswith(("//", "*", "/*", "#")):
+                continue
+            for m in literal.finditer(line):
+                text = next(g for g in m.groups() if g is not None)
+                if not FRENCH.search(text) or not re.search(r"[A-Za-zÀ-ÿ]{3}", text):
+                    continue
+                before = line[: m.start()]
+                if re.search(r"(?<![\w.$])t\(\s*$", before) or re.search(r"i18n\.\w+\(\s*$", before):
+                    continue
+                print(f"{p.relative_to(ROOT)}:{n}: {text.strip()[:90]}")
+
+
+if __name__ == "__main__":
+    {"extract": extract, "check": check, "lint": lint}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

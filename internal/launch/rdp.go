@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"pam-desktop-manager/internal/store"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 // freerdpNames lists the FreeRDP clients by preference (SDL client first: it
@@ -61,7 +63,7 @@ func FindFreeRDP(custom string) (string, error) {
 		if p, err := exec.LookPath(custom); err == nil {
 			return p, nil
 		}
-		return "", fmt.Errorf("client FreeRDP introuvable : %s", custom)
+		return "", i18n.Errorf("client FreeRDP introuvable : %s", custom)
 	}
 	for _, name := range freerdpNames() {
 		for _, dir := range searchDirs() {
@@ -74,16 +76,16 @@ func FindFreeRDP(custom string) (string, error) {
 			return p, nil
 		}
 	}
-	hint := "installez FreeRDP 3"
+	hint := i18n.T("installez FreeRDP 3")
 	switch runtime.GOOS {
 	case "darwin":
-		hint = "installez-le avec « brew install freerdp » ou placez sdl-freerdp dans le bundle"
+		hint = i18n.T("installez-le avec « brew install freerdp » ou placez sdl-freerdp dans le bundle")
 	case "linux":
-		hint = "installez le paquet freerdp3-sdl (ou freerdp2-x11)"
+		hint = i18n.T("installez le paquet freerdp3-sdl (ou freerdp2-x11)")
 	case "windows":
-		hint = "placez sdl-freerdp3.exe ou wfreerdp.exe à côté de l'exécutable"
+		hint = i18n.T("placez sdl-freerdp3.exe ou wfreerdp.exe à côté de l'exécutable")
 	}
-	return "", fmt.Errorf("aucun client FreeRDP trouvé : %s, ou indiquez son chemin dans les paramètres", hint)
+	return "", i18n.Errorf("aucun client FreeRDP trouvé : %s, ou indiquez son chemin dans les paramètres", hint)
 }
 
 // FreeRDPVersion returns the version banner of the client.
@@ -351,7 +353,7 @@ func (p *Processes) Start(id, connectionID, name, protocol, target, path string,
 		if cleanup != nil {
 			cleanup()
 		}
-		return fmt.Errorf("impossible de lancer %s : %w", filepath.Base(path), err)
+		return i18n.Errorf("impossible de lancer %s : %w", filepath.Base(path), err)
 	}
 	s := &Session{ID: id, ConnectionID: connectionID, Name: name, Protocol: protocol, Target: target, StartedAt: time.Now(), PID: cmd.Process.Pid, cmd: cmd}
 	p.mu.Lock()
@@ -395,7 +397,7 @@ func (p *Processes) Kill(id string) error {
 	s, ok := p.sessions[id]
 	p.mu.Unlock()
 	if !ok {
-		return errors.New("session introuvable")
+		return i18n.Error("session introuvable")
 	}
 	return s.cmd.Process.Kill()
 }

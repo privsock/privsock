@@ -2,7 +2,6 @@ package sshterm
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/aymanbagabas/go-pty"
+
+	"pam-desktop-manager/internal/i18n"
 )
 
 type opensshSession struct {
@@ -81,7 +82,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	}
 	resolved, err := exec.LookPath(sshPath)
 	if err != nil {
-		return nil, fmt.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
+		return nil, i18n.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
 	}
 	keyPath, err := writeKey(p.PrivateKey)
 	if err != nil {
@@ -90,7 +91,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	pt, err := pty.New()
 	if err != nil {
 		os.Remove(keyPath)
-		return nil, fmt.Errorf("création du pseudo-terminal impossible : %w", err)
+		return nil, i18n.Errorf("création du pseudo-terminal impossible : %w", err)
 	}
 	_ = pt.Resize(p.Cols, p.Rows)
 	cmd := pt.Command(resolved, OpenSSHArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
@@ -98,7 +99,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	if err := cmd.Start(); err != nil {
 		pt.Close()
 		os.Remove(keyPath)
-		return nil, fmt.Errorf("lancement de ssh impossible : %w", err)
+		return nil, i18n.Errorf("lancement de ssh impossible : %w", err)
 	}
 	s := &opensshSession{pty: pt, cmd: cmd, keyPath: keyPath}
 	pumped := make(chan struct{})
@@ -114,16 +115,16 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 		case <-pumped:
 		case <-time.After(500 * time.Millisecond):
 		}
-		reason := "Session terminée"
+		reason := i18n.T("Session terminée")
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			if exitErr.ExitCode() == 255 {
-				reason = "Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus"
+				reason = i18n.T("Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus")
 			} else {
-				reason = fmt.Sprintf("Session terminée (code %d)", exitErr.ExitCode())
+				reason = i18n.Tf("Session terminée (code %d)", exitErr.ExitCode())
 			}
 		} else if err != nil {
-			reason = "Session interrompue : " + err.Error()
+			reason = i18n.Tf("Session interrompue : %s", err.Error())
 		}
 		m.finished(id, reason)
 	}()
