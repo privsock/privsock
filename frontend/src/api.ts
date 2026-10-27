@@ -54,6 +54,8 @@ export interface Settings {
   rdpClipboard: boolean;
   rdpIgnoreCert: boolean;
   rdpElevated: boolean;
+  rdpCodec: 'rfx' | 'h264';
+  rdpNla: boolean;
   sshMode: 'embedded' | 'external';
   sshEngine: 'openssh' | 'native';
   sshPath: string;
@@ -75,6 +77,7 @@ export interface AppState {
   freerdp: string;
   freerdpError: string;
   rdpEmbedded: boolean;
+  benchUrl?: string;
 }
 
 export interface Mechanism {
@@ -167,6 +170,7 @@ export const api = {
   rdpClose: (id: string) => Go.RDPClose(id),
   rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
   rdpAttach: (id: string) => Go.RDPAttach(id),
+  benchReport: (r: string) => Go.BenchReport(r),
   viewerInfo: () => cast<ViewerInfo>(ViewerGo.Info()),
   connectionInfo: (id: string) => cast<ConnectionInfo>(Go.GetConnectionInfo(id)),
   mfaPassword: () => Go.GetMFAPassword(),

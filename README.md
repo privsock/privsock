@@ -60,9 +60,20 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
 - Clavier : les touches physiques sont envoyées en scancodes, donc la disposition (AZERTY…)
   est celle de la session Windows. Le bouton « Taper le presse-papiers » saisit un texte
   dans la session.
+- Profil de session aligné sur Remote Desktop Manager, qui embarque aussi libfreerdp (voir
+  la couche `DevolutionsRdp` du fork FreeRDP de Devolutions) :
+  - pipeline graphique avec RemoteFX progressif, **sans H.264** (option dans les paramètres) ;
+  - TLS seul vers le proxy SIA, sans NLA ;
+  - lissage des polices ;
+  - ni glissement de fenêtre plein contenu, ni animations de menus, ni composition.
+  `/network:auto` n'est plus utilisé : il appliquait le profil « LAN » de FreeRDP, qui active
+  ces effets, si bien que chaque déplacement de fenêtre devenait un flot d'images complètes.
+- Banc d'essai de l'affichage : `SIA_RDP_BENCH=1 "…/SIA Desktop Manager.app/Contents/MacOS/sia-desktop-manager"`
+  ouvre une session synthétique et affiche dans la console le débit et la latence du rendu.
+  Mesure dans WKWebView : 60 images/s, latence p50 ≈ 6 ms, p95 ≤ 13 ms.
 - Performances :
   - FreeRDP décode en BGRA, le format de ses chemins SIMD/NEON ;
-  - H.264 (GFX AVC420/AVC444) est décodé par OpenH264, compilé en statique ;
+  - H.264 (GFX AVC420/AVC444, optionnel) est décodé par OpenH264, compilé en statique ;
   - l'écran est découpé en tuiles de 64×64 : seules les tuiles modifiées sont envoyées, et
     une tuile d'une seule couleur part sous forme de simple remplissage ;
   - le spectateur accuse réception de ce qu'il a dessiné et le moteur garde au plus 4 Mo en

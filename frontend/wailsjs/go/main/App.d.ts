@@ -13,6 +13,8 @@ export function AuthSelect(arg1:string):Promise<cyberark.Step>;
 
 export function AuthStart(arg1:string,arg2:string,arg3:string,arg4:string):Promise<cyberark.Step>;
 
+export function BenchReport(arg1:string):Promise<void>;
+
 export function BrowseFile(arg1:string):Promise<string>;
 
 export function Connect(arg1:string,arg2:number,arg3:number):Promise<main.ConnectResult>;

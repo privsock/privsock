@@ -18,6 +18,10 @@ export function AuthStart(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['AuthStart'](arg1, arg2, arg3, arg4);
 }
 
+export function BenchReport(arg1) {
+  return window['go']['main']['App']['BenchReport'](arg1);
+}
+
 export function BrowseFile(arg1) {
   return window['go']['main']['App']['BrowseFile'](arg1);
 }

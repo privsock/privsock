@@ -5,7 +5,7 @@ import RdpView, { RdpViewHandle } from './RdpView';
 import { RdpToolbar } from './RdpTab';
 
 /** Root of a detached RDP window (second process of the application). */
-export default function ViewerRoot({ info }: { info: ViewerInfo }) {
+export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: boolean }) {
   const view = useRef<RdpViewHandle | null>(null);
   const [status, setStatus] = useState('connecting');
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -20,7 +20,7 @@ export default function ViewerRoot({ info }: { info: ViewerInfo }) {
   return (
     <div className="viewer-root">
       <RdpToolbar title={info.title} status={status} view={view} />
-      <RdpView ref={view} url={info.url} title={info.title} active onState={(s) => setStatus(s)} />
+      <RdpView ref={view} url={info.url} title={info.title} active onState={(s) => setStatus(s)} onStats={bench ? (r) => api.benchReport(r) : undefined} />
     </div>
   );
 }

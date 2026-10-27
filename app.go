@@ -41,6 +41,8 @@ type App struct {
 	ssh     *sshterm.Manager
 	rdp     *rdpembed.Manager
 
+	benchURL string
+
 	viewersMu sync.Mutex
 	viewers   map[string]*exec.Cmd // detached RDP windows by session
 
@@ -82,6 +84,7 @@ type AppState struct {
 	OS             string `json:"os"`
 	FreeRDP        string `json:"freerdp"`
 	RDPEmbedded    bool   `json:"rdpEmbedded"`
+	BenchURL       string `json:"benchUrl,omitempty"` // SIA_RDP_BENCH: synthetic display benchmark
 	FreeRDPError   string `json:"freerdpError"`
 }
 
@@ -118,7 +121,15 @@ func NewApp(st *store.Store, dataDir string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	if os.Getenv("SIA_RDP_BENCH") != "" {
+		if _, err := a.rdp.StartSynthetic("bench", 1344, 800, func(r string) { fmt.Println("BENCH serveur:", r) }); err == nil {
+			a.benchURL, _ = a.rdp.URL("bench")
+		}
+	}
 }
+
+// BenchReport prints display statistics sent by the viewer (benchmark mode).
+func (a *App) BenchReport(report string) { fmt.Println("BENCH affichage:", report) }
 
 func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
@@ -167,7 +178,7 @@ func (a *App) currentClient() (*cyberark.Client, error) {
 
 // GetState returns the session summary.
 func (a *App) GetState() AppState {
-	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available()}
+	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL}
 	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
 		st.FreeRDP = p
 	} else {

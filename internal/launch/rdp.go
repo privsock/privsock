@@ -171,6 +171,11 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 			fmt.Sprintf("/gateway:g:%s,u:%s,p:%s,access-token:%s,type:http,usage-method:direct",
 				t.Gateway, siaGatewayUser, siaGatewayPassword, siaGatewayAccessToken),
 		)
+		// The SIA proxy is reached with TLS security only (no CredSSP round
+		// trips), like the entries Remote Desktop Manager creates for SIA.
+		if !s.RDPNla {
+			args = append(args, "/sec:tls")
+		}
 	}
 	embedded := t.EmbedWidth > 0 && t.EmbedHeight > 0
 	switch {
@@ -201,9 +206,18 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		// As recommended by CyberArk: never connect to an unauthenticated server.
 		args = append(args, "/cert:deny")
 	}
-	// Bandwidth auto-detection enables the graphics pipeline (GFX) with H.264
-	// when available, also when connecting from a .rdp file.
-	args = append(args, "/network:auto", "+auto-reconnect")
+	// Session profile aligned on Remote Desktop Manager (which also embeds
+	// libfreerdp): graphics pipeline with RemoteFX progressive and no H.264,
+	// font smoothing, and the library defaults for the rest (no full window
+	// drag, no menu animations, no desktop composition). Selecting the codecs
+	// explicitly keeps FreeRDP from applying its "LAN" profile, which enables
+	// those effects and makes every window move a stream of full redraws.
+	if s.RDPCodec == "h264" {
+		args = append(args, "/gfx:AVC444,AVC420,RFX,progressive")
+	} else {
+		args = append(args, "/gfx:RFX,progressive")
+	}
+	args = append(args, "+fonts", "+auto-reconnect")
 	extra, err := SplitArgs(s.FreeRDPExtraArgs)
 	if err != nil {
 		return nil, err

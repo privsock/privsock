@@ -28,8 +28,9 @@ uint32_t srdp_run(void* ctx);
 void srdp_stop(void* ctx);
 void srdp_free(void* ctx);
 const char* srdp_error_string(uint32_t code);
-// Graphics capabilities requested by the client: bit 0 GFX, bit 1 H.264 (AVC420), bit 2 AVC444.
-int srdp_gfx_caps(void* ctx);
+// Effective session profile (tests): bit 0 GFX, 1 H.264, 2 AVC444, 3 NLA,
+// 4 full window drag, 5 menu animations, 6 font smoothing, 7 desktop composition.
+int srdp_profile(void* ctx);
 
 void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode);
 void srdp_unicode(void* ctx, int down, uint16_t code);

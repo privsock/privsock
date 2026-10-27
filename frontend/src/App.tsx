@@ -38,6 +38,7 @@ import NavTree from './components/NavTree';
 import Dashboard from './components/Dashboard';
 import TerminalTab from './components/TerminalTab';
 import RdpTab from './rdp/RdpTab';
+import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
 import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog, SettingsDialog } from './components/Dialogs';
@@ -371,6 +372,10 @@ export default function App() {
         <Loader2 className="spin" size={28} />
       </div>
     );
+  }
+
+  if (state.benchUrl) {
+    return <ViewerRoot bench info={{ sessionId: 'bench', url: state.benchUrl, title: "Banc d'essai", width: 1344, height: 800 }} />;
   }
 
   if (!state.loggedIn) {

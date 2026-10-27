@@ -167,11 +167,18 @@ func TestEmbeddedSessionConnectionFailure(t *testing.T) {
 	_ = os.Getpid()
 }
 
-func TestGraphicsPipelineWithH264(t *testing.T) {
-	// The arguments used for SIA sessions must request GFX with H.264 / AVC444.
-	caps := gfxCaps([]string{"/v:gw.example", "/u:secureaccess /i a@b /s t /a srv /m", "/p:x",
-		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/network:auto"})
-	if caps&7 != 7 {
-		t.Fatalf("gfx caps = %b, want GFX+H264+AVC444", caps)
+func TestSessionProfile(t *testing.T) {
+	base := []string{"/v:gw.example", "/u:secureaccess /i a@b /s t /a srv /m", "/p:x",
+		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/sec:tls", "+fonts"}
+
+	// Default profile, aligned on Remote Desktop Manager.
+	p := sessionProfile(append(base, "/gfx:RFX,progressive"))
+	want := profGFX | profFontSmoothing
+	if p != want {
+		t.Fatalf("profile = %08b, want %08b (GFX, fonts; no H.264, NLA, window drag, menu animations, composition)", p, want)
+	}
+	// Optional H.264.
+	if p := sessionProfile(append(base, "/gfx:AVC444,AVC420,RFX,progressive")); p&(profH264|profAVC444) != profH264|profAVC444 {
+		t.Fatalf("h264 profile = %08b", p)
 	}
 }

@@ -458,15 +458,23 @@ int srdp_resize(void* ctx, uint32_t width, uint32_t height)
 	return c->disp->SendMonitorLayout(c->disp, 1, &layout) == CHANNEL_RC_OK ? 0 : -1;
 }
 
-int srdp_gfx_caps(void* ctx)
+int srdp_profile(void* ctx)
 {
 	rdpSettings* settings = ((rdpContext*)ctx)->settings;
-	int caps = 0;
-	if (freerdp_settings_get_bool(settings, FreeRDP_SupportGraphicsPipeline))
-		caps |= 1;
-	if (freerdp_settings_get_bool(settings, FreeRDP_GfxH264))
-		caps |= 2;
-	if (freerdp_settings_get_bool(settings, FreeRDP_GfxAVC444))
-		caps |= 4;
-	return caps;
+	const FreeRDP_Settings_Keys_Bool keys[] = {
+		FreeRDP_SupportGraphicsPipeline, FreeRDP_GfxH264,          FreeRDP_GfxAVC444,
+		FreeRDP_NlaSecurity,             FreeRDP_DisableFullWindowDrag, FreeRDP_DisableMenuAnims,
+		FreeRDP_AllowFontSmoothing,      FreeRDP_AllowDesktopComposition,
+	};
+	int profile = 0;
+	for (size_t i = 0; i < ARRAYSIZE(keys); i++)
+	{
+		BOOL v = freerdp_settings_get_bool(settings, keys[i]);
+		// Bits 4 and 5 report the feature being enabled (settings are "Disable...").
+		if (i == 4 || i == 5)
+			v = !v;
+		if (v)
+			profile |= 1 << i;
+	}
+	return profile;
 }

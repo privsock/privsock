@@ -122,6 +122,7 @@ type Session struct {
 	stateMsg string
 	viewers  map[*viewer]struct{}
 	eng      engine
+	latency  *latencyStats // synthetic sessions only
 
 	onState func(StateEvent)
 }
@@ -328,17 +329,18 @@ func (s *Session) encodeDirtyLocked(v *viewer) [][]byte {
 // ---------------------------------------------------------------- viewer protocol
 
 type inputMessage struct {
-	T string `json:"t"`
-	C uint32 `json:"c"` // scancode / unicode code point
-	D bool   `json:"d"` // key down
-	R bool   `json:"r"` // repeat
-	F uint16 `json:"f"` // mouse flags
-	X int    `json:"x"`
-	Y int    `json:"y"`
-	W int    `json:"w"`
-	H int    `json:"h"`
-	S string `json:"s"` // text to type
-	B int64  `json:"b"` // ack: bytes drawn so far
+	T  string `json:"t"`
+	C  uint32 `json:"c"` // scancode / unicode code point
+	D  bool   `json:"d"` // key down
+	R  bool   `json:"r"` // repeat
+	F  uint16 `json:"f"` // mouse flags
+	X  int    `json:"x"`
+	Y  int    `json:"y"`
+	W  int    `json:"w"`
+	H  int    `json:"h"`
+	S  string `json:"s"`  // text to type
+	B  int64  `json:"b"`  // ack: bytes drawn so far
+	TS int64  `json:"ts"` // pong: timestamp of the ping
 }
 
 func (s *Session) connectedEngine() engine {
@@ -451,6 +453,12 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 			}
 			var m inputMessage
 			if json.Unmarshal(raw, &m) != nil {
+				continue
+			}
+			if m.T == "pong" {
+				if s.latency != nil {
+					s.latency.add(time.Since(time.Unix(0, m.TS)))
+				}
 				continue
 			}
 			if m.T == "ack" {

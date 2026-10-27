@@ -123,6 +123,7 @@ export namespace main {
 	    os: string;
 	    freerdp: string;
 	    rdpEmbedded: boolean;
+	    benchUrl?: string;
 	    freerdpError: string;
 	
 	    static createFrom(source: any = {}) {
@@ -140,6 +141,7 @@ export namespace main {
 	        this.os = source["os"];
 	        this.freerdp = source["freerdp"];
 	        this.rdpEmbedded = source["rdpEmbedded"];
+	        this.benchUrl = source["benchUrl"];
 	        this.freerdpError = source["freerdpError"];
 	    }
 	}
@@ -298,6 +300,8 @@ export namespace store {
 	    rdpClipboard: boolean;
 	    rdpIgnoreCert: boolean;
 	    rdpElevated: boolean;
+	    rdpCodec: string;
+	    rdpNla: boolean;
 	    sshMode: string;
 	    sshEngine: string;
 	    sshPath: string;
@@ -328,6 +332,8 @@ export namespace store {
 	        this.rdpClipboard = source["rdpClipboard"];
 	        this.rdpIgnoreCert = source["rdpIgnoreCert"];
 	        this.rdpElevated = source["rdpElevated"];
+	        this.rdpCodec = source["rdpCodec"];
+	        this.rdpNla = source["rdpNla"];
 	        this.sshMode = source["sshMode"];
 	        this.sshEngine = source["sshEngine"];
 	        this.sshPath = source["sshPath"];

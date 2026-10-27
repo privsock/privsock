@@ -17,13 +17,15 @@ interface Props {
   onState?: (state: RdpState, message: string) => void;
   onInfo?: (message: string) => void;
   onReconnect?: () => void;
+  /** Display statistics every 3 s (benchmark mode). */
+  onStats?: (report: string) => void;
 }
 
 /**
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -35,8 +37,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   const [message, setMessage] = useState('');
   const [streamLost, setStreamLost] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const callbacks = useRef({ onState, onInfo });
-  callbacks.current = { onState, onInfo };
+  const callbacks = useRef({ onState, onInfo, onStats });
+  callbacks.current = { onState, onInfo, onStats };
 
   const send = useCallback((msg: object) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
@@ -77,6 +79,16 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       }
     };
     const ackTimer = window.setInterval(ack, 50);
+    // Statistics: rectangles drawn, bytes, main-thread time spent drawing.
+    let statRects = 0, statBytes = 0, statDrawMs = 0, statStart = performance.now();
+    const statTimer = window.setInterval(() => {
+      const secs = (performance.now() - statStart) / 1000;
+      callbacks.current.onStats?.(
+        `${Math.round(statRects / secs)} rect/s, ${(statBytes / secs / 1e6).toFixed(1)} Mo/s, dessin ${Math.round(statDrawMs / secs)} ms/s`,
+      );
+      statRects = statBytes = statDrawMs = 0;
+      statStart = performance.now();
+    }, 3000);
     sock.onmessage = (ev) => {
       if (typeof ev.data === 'string') {
         const m = JSON.parse(ev.data);
@@ -100,6 +112,10 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           case 'info':
             callbacks.current.onInfo?.(m.msg);
             break;
+          case 'ping':
+            // Answered after every earlier message has been drawn: measures display latency.
+            sock.send(JSON.stringify({ t: 'pong', ts: m.ts }));
+            break;
         }
         return;
       }
@@ -113,6 +129,9 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       received += buf.byteLength;
       if (received - acked > 512 * 1024) ack();
       if (!w || !h) return;
+      const t0 = performance.now();
+      statRects++;
+      statBytes += buf.byteLength;
       if (kind === 1) {
         ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h), x, y);
       } else if (kind === 2) {
@@ -120,12 +139,14 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         ctx.fillStyle = `rgb(${view.getUint8(9)},${view.getUint8(10)},${view.getUint8(11)})`;
         ctx.fillRect(x, y, w, h);
       }
+      statDrawMs += performance.now() - t0;
     };
     sock.onclose = () => {
       if (ws.current === sock) setStreamLost(true);
     };
     return () => {
       window.clearInterval(ackTimer);
+      window.clearInterval(statTimer);
       ws.current = null;
       sock.close();
     };

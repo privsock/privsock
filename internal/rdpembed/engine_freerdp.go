@@ -117,9 +117,20 @@ func startEngine(s *Session, args []string) error {
 	return nil
 }
 
-// gfxCaps parses FreeRDP arguments and reports the requested graphics
-// capabilities (bit 0 GFX, bit 1 H.264, bit 2 AVC444).
-func gfxCaps(args []string) int {
+// Profile bits reported by sessionProfile (see srdp_profile).
+const (
+	profGFX = 1 << iota
+	profH264
+	profAVC444
+	profNLA
+	profWindowDrag
+	profMenuAnims
+	profFontSmoothing
+	profComposition
+)
+
+// sessionProfile parses FreeRDP arguments and reports the effective settings.
+func sessionProfile(args []string) int {
 	initOnce.Do(func() {
 		configureTrustStore()
 		C.srdp_global_init()
@@ -136,7 +147,7 @@ func gfxCaps(args []string) int {
 		return -1
 	}
 	defer C.srdp_free(ctx)
-	return int(C.srdp_gfx_caps(ctx))
+	return int(C.srdp_profile(ctx))
 }
 
 func session(h C.uintptr_t) *Session {

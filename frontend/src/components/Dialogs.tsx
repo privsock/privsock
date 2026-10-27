@@ -378,6 +378,19 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 </label>
               )}
 
+              <h4>Codec graphique</h4>
+              <div className="segmented">
+                <button className={s.rdpCodec !== 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'rfx')}>RemoteFX progressif (recommandé)</button>
+                <button className={s.rdpCodec === 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'h264')}>H.264 / AVC444</button>
+              </div>
+              <p className="hint">
+                Même profil que Remote Desktop Manager : pipeline graphique RemoteFX, lissage des polices, sans glissement de fenêtre
+                plein contenu ni animations. H.264 réduit la bande passante mais charge davantage le proxy SIA et le décodage.
+              </p>
+              <label className="check">
+                <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> Authentification NLA (CredSSP) — désactivée pour SIA, comme dans RDM
+              </label>
+
               <h4>Affichage</h4>
               <label className="check">
                 <input type="checkbox" checked={s.rdpFullscreen} onChange={(e) => set('rdpFullscreen', e.target.checked)} /> Plein écran

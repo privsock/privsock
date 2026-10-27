@@ -34,6 +34,8 @@ type Settings struct {
 	RDPClipboard         bool   `json:"rdpClipboard"`
 	RDPIgnoreCert        bool   `json:"rdpIgnoreCert"`
 	RDPElevated          bool   `json:"rdpElevated"`
+	RDPCodec             string `json:"rdpCodec"` // "rfx" (RemoteFX progressive, as Remote Desktop Manager) or "h264" (AVC420/AVC444)
+	RDPNla               bool   `json:"rdpNla"`   // CredSSP before TLS; off for the SIA proxy, as in RDM
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -84,6 +86,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		RDPMode:              "password",
 		RDPClient:            "embedded",
+		RDPCodec:             "rfx",
 		RDPGatewayHost:       "{subdomain}.rdp.{platformDomain}",
 		RDPWidth:             1600,
 		RDPHeight:            900,
