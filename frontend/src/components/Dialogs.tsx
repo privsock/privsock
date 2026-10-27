@@ -233,6 +233,11 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
   const [s, setS] = useState<Settings>(settings);
   const [tab, setTab] = useState<Tab>('general');
   const [detect, setDetect] = useState<{ ok: boolean; text: string } | null>(null);
+  const [kbd, setKbd] = useState<{ layouts: { id: number; name: string }[]; detected: number }>({ layouts: [], detected: 0 });
+  useEffect(() => {
+    api.keyboardInfo().then(setKbd).catch(() => {});
+  }, []);
+  const layoutName = (id: number) => kbd.layouts.find((l) => l.id === id)?.name || `0x${id.toString(16).toUpperCase().padStart(8, '0')}`;
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS({ ...s, [k]: v });
   const toast = useToast();
 
@@ -416,6 +421,31 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <input type="checkbox" checked={s.rdpNoHiDpi} onChange={(e) => set('rdpNoHiDpi', e.target.checked)} />{' '}
                 {t('Session intégrée en résolution logique (moins de pixels à transférer, mais rendu flou sur écran HiDPI)')}
               </label>
+
+              <h4>{t('Clavier')}</h4>
+              <div className="field">
+                <span>{t('Saisie')}</span>
+                <div className="segmented">
+                  <button className={s.rdpKeyboard !== 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'scancode')}>{t('Touches physiques')}</button>
+                  <button className={s.rdpKeyboard === 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'unicode')}>{t('Caractères')}</button>
+                </div>
+              </div>
+              <p className="hint">
+                {t('Touches physiques : la disposition clavier de la session distante s’applique. Caractères : chaque caractère tapé avec la disposition de ce poste est converti en touches de la disposition du serveur (ci-dessous, modifiable par session dans la barre d’outils) ; les raccourcis restent des touches.')}
+              </p>
+              <label className="field">
+                <span>{t('Disposition clavier du serveur')}</span>
+                <select value={s.rdpKeyboardLayout || ''} onChange={(e) => set('rdpKeyboardLayout', e.target.value)}>
+                  <option value="">
+                    {kbd.detected ? t('Celle de ce poste ({name})', { name: layoutName(kbd.detected) }) : t('Celle de ce poste (non détectée)')}
+                  </option>
+                  <option value="none">{t('Aucune (disposition par défaut du serveur)')}</option>
+                  {kbd.layouts.map((l) => (
+                    <option key={l.id} value={`0x${l.id.toString(16).toUpperCase().padStart(8, '0')}`}>{l.name}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="hint">{t('Annoncée à Windows, qui l’applique à l’ouverture de la session si elle est installée sur le serveur ; utilisée aussi par le mode caractères.')}</p>
 
               <h4>{t('Lecteurs et fichiers')}</h4>
               <label className="check">

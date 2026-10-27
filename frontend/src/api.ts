@@ -58,6 +58,8 @@ export interface Settings {
   rdpNla: boolean;
   rdpLightProfile: boolean;
   rdpNoHiDpi: boolean;
+  rdpKeyboard: 'scancode' | 'unicode';
+  rdpKeyboardLayout: string;
   rdpDropFolder: boolean;
   rdpDropDir: string;
   rdpDrives: Drive[] | null;
@@ -243,6 +245,7 @@ export const api = {
   rdpDropFiles: (paths: string[]) => cast<DropResult>(Go.RDPDropFiles(paths)),
   openDropFolder: () => Go.OpenDropFolder(),
   browseFolder: (title: string) => Go.BrowseFolder(title),
+  keyboardInfo: () => cast<{ layouts: { id: number; name: string }[]; detected: number }>(Go.GetKeyboardInfo()),
 
   sessions: () => cast<ExternalSession[]>(Go.ListSessions()),
   killSession: (id: string) => Go.KillSession(id),

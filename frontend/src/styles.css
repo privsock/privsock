@@ -2106,3 +2106,16 @@ code {
   border-radius: 0 0 10px 10px;
   box-shadow: var(--shadow);
 }
+.toolbar-select {
+  height: 24px;
+  max-width: 220px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 12px;
+  outline: none;
+}
+.toolbar-select:focus {
+  border-color: var(--accent);
+}

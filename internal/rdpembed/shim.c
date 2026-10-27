@@ -296,6 +296,14 @@ static BOOL srdp_post_connect(freerdp* instance)
 
 	goDesktopBuffer(c->handle, (int)w, (int)h, (int)(w * 4), c->buffer);
 	goEvent(handle_of(context), SRDP_EVENT_CONNECTED, NULL);
+	// Requested with /kbd:unicode:on, kept only if the server announced it
+	// (input capability set).
+	const BOOL unicode = freerdp_settings_get_bool(context->settings, FreeRDP_UnicodeInput);
+	srdp_trace("caps unicode=%d fastpath-input=%d keyboard-layout=0x%08x", unicode,
+	           freerdp_settings_get_bool(context->settings, FreeRDP_FastPathInput),
+	           freerdp_settings_get_uint32(context->settings, FreeRDP_KeyboardLayout));
+	if (!unicode)
+		goEvent(handle_of(context), SRDP_EVENT_NO_UNICODE, NULL);
 	return TRUE;
 }
 
@@ -616,7 +624,10 @@ static void srdp_flush_input(srdpContext* c)
 				                                           (in->extra & 2) ? TRUE : FALSE, in->code);
 				break;
 			case SRDP_IN_UNICODE:
-				(void)freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code);
+			{
+				const BOOL ok = freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code);
+				srdp_trace("c-unicode code=%u flags=0x%x ok=%d", in->code, in->flags, ok);
+			}
 				break;
 			case SRDP_IN_RESIZE:
 				srdp_send_resize(c, in->code, in->extra, in->flags);
@@ -657,13 +668,18 @@ int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale)
 	return 0;
 }
 
+uint32_t srdp_keyboard_layout(void* ctx)
+{
+	return freerdp_settings_get_uint32(((rdpContext*)ctx)->settings, FreeRDP_KeyboardLayout);
+}
+
 int srdp_profile(void* ctx)
 {
 	rdpSettings* settings = ((rdpContext*)ctx)->settings;
 	const FreeRDP_Settings_Keys_Bool keys[] = {
 		FreeRDP_SupportGraphicsPipeline, FreeRDP_GfxH264,          FreeRDP_GfxAVC444,
 		FreeRDP_NlaSecurity,             FreeRDP_DisableFullWindowDrag, FreeRDP_DisableMenuAnims,
-		FreeRDP_AllowFontSmoothing,      FreeRDP_AllowDesktopComposition,
+		FreeRDP_AllowFontSmoothing,      FreeRDP_AllowDesktopComposition, FreeRDP_UnicodeInput,
 	};
 	int profile = 0;
 	for (size_t i = 0; i < ARRAYSIZE(keys); i++)

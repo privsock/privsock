@@ -152,3 +152,28 @@ func TestRedirectedDrives(t *testing.T) {
 		t.Fatalf("no drive expected, got %v", got)
 	}
 }
+
+func TestKeyboardLayoutArg(t *testing.T) {
+	s := store.DefaultSettings()
+	s.RDPKeyboardLayout = "0x00000809"
+	argv, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(argv, " "), "/kbd:layout:0x00000809") {
+		t.Fatalf("layout not announced: %q", argv)
+	}
+	// Embedded engine: Unicode input must be negotiated (characters dropped otherwise).
+	argv, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p", EmbedWidth: 800, EmbedHeight: 600})
+	if !strings.Contains(strings.Join(argv, " "), "/kbd:layout:0x00000809,unicode:on") {
+		t.Fatalf("unicode input not requested: %q", argv)
+	}
+	s.RDPKeyboardLayout = "none"
+	argv, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
+	if strings.Contains(strings.Join(argv, " "), "/kbd:") {
+		t.Fatalf("layout announced although disabled: %q", argv)
+	}
+	if ParseKeyboardLayout("0000040C") != 0x40C || ParseKeyboardLayout("x") != 0 {
+		t.Fatal("ParseKeyboardLayout")
+	}
+}

@@ -78,6 +78,10 @@ export function GetDefaultSettings() {
   return window['go']['main']['App']['GetDefaultSettings']();
 }
 
+export function GetKeyboardInfo() {
+  return window['go']['main']['App']['GetKeyboardInfo']();
+}
+
 export function GetMFAPassword() {
   return window['go']['main']['App']['GetMFAPassword']();
 }

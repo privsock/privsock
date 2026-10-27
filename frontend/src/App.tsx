@@ -567,6 +567,8 @@ export default function App() {
             {tabs.filter((x) => x.kind === 'rdp').map((tab) => (
               <RdpTab
                 key={tab.tabId}
+                keyboard={settings.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode'}
+                layoutSetting={settings.rdpKeyboardLayout || ''}
                 tabId={tab.tabId}
                 title={tab.title}
                 url={tab.url!}

@@ -34,13 +34,15 @@ type Settings struct {
 	RDPClipboard         bool    `json:"rdpClipboard"`
 	RDPIgnoreCert        bool    `json:"rdpIgnoreCert"`
 	RDPElevated          bool    `json:"rdpElevated"`
-	RDPCodec             string  `json:"rdpCodec"`        // "rfx" (RemoteFX progressive) or "h264" (AVC420/AVC444)
-	RDPNla               bool    `json:"rdpNla"`          // CredSSP before TLS; off for the PAM proxy
-	RDPLightProfile      bool    `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
-	RDPDropFolder        bool    `json:"rdpDropFolder"`   // exchange folder redirected as a drive, filled by drag and drop
-	RDPDropDir           string  `json:"rdpDropDir"`      // exchange folder, "" = DefaultDropDir()
-	RDPDrives            []Drive `json:"rdpDrives"`       // local folders redirected as drives
-	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
+	RDPCodec             string  `json:"rdpCodec"`          // "rfx" (RemoteFX progressive) or "h264" (AVC420/AVC444)
+	RDPNla               bool    `json:"rdpNla"`            // CredSSP before TLS; off for the PAM proxy
+	RDPLightProfile      bool    `json:"rdpLightProfile"`   // no full window drag / menu animations / composition (slow links)
+	RDPDropFolder        bool    `json:"rdpDropFolder"`     // exchange folder redirected as a drive, filled by drag and drop
+	RDPDropDir           string  `json:"rdpDropDir"`        // exchange folder, "" = DefaultDropDir()
+	RDPDrives            []Drive `json:"rdpDrives"`         // local folders redirected as drives
+	RDPKeyboard          string  `json:"rdpKeyboard"`       // embedded: "scancode" (physical keys) or "unicode" (characters, any remote layout)
+	RDPKeyboardLayout    string  `json:"rdpKeyboardLayout"` // layout announced to the server: "" = local one, "none", or a KLID "0x0000040C"
+	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`        // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -125,6 +127,7 @@ func DefaultSettings() Settings {
 		RDPDynamicResolution: true,
 		RDPClipboard:         true,
 		RDPDropFolder:        true,
+		RDPKeyboard:          "scancode",
 		SSHMode:              "embedded",
 		SSHEngine:            "openssh",
 		SSHPath:              "ssh",

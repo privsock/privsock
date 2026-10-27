@@ -1,15 +1,52 @@
-import { useCallback, useRef } from 'react';
-import { ClipboardType, ExternalLink, FolderOpen, Keyboard, MonitorUp, Power } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardType, ExternalLink, FolderOpen, Keyboard, Languages, MonitorUp, Power } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { useToast } from '../components/Toasts';
 import { t } from '../i18n';
 import RdpView, { RdpState, RdpViewHandle } from './RdpView';
+import type { KeyboardMode } from './keyboard';
+import { supportedLayouts } from './layouts';
 
 interface ToolbarProps {
   title: string;
   status: string;
   view: React.RefObject<RdpViewHandle | null>;
+  keyboard: KeyboardMode;
+  onKeyboard: (mode: KeyboardMode) => void;
+  serverLayout: number;
+  onServerLayout: (id: number) => void;
   children?: React.ReactNode;
+}
+
+type KeyboardInfo = { layouts: { id: number; name: string }[]; detected: number };
+let keyboardInfo: Promise<KeyboardInfo> | null = null;
+
+/** Keyboard layouts known by the application (names in the current language). */
+export function useKeyboardInfo(): KeyboardInfo | null {
+  const [info, setInfo] = useState<KeyboardInfo | null>(null);
+  useEffect(() => {
+    (keyboardInfo ??= api.keyboardInfo()).then(setInfo).catch(() => {});
+  }, []);
+  return info;
+}
+
+/**
+ * Initial layout of the remote session: the one announced in the settings,
+ * otherwise the local one (Windows adopts it when installed).
+ */
+export function initialServerLayout(setting: string, info: KeyboardInfo | null): number {
+  if (setting && setting !== 'none') return parseInt(setting, 16) || 0;
+  return info?.detected || 0;
+}
+
+/** Server layout for "characters" mode: initialised once the layouts are known. */
+export function useServerLayout(setting: string | undefined) {
+  const info = useKeyboardInfo();
+  const [layout, setLayout] = useState(0);
+  useEffect(() => {
+    if (!layout && info && setting !== undefined) setLayout(initialServerLayout(setting, info));
+  }, [info, setting]);
+  return [layout, setLayout] as const;
 }
 
 /**
@@ -36,7 +73,9 @@ export function useDropToSession() {
 }
 
 /** Actions shared by the tab and the detached window. */
-export function RdpToolbar({ title, status, view, children }: ToolbarProps) {
+export function RdpToolbar({ title, status, view, keyboard, onKeyboard, serverLayout, onServerLayout, children }: ToolbarProps) {
+  const info = useKeyboardInfo();
+  const layouts = (info?.layouts || []).filter((l) => supportedLayouts.includes(l.id));
   const typeClipboard = async () => {
     const text = await api.clipboardText();
     if (text) view.current?.typeText(text);
@@ -50,6 +89,36 @@ export function RdpToolbar({ title, status, view, children }: ToolbarProps) {
       <button className="btn small ghost" title={t('Envoyer Ctrl+Alt+Suppr')} onClick={() => view.current?.ctrlAltDel()} disabled={status !== 'connected'}>
         <Keyboard size={14} /> {t('Ctrl+Alt+Suppr')}
       </button>
+      <button
+        className={`btn small ghost ${keyboard === 'unicode' ? 'on' : ''}`}
+        title={
+          keyboard === 'unicode'
+            ? t('Clavier caractères : les caractères tapés sont convertis en touches de la disposition du serveur choisie à côté. Cliquer pour envoyer les touches physiques.')
+            : t('Touches physiques : la disposition clavier du serveur s’applique. Cliquer pour envoyer les caractères tapés.')
+        }
+        onClick={() => {
+          onKeyboard(keyboard === 'unicode' ? 'scancode' : 'unicode');
+          view.current?.focus();
+        }}
+      >
+        <Languages size={14} /> {keyboard === 'unicode' ? t('Clavier : caractères') : t('Clavier : physique')}
+      </button>
+      {keyboard === 'unicode' && (
+        <select
+          className="toolbar-select"
+          title={t('Disposition clavier de la session distante : les caractères tapés sont convertis en touches de cette disposition.')}
+          value={serverLayout}
+          onChange={(e) => {
+            onServerLayout(Number(e.target.value));
+            view.current?.focus();
+          }}
+        >
+          {!layouts.some((l) => l.id === serverLayout) && <option value={serverLayout}>{t('Disposition du serveur…')}</option>}
+          {layouts.map((l) => (
+            <option key={l.id} value={l.id}>{t('Serveur : {name}', { name: l.name })}</option>
+          ))}
+        </select>
+      )}
       <button className="btn small ghost" title={t('Saisir le texte du presse-papiers dans la session')} onClick={typeClipboard} disabled={status !== 'connected'}>
         <ClipboardType size={14} /> {t('Taper le presse-papiers')}
       </button>
@@ -74,14 +143,20 @@ interface Props {
   onAttach: () => void;
   onClose: () => void;
   onReconnect: () => void;
+  /** Initial keyboard mode (settings); can be switched per session. */
+  keyboard: KeyboardMode;
+  /** Layout announced in the settings ("" = local, "none", or a KLID). */
+  layoutSetting: string;
 }
 
 export default function RdpTab(p: Props) {
   const view = useRef<RdpViewHandle | null>(null);
   const dropFiles = useDropToSession();
+  const [keyboard, setKeyboard] = useState<KeyboardMode>(p.keyboard);
+  const [serverLayout, setServerLayout] = useServerLayout(p.layoutSetting);
   return (
     <div className="rdp-tab" style={{ display: p.active ? 'flex' : 'none' }}>
-      <RdpToolbar title={p.title} status={p.status} view={view}>
+      <RdpToolbar title={p.title} status={p.status} view={view} keyboard={keyboard} onKeyboard={setKeyboard} serverLayout={serverLayout} onServerLayout={setServerLayout}>
         {p.detached ? (
           <button className="btn small ghost" onClick={p.onAttach}>
             <MonitorUp size={14} /> {t('Rattacher')}
@@ -114,6 +189,8 @@ export default function RdpTab(p: Props) {
           onInfo={p.onInfo}
           onReconnect={p.onReconnect}
           onFiles={dropFiles}
+          keyboard={keyboard}
+          serverLayout={serverLayout}
         />
       )}
     </div>

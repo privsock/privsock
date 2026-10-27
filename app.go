@@ -237,6 +237,17 @@ func (a *App) BrowseFile(title string) (string, error) {
 	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: title})
 }
 
+// KeyboardInfo lists the layouts that can be announced to RDP servers.
+type KeyboardInfo struct {
+	Layouts  []launch.KeyboardLayout `json:"layouts"`
+	Detected uint32                  `json:"detected"` // local layout, 0 if unknown
+}
+
+// GetKeyboardInfo returns the layouts offered in the settings and the local one.
+func (a *App) GetKeyboardInfo() KeyboardInfo {
+	return KeyboardInfo{Layouts: launch.KeyboardLayouts(), Detected: launch.DetectKeyboardLayout()}
+}
+
 // BrowseFolder lets the user pick a folder ("" when canceled).
 func (a *App) BrowseFolder(title string) (string, error) {
 	return wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{Title: title, CanCreateDirectories: true})

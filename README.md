@@ -62,9 +62,25 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
 - Une fenêtre détachée est un second processus de l'application, ouvert sur le même flux.
   Le jeton lui est transmis par variable d'environnement, jamais dans la ligne de commande.
 - La session reste dans le processus principal : détacher ou rattacher ne reconnecte pas.
-- Clavier : les touches physiques sont envoyées en scancodes, donc la disposition (AZERTY…)
-  est celle de la session Windows. Le bouton « Taper le presse-papiers » saisit un texte
-  dans la session.
+- Clavier (Paramètres → RDP → Clavier, et bouton « Clavier » de la barre de session pour
+  changer de mode sans se reconnecter) :
+  - **touches physiques** (défaut) : les scancodes sont envoyés, la disposition de la session
+    Windows s'applique. Il faut la même disposition des deux côtés ;
+  - **caractères** : chaque caractère tapé avec la disposition du poste local est converti en
+    touches de la disposition du serveur (`frontend/src/rdp/layouts.ts` : FR, BE, CH-FR,
+    CH-DE, DE, US, UK, ES, IT), touches mortes du serveur comprises pour les lettres
+    accentuées absentes de son clavier (ê = ^ puis e). La disposition du serveur se choisit
+    par session dans la barre d'outils. Les événements Unicode RDP ne servent qu'aux caractères
+    introuvables : la passerelle PAM annonce les accepter mais ne les transmet pas (vérifié
+    avec la trace). Les raccourcis (Ctrl+C, Alt+Tab, Win…), flèches et touches de fonction
+    restent des scancodes ; les modificateurs ne sont transmis qu'avec un raccourci ou seuls
+    (touche Windows). Les touches mortes locales et Option (macOS) / AltGr composent localement.
+    « Taper le presse-papiers » utilise la même conversion ;
+  - **disposition annoncée** (`/kbd:layout`) : celle du poste local par défaut (source de
+    saisie macOS, disposition Windows, `setxkbmap` sous Linux), ou une disposition choisie.
+    Windows l'applique à l'ouverture de la session si elle est installée sur le serveur. Elle
+    vaut aussi pour le client externe, qui ne propose pas le mode Unicode ;
+  - le bouton « Taper le presse-papiers » saisit un texte dans la session.
 - Profil de session (moteur intégré **et** client `sdl-freerdp` externe, qui reçoivent les
   mêmes arguments) :
   - pipeline graphique, RemoteFX progressif, **sans H.264** (option dans les paramètres) ;

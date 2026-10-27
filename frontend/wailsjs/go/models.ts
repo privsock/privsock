@@ -29,6 +29,20 @@ export namespace files {
 
 export namespace launch {
 	
+	export class KeyboardLayout {
+	    id: number;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KeyboardLayout(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	    }
+	}
 	export class Session {
 	    id: string;
 	    connectionId: string;
@@ -210,6 +224,38 @@ export namespace main {
 	        this.dir = source["dir"];
 	        this.share = source["share"];
 	    }
+	}
+	export class KeyboardInfo {
+	    layouts: launch.KeyboardLayout[];
+	    detected: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new KeyboardInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.layouts = this.convertValues(source["layouts"], launch.KeyboardLayout);
+	        this.detected = source["detected"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Listing {
 	    path: string;
@@ -445,6 +491,8 @@ export namespace store {
 	    rdpDropFolder: boolean;
 	    rdpDropDir: string;
 	    rdpDrives: Drive[];
+	    rdpKeyboard: string;
+	    rdpKeyboardLayout: string;
 	    rdpNoHiDpi: boolean;
 	    sshMode: string;
 	    sshEngine: string;
@@ -483,6 +531,8 @@ export namespace store {
 	        this.rdpDropFolder = source["rdpDropFolder"];
 	        this.rdpDropDir = source["rdpDropDir"];
 	        this.rdpDrives = this.convertValues(source["rdpDrives"], Drive);
+	        this.rdpKeyboard = source["rdpKeyboard"];
+	        this.rdpKeyboardLayout = source["rdpKeyboardLayout"];
 	        this.rdpNoHiDpi = source["rdpNoHiDpi"];
 	        this.sshMode = source["sshMode"];
 	        this.sshEngine = source["sshEngine"];

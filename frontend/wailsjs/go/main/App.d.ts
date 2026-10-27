@@ -43,6 +43,8 @@ export function GetConnectionInfo(arg1:string):Promise<main.ConnectionInfo>;
 
 export function GetDefaultSettings():Promise<store.Settings>;
 
+export function GetKeyboardInfo():Promise<main.KeyboardInfo>;
+
 export function GetMFAPassword():Promise<string>;
 
 export function GetSettings():Promise<store.Settings>;

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 
 	"github.com/gorilla/websocket"
 
@@ -118,6 +119,8 @@ type Session struct {
 	token string
 	hiDPI bool // desktop in physical pixels: viewers draw it 1:1 on HiDPI screens
 
+	noUnicode bool // guarded by mu: Unicode keyboard events not accepted by the server
+
 	// Guarded by mu (cheap operations only: FreeRDP's thread takes it per frame).
 	mu       sync.Mutex
 	width    int
@@ -162,6 +165,20 @@ func (s *Session) setState(state, msg string) {
 }
 
 // info forwards an informative message (gateway banner, logon info) without a state change.
+// setUnicode records whether the server accepts Unicode keyboard events;
+// viewers then type characters with the remote layout instead.
+func (s *Session) setUnicode(ok bool) {
+	s.mu.Lock()
+	s.noUnicode = !ok
+	s.queueTextLocked(capsMessage(ok))
+	s.mu.Unlock()
+}
+
+func capsMessage(unicode bool) []byte {
+	b, _ := json.Marshal(map[string]interface{}{"t": "caps", "unicode": unicode})
+	return b
+}
+
 func (s *Session) info(msg string) {
 	payload, _ := json.Marshal(map[string]string{"t": "info", "msg": msg})
 	s.mu.Lock()
@@ -475,10 +492,10 @@ func (s *Session) handleInput(m inputMessage) {
 				e.key(false, false, 0x1C)
 				continue
 			}
-			if r > 0xFFFF {
-				continue
+			// Characters outside the BMP (emoji…) go as a UTF-16 surrogate pair.
+			for _, u := range utf16.Encode([]rune{r}) {
+				e.unicode(u)
 			}
-			e.unicode(uint16(r))
 		}
 	}
 }
@@ -499,6 +516,9 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
 	v.texts = append(v.texts, s.stateMessageLocked())
+	if s.noUnicode {
+		v.texts = append(v.texts, capsMessage(false))
+	}
 	if s.width > 0 && s.tilesX > 0 {
 		v.texts = append(v.texts, s.sizeMessageLocked())
 		s.markAllLocked(v)

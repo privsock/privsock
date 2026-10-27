@@ -131,10 +131,26 @@ const (
 	profMenuAnims
 	profFontSmoothing
 	profComposition
+	profUnicodeInput
 )
 
 // sessionProfile parses FreeRDP arguments and reports the effective settings.
 func sessionProfile(args []string) int {
+	profile := -1
+	withParsedArgs(args, func(ctx unsafe.Pointer) { profile = int(C.srdp_profile(ctx)) })
+	return profile
+}
+
+// sessionKeyboardLayout parses FreeRDP arguments and returns the keyboard
+// layout written in the client core data sent to the server.
+func sessionKeyboardLayout(args []string) uint32 {
+	var layout uint32
+	withParsedArgs(args, func(ctx unsafe.Pointer) { layout = uint32(C.srdp_keyboard_layout(ctx)) })
+	return layout
+}
+
+// withParsedArgs creates a FreeRDP context from arguments (not connected).
+func withParsedArgs(args []string, fn func(ctx unsafe.Pointer)) {
 	initOnce.Do(func() {
 		configureTrustStore()
 		C.srdp_global_init()
@@ -148,10 +164,10 @@ func sessionProfile(args []string) int {
 	var status C.int
 	ctx := C.srdp_new(0, C.int(len(cargs)), &cargs[0], &status)
 	if ctx == nil {
-		return -1
+		return
 	}
 	defer C.srdp_free(ctx)
-	return int(C.srdp_profile(ctx))
+	fn(ctx)
 }
 
 func session(h C.uintptr_t) *Session {
@@ -203,6 +219,8 @@ func goEvent(h C.uintptr_t, kind C.int, msg *C.char) {
 	switch kind {
 	case C.SRDP_EVENT_CONNECTED:
 		s.setState(StateConnected, "")
+	case C.SRDP_EVENT_NO_UNICODE:
+		s.setUnicode(false)
 	default:
 		s.info(text)
 	}

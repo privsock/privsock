@@ -246,6 +246,9 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	if t.Title != "" && !embedded {
 		args = append(args, "/t:"+t.Title)
 	}
+	if kbd := KeyboardArg(AnnouncedKeyboardLayout(s), embedded); kbd != "" {
+		args = append(args, kbd)
+	}
 	for _, d := range RedirectedDrives(s) {
 		args = append(args, "/drive:"+d.Name+","+d.Path)
 	}

@@ -173,8 +173,19 @@ func TestSessionProfile(t *testing.T) {
 	if p := sessionProfile(append(base, "/gfx:RFX,progressive")); p != profGFX|profFontSmoothing {
 		t.Fatalf("light profile = %08b", p)
 	}
+	// Announced keyboard layout (client core data).
+	if got := sessionKeyboardLayout(append(base, "/kbd:layout:0x0000040C,unicode:on")); got != 0x040C {
+		t.Fatalf("keyboard layout = 0x%08X, want 0x0000040C", got)
+	}
+	// Unicode keyboard events are only negotiated when requested.
+	if p := sessionProfile(base); p&profUnicodeInput != 0 {
+		t.Fatal("unicode input enabled without /kbd:unicode:on")
+	}
+	if p := sessionProfile(append(base, "/kbd:layout:0x0000040C,unicode:on")); p&profUnicodeInput == 0 {
+		t.Fatal("unicode input not enabled by /kbd:unicode:on")
+	}
 	// Redirected folders (exchange folder, shared drives) are accepted by the parser.
-	if p := sessionProfile(append(base, "/drive:Transferts,"+t.TempDir(), "/drive:Mes_documents,"+t.TempDir())); p < 0 {
+	if p := sessionProfile(append(base, "/kbd:layout:0x0000040C", "/drive:Transferts,"+t.TempDir(), "/drive:Mes_documents,"+t.TempDir())); p < 0 {
 		t.Fatal("drive redirection rejected")
 	}
 	// Optional H.264.

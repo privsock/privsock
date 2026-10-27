@@ -2,7 +2,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { FolderDown, Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { t } from '../i18n';
-import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, scancodes, wheelFlags } from './keymap';
+import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, wheelFlags } from './keymap';
+import { KeyboardMode, KeyboardSender } from './keyboard';
 
 export type RdpState = 'connecting' | 'connected' | 'closed';
 
@@ -23,6 +24,10 @@ interface Props {
   onStats?: (report: string) => void;
   /** Files dropped from the system on the session. */
   onFiles?: (paths: string[]) => void;
+  /** How keys are sent (see keyboard.ts). */
+  keyboard?: KeyboardMode;
+  /** Keyboard layout of the remote session (Windows KLID, 0 = unknown). */
+  serverLayout?: number;
 }
 
 /**
@@ -42,7 +47,7 @@ function cursorStyle(png: string, x: number, y: number, dpr: number): string {
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0 }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -50,7 +55,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   // Desktop in physical pixels (HiDPI session): drawn 1:1 on device pixels.
   const hiDPI = useRef(false);
   const scale = useRef(1);
-  const pressed = useRef(new Set<number>());
+  const keys = useRef(new KeyboardSender((msg) => send(msg)));
   const [state, setState] = useState<RdpState>('connecting');
   const [message, setMessage] = useState('');
   const [streamLost, setStreamLost] = useState(false);
@@ -89,7 +94,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
 
   useImperativeHandle(ref, () => ({
     ctrlAltDel: () => send({ t: 'cad' }),
-    typeText: (text: string) => send({ t: 'type', s: text }),
+    // With the server layout, as typed keys (the gateway drops Unicode events).
+    typeText: (text: string) => keys.current.typeText(text),
     focus: () => canvas.current?.focus(),
   }));
 
@@ -208,6 +214,13 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = cursorStyle(m.png, m.x, m.y, pixelRatio());
           else canvas.current!.style.cursor = 'default';
           break;
+        case 'caps':
+          if (!m.unicode) {
+            callbacks.current.onInfo?.(
+              t('Le serveur ou la passerelle n’accepte pas la saisie Unicode : en mode caractères, ceux absents de la disposition du serveur ne peuvent pas être transmis.'),
+            );
+          }
+          break;
         case 'info':
           callbacks.current.onInfo?.(m.msg);
           break;
@@ -267,20 +280,15 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   };
 
   const onKey = (e: React.KeyboardEvent, down: boolean) => {
-    const sc = scancodes[e.code];
-    if (sc === undefined) return;
+    if (!keys.current.handle(e.nativeEvent, down, keyboard)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (down) pressed.current.add(sc);
-    else pressed.current.delete(sc);
-    send({ t: 'k', c: sc, d: down, r: down && e.repeat });
   };
 
   // Losing focus while a key is held would leave it stuck on the server.
-  const releaseAll = () => {
-    pressed.current.forEach((sc) => send({ t: 'k', c: sc, d: false }));
-    pressed.current.clear();
-  };
+  const releaseAll = () => keys.current.releaseAll();
+  useEffect(() => releaseAll, [keyboard]);
+  useEffect(() => keys.current.setLayout(serverLayout), [serverLayout]);
 
   return (
     <div
