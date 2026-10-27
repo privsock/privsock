@@ -48,16 +48,21 @@ type StateEvent struct {
 	Message string `json:"message"`
 }
 
-// Frames are not queued: the engine only updates the framebuffer and marks
-// tiles dirty; each viewer's writer then sends the current content of its
-// dirty tiles whenever its socket is ready. Under heavy updates intermediate
-// frames are skipped instead of piling up, so latency stays bounded.
+// Rendering model (same as Remote Desktop Manager's FreeRDP integration):
+// FreeRDP draws straight into a buffer we own; on each frame its callback only
+// reports the rectangles that changed, which mark 64×64 tiles dirty — no copy
+// on FreeRDP's thread, so frame acknowledgements leave immediately. Each
+// viewer's writer then reads the current content of its dirty tiles and sends
+// them as one bundle, drawn at once by the viewer on the next display frame.
+// Under heavy updates intermediate frames are skipped, never queued.
 const tileSize = 64
 
-// Binary message types (little endian: type u8, x, y, w, h u16, payload).
+// Binary records (little endian: type u8, x, y, w, h u16, payload). A WebSocket
+// message is a bundle: msgBundle followed by records, presented together.
 const (
-	msgRaw  = 1 // payload: w*h RGBA pixels
-	msgFill = 2 // payload: one RGBA colour for the whole rectangle
+	msgRaw    = 1 // payload: w*h RGBA pixels
+	msgFill   = 2 // payload: one RGBA colour for the whole rectangle
+	msgBundle = 3
 )
 
 type viewer struct {
@@ -111,18 +116,26 @@ type Session struct {
 	Title string
 	token string
 
+	// Guarded by mu (cheap operations only: FreeRDP's thread takes it per frame).
 	mu       sync.Mutex
 	width    int
 	height   int
 	tilesX   int
 	tilesY   int
-	fb       []byte // RGBA framebuffer
+	gen      int    // incremented on each desktop resize
 	cursor   []byte // last cursor message (JSON)
 	state    string
 	stateMsg string
 	viewers  map[*viewer]struct{}
 	eng      engine
 	latency  *latencyStats // synthetic sessions only
+
+	// The pixel buffer (BGRA, written by FreeRDP) is guarded by pixMu: readers
+	// are the viewers' encoders, the writer is a desktop resize.
+	pixMu     sync.RWMutex
+	pix       []byte
+	pixStride int
+	pixGen    int
 
 	onState func(StateEvent)
 }
@@ -179,15 +192,21 @@ func (s *Session) markAllLocked(v *viewer) {
 	v.anyDirty = len(v.dirty) > 0
 }
 
-func (s *Session) desktopSize(w, h int) {
+// desktopBuffer installs the pixel buffer FreeRDP renders into (BGRA, rows of
+// stride bytes); a nil buffer detaches it before FreeRDP frees it.
+func (s *Session) desktopBuffer(w, h, stride int, pix []byte) {
+	s.pixMu.Lock()
+	defer s.pixMu.Unlock()
+	s.pix, s.pixStride = pix, stride
+	s.pixGen++
+	if pix == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.width, s.height = w, h
 	s.tilesX, s.tilesY = (w+tileSize-1)/tileSize, (h+tileSize-1)/tileSize
-	s.fb = make([]byte, w*h*4)
-	for i := 3; i < len(s.fb); i += 4 {
-		s.fb[i] = 0xFF
-	}
+	s.gen = s.pixGen
 	size := s.sizeMessageLocked()
 	for v := range s.viewers {
 		v.texts = append(v.texts, size)
@@ -196,31 +215,63 @@ func (s *Session) desktopSize(w, h int) {
 	}
 }
 
-// frame copies an updated BGRA rectangle (src points at its top-left pixel,
-// rows separated by stride bytes) into the RGBA framebuffer and marks it dirty.
-func (s *Session) frame(x, y, w, h int, src []byte, stride int) {
+// desktopSize allocates a Go-owned buffer (synthetic sessions and tests).
+func (s *Session) desktopSize(w, h int) {
+	s.desktopBuffer(w, h, w*4, make([]byte, w*h*4))
+}
+
+// dirty marks rectangles (x, y, w, h quadruples) as changed. Called on
+// FreeRDP's thread for every frame: it must stay cheap.
+func (s *Session) dirty(rects []int32) {
+	if len(rects) >= 4 {
+		tracef("frame n=%d first=%d,%d,%dx%d", len(rects)/4, rects[0], rects[1], rects[2], rects[3])
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if x < 0 || y < 0 || x+w > s.width || y+h > s.height || len(s.fb) == 0 {
-		return
-	}
-	rowLen := w * 4
-	for row := 0; row < h; row++ {
-		off := ((y+row)*s.width + x) * 4
-		bgraToRGBA(s.fb[off:off+rowLen], src[row*stride:row*stride+rowLen])
-	}
-	tx0, tx1 := x/tileSize, (x+w-1)/tileSize
-	ty0, ty1 := y/tileSize, (y+h-1)/tileSize
-	for v := range s.viewers {
-		for ty := ty0; ty <= ty1; ty++ {
-			row := v.dirty[ty*s.tilesX : (ty+1)*s.tilesX]
-			for tx := tx0; tx <= tx1; tx++ {
-				row[tx] = true
-			}
+	for i := 0; i+3 < len(rects); i += 4 {
+		x, y, w, h := int(rects[i]), int(rects[i+1]), int(rects[i+2]), int(rects[i+3])
+		if x < 0 {
+			w += x
+			x = 0
 		}
-		v.anyDirty = true
-		v.signal()
+		if y < 0 {
+			h += y
+			y = 0
+		}
+		w = min(w, s.width-x)
+		h = min(h, s.height-y)
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		tx0, tx1 := x/tileSize, (x+w-1)/tileSize
+		ty0, ty1 := y/tileSize, (y+h-1)/tileSize
+		for v := range s.viewers {
+			for ty := ty0; ty <= ty1; ty++ {
+				row := v.dirty[ty*s.tilesX : (ty+1)*s.tilesX]
+				for tx := tx0; tx <= tx1; tx++ {
+					row[tx] = true
+				}
+			}
+			v.anyDirty = true
+		}
 	}
+	for v := range s.viewers {
+		if v.anyDirty {
+			v.signal()
+		}
+	}
+}
+
+// frame copies a BGRA rectangle into the Go-owned buffer and marks it dirty
+// (synthetic sessions and tests; FreeRDP renders in place).
+func (s *Session) frame(x, y, w, h int, src []byte, stride int) {
+	s.pixMu.Lock()
+	for row := 0; row < h; row++ {
+		off := (y+row)*s.pixStride + x*4
+		copy(s.pix[off:off+w*4], src[row*stride:row*stride+w*4])
+	}
+	s.pixMu.Unlock()
+	s.dirty([]int32{int32(x), int32(y), int32(w), int32(h)})
 }
 
 // pointer updates the cursor shape: kind is "image", "hidden" or "default".
@@ -250,80 +301,97 @@ func bgraToRGBA(dst, src []byte) {
 	}
 }
 
-func rectHeader(kind byte, x, y, w, h int, payload int) []byte {
-	msg := make([]byte, 9+payload)
-	msg[0] = kind
-	binary.LittleEndian.PutUint16(msg[1:], uint16(x))
-	binary.LittleEndian.PutUint16(msg[3:], uint16(y))
-	binary.LittleEndian.PutUint16(msg[5:], uint16(w))
-	binary.LittleEndian.PutUint16(msg[7:], uint16(h))
-	return msg
+func appendRecordHeader(b []byte, kind byte, x, y, w, h int) []byte {
+	b = append(b, kind)
+	b = binary.LittleEndian.AppendUint16(b, uint16(x))
+	b = binary.LittleEndian.AppendUint16(b, uint16(y))
+	b = binary.LittleEndian.AppendUint16(b, uint16(w))
+	return binary.LittleEndian.AppendUint16(b, uint16(h))
 }
 
-// uniformLocked reports whether a rectangle has a single colour, and which.
-func (s *Session) uniformLocked(x, y, w, h int) ([]byte, bool) {
-	first := s.fb[(y*s.width+x)*4:][:4]
-	pattern := bytes.Repeat(first, w)
-	for row := 0; row < h; row++ {
-		off := ((y+row)*s.width + x) * 4
-		if !bytes.Equal(s.fb[off:off+w*4], pattern) {
-			return nil, false
-		}
+// dirtySnapshot is the set of tiles to send, taken under Session.mu.
+type dirtySnapshot struct {
+	gen, width, height, tilesX, tilesY int
+	tiles                              []bool
+}
+
+// takeDirtyLocked moves the dirty tiles of a viewer into a snapshot.
+func (s *Session) takeDirtyLocked(v *viewer) *dirtySnapshot {
+	if !v.anyDirty {
+		return nil
 	}
-	return first, true
-}
-
-func (s *Session) rawLocked(x, y, w, h int) []byte {
-	msg := rectHeader(msgRaw, x, y, w, h, w*h*4)
-	rowLen := w * 4
-	for row := 0; row < h; row++ {
-		off := ((y+row)*s.width + x) * 4
-		copy(msg[9+row*rowLen:], s.fb[off:off+rowLen])
+	snap := &dirtySnapshot{gen: s.gen, width: s.width, height: s.height, tilesX: s.tilesX, tilesY: s.tilesY,
+		tiles: append([]bool(nil), v.dirty...)}
+	for i := range v.dirty {
+		v.dirty[i] = false
 	}
-	return msg
+	v.anyDirty = false
+	return snap
 }
 
-// encodeDirtyLocked turns the dirty tiles of a viewer into messages: runs of
-// adjacent tiles of a row become one raw rectangle, single-colour tiles a fill.
-func (s *Session) encodeDirtyLocked(v *viewer) [][]byte {
-	var msgs [][]byte
-	for ty := 0; ty < s.tilesY; ty++ {
+// encode builds the bundle of a snapshot from the current pixels: runs of
+// adjacent dirty tiles of a row become one raw rectangle, single-colour tiles
+// a fill. Returns nil if the desktop was resized meanwhile (everything is
+// already marked dirty again in that case).
+func (s *Session) encode(snap *dirtySnapshot) []byte {
+	s.pixMu.RLock()
+	defer s.pixMu.RUnlock()
+	if snap.gen != s.pixGen || s.pix == nil {
+		return nil
+	}
+	pix, stride := s.pix, s.pixStride
+	out := []byte{msgBundle}
+	var pattern []byte
+	for ty := 0; ty < snap.tilesY; ty++ {
 		y := ty * tileSize
-		h := min(tileSize, s.height-y)
+		h := min(tileSize, snap.height-y)
 		runStart := -1
 		flush := func(end int) {
 			if runStart < 0 {
 				return
 			}
 			x := runStart * tileSize
-			w := min(end*tileSize, s.width) - x
-			msgs = append(msgs, s.rawLocked(x, y, w, h))
+			w := min(end*tileSize, snap.width) - x
+			out = appendRecordHeader(out, msgRaw, x, y, w, h)
+			n := len(out)
+			out = append(out, make([]byte, w*h*4)...)
+			for row := 0; row < h; row++ {
+				off := (y+row)*stride + x*4
+				bgraToRGBA(out[n+row*w*4:n+(row+1)*w*4], pix[off:off+w*4])
+			}
 			runStart = -1
 		}
-		for tx := 0; tx < s.tilesX; tx++ {
-			i := ty*s.tilesX + tx
-			if !v.dirty[i] {
+		for tx := 0; tx < snap.tilesX; tx++ {
+			if !snap.tiles[ty*snap.tilesX+tx] {
 				flush(tx)
 				continue
 			}
-			v.dirty[i] = false
 			x := tx * tileSize
-			w := min(tileSize, s.width-x)
-			if c, ok := s.uniformLocked(x, y, w, h); ok {
+			w := min(tileSize, snap.width-x)
+			// Single-colour tile (ignoring the undefined alpha byte)?
+			first := pix[y*stride+x*4:][:4]
+			pattern = append(pattern[:0], bytes.Repeat([]byte{first[0], first[1], first[2], first[3]}, w)...)
+			uniform := true
+			for row := 0; row < h && uniform; row++ {
+				off := (y+row)*stride + x*4
+				uniform = bytes.Equal(pix[off:off+w*4], pattern)
+			}
+			if uniform {
 				flush(tx)
-				fill := rectHeader(msgFill, x, y, w, h, 4)
-				copy(fill[9:], c)
-				msgs = append(msgs, fill)
+				out = appendRecordHeader(out, msgFill, x, y, w, h)
+				out = append(out, first[2], first[1], first[0], 0xFF)
 				continue
 			}
 			if runStart < 0 {
 				runStart = tx
 			}
 		}
-		flush(s.tilesX)
+		flush(snap.tilesX)
 	}
-	v.anyDirty = false
-	return msgs
+	if len(out) == 1 {
+		return nil
+	}
+	return out
 }
 
 // ---------------------------------------------------------------- viewer protocol
@@ -381,6 +449,7 @@ func (s *Session) handleInput(m inputMessage) {
 		s.mu.Lock()
 		w, h := s.width, s.height
 		s.mu.Unlock()
+		tracef("mouse f=%#x x=%d y=%d desk=%dx%d", m.F, m.X, m.Y, w, h)
 		e.mouse(m.F, clamp16(m.X, w), clamp16(m.Y, h))
 	case "resize":
 		if m.W >= 200 && m.H >= 200 && m.W <= 8192 && m.H <= 8192 {
@@ -427,7 +496,7 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
 	v.texts = append(v.texts, s.stateMessageLocked())
-	if s.width > 0 {
+	if s.width > 0 && s.tilesX > 0 {
 		v.texts = append(v.texts, s.sizeMessageLocked())
 		s.markAllLocked(v)
 	}
@@ -485,12 +554,16 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			texts := v.texts
 			v.texts = nil
-			var rects [][]byte
-			if v.anyDirty {
-				rects = s.encodeDirtyLocked(v)
-			}
+			snap := s.takeDirtyLocked(v)
 			s.mu.Unlock()
-			if len(texts) == 0 && len(rects) == 0 {
+			var bundle []byte
+			if snap != nil {
+				bundle = s.encode(snap)
+			}
+			if len(texts) == 0 && bundle == nil {
+				if snap != nil {
+					continue // resized meanwhile: send the new size and content
+				}
 				break
 			}
 			for _, t := range texts {
@@ -498,14 +571,15 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			for _, m := range rects {
+			if bundle != nil {
 				if !v.waitWindow() {
 					return
 				}
-				if conn.WriteMessage(websocket.BinaryMessage, m) != nil {
+				if conn.WriteMessage(websocket.BinaryMessage, bundle) != nil {
 					return
 				}
-				v.sent += int64(len(m))
+				v.sent += int64(len(bundle))
+				tracef("bundle bytes=%d", len(bundle))
 			}
 		}
 	}

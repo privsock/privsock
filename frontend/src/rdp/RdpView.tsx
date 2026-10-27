@@ -32,7 +32,6 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   const remote = useRef({ w: 0, h: 0 });
   const scale = useRef(1);
   const pressed = useRef(new Set<number>());
-  const pendingMove = useRef<{ x: number; y: number } | null>(null);
   const [state, setState] = useState<RdpState>('connecting');
   const [message, setMessage] = useState('');
   const [streamLost, setStreamLost] = useState(false);
@@ -70,15 +69,14 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     const ctx = canvas.current!.getContext('2d', { alpha: false })!;
 
     // Flow control: acknowledge drawn bytes (the server keeps at most 4 MB in flight).
-    let received = 0;
+    let drawn = 0;
     let acked = 0;
     const ack = () => {
-      if (received !== acked && sock.readyState === WebSocket.OPEN) {
-        acked = received;
-        sock.send(JSON.stringify({ t: 'ack', b: received }));
+      if (drawn !== acked && sock.readyState === WebSocket.OPEN) {
+        acked = drawn;
+        sock.send(JSON.stringify({ t: 'ack', b: drawn }));
       }
     };
-    const ackTimer = window.setInterval(ack, 50);
     // Statistics: rectangles drawn, bytes, main-thread time spent drawing.
     let statRects = 0, statBytes = 0, statDrawMs = 0, statStart = performance.now();
     const statTimer = window.setInterval(() => {
@@ -89,63 +87,99 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       statRects = statBytes = statDrawMs = 0;
       statStart = performance.now();
     }, 3000);
-    sock.onmessage = (ev) => {
-      if (typeof ev.data === 'string') {
-        const m = JSON.parse(ev.data);
-        switch (m.t) {
-          case 'size':
-            remote.current = { w: m.w, h: m.h };
-            canvas.current!.width = m.w;
-            canvas.current!.height = m.h;
-            layout();
-            break;
-          case 'state':
-            setState(m.s);
-            setMessage(m.msg || '');
-            callbacks.current.onState?.(m.s, m.msg || '');
-            break;
-          case 'cursor':
-            if (m.kind === 'hidden') canvas.current!.style.cursor = 'none';
-            else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, auto`;
-            else canvas.current!.style.cursor = 'default';
-            break;
-          case 'info':
-            callbacks.current.onInfo?.(m.msg);
-            break;
-          case 'ping':
-            // Answered after every earlier message has been drawn: measures display latency.
-            sock.send(JSON.stringify({ t: 'pong', ts: m.ts }));
-            break;
-        }
-        return;
-      }
-      const buf = ev.data as ArrayBuffer;
+
+    const applySize = (w: number, h: number) => {
+      remote.current = { w, h };
+      canvas.current!.width = w;
+      canvas.current!.height = h;
+      layout();
+    };
+
+    // A bundle holds every rectangle of one frame: drawn together on the next
+    // display frame, so a frame is never shown half painted.
+    const drawBundle = (buf: ArrayBuffer) => {
       const view = new DataView(buf);
-      const kind = view.getUint8(0);
-      const x = view.getUint16(1, true);
-      const y = view.getUint16(3, true);
-      const w = view.getUint16(5, true);
-      const h = view.getUint16(7, true);
-      received += buf.byteLength;
-      if (received - acked > 512 * 1024) ack();
-      if (!w || !h) return;
+      for (let i = 1; i + 9 <= buf.byteLength; ) {
+        const kind = view.getUint8(i);
+        const x = view.getUint16(i + 1, true);
+        const y = view.getUint16(i + 3, true);
+        const w = view.getUint16(i + 5, true);
+        const h = view.getUint16(i + 7, true);
+        i += 9;
+        if (kind === 1) {
+          ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, i, w * h * 4), w, h), x, y);
+          i += w * h * 4;
+        } else {
+          ctx.fillStyle = `rgb(${view.getUint8(i)},${view.getUint8(i + 1)},${view.getUint8(i + 2)})`;
+          ctx.fillRect(x, y, w, h);
+          i += 4;
+        }
+        statRects++;
+      }
+    };
+
+    // Items are processed in arrival order at the next animation frame.
+    type Item = { bundle: ArrayBuffer } | { size: [number, number] } | { pong: number };
+    let queue: Item[] = [];
+    let raf = 0;
+    const present = () => {
+      raf = 0;
       const t0 = performance.now();
-      statRects++;
-      statBytes += buf.byteLength;
-      if (kind === 1) {
-        ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h), x, y);
-      } else if (kind === 2) {
-        // Single-colour tile.
-        ctx.fillStyle = `rgb(${view.getUint8(9)},${view.getUint8(10)},${view.getUint8(11)})`;
-        ctx.fillRect(x, y, w, h);
+      const items = queue;
+      queue = [];
+      for (const it of items) {
+        if ('bundle' in it) {
+          drawBundle(it.bundle);
+          drawn += it.bundle.byteLength;
+          statBytes += it.bundle.byteLength;
+        } else if ('size' in it) {
+          applySize(it.size[0], it.size[1]);
+        } else {
+          // Answered once everything before it is on screen: display latency.
+          sock.send(JSON.stringify({ t: 'pong', ts: it.pong }));
+        }
       }
       statDrawMs += performance.now() - t0;
+      ack();
+    };
+    const enqueue = (it: Item) => {
+      queue.push(it);
+      if (!raf) raf = requestAnimationFrame(present);
+    };
+
+    sock.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') {
+        enqueue({ bundle: ev.data as ArrayBuffer });
+        return;
+      }
+      const m = JSON.parse(ev.data);
+      switch (m.t) {
+        case 'size':
+          enqueue({ size: [m.w, m.h] });
+          break;
+        case 'ping':
+          enqueue({ pong: m.ts });
+          break;
+        case 'state':
+          setState(m.s);
+          setMessage(m.msg || '');
+          callbacks.current.onState?.(m.s, m.msg || '');
+          break;
+        case 'cursor':
+          if (m.kind === 'hidden') canvas.current!.style.cursor = 'none';
+          else if (m.kind === 'image' && m.png) canvas.current!.style.cursor = `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, auto`;
+          else canvas.current!.style.cursor = 'default';
+          break;
+        case 'info':
+          callbacks.current.onInfo?.(m.msg);
+          break;
+      }
     };
     sock.onclose = () => {
       if (ws.current === sock) setStreamLost(true);
     };
     return () => {
-      window.clearInterval(ackTimer);
+      if (raf) cancelAnimationFrame(raf);
       window.clearInterval(statTimer);
       ws.current = null;
       sock.close();
@@ -177,20 +211,6 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     if (active) setTimeout(() => canvas.current?.focus(), 30);
   }, [active, state]);
 
-  // Mouse moves are coalesced to one message per animation frame.
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      if (pendingMove.current) {
-        send({ t: 'm', f: PTR_FLAGS_MOVE, ...pendingMove.current });
-        pendingMove.current = null;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [send]);
-
   const position = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
     return {
@@ -204,7 +224,6 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     if (flag === undefined) return;
     e.preventDefault();
     if (down) canvas.current?.focus();
-    pendingMove.current = null;
     send({ t: 'm', f: flag | (down ? PTR_FLAGS_DOWN : 0), ...position(e) });
   };
 
@@ -230,7 +249,9 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         ref={canvas}
         className="rdp-canvas"
         tabIndex={0}
-        onMouseMove={(e) => (pendingMove.current = position(e))}
+        // Sent right away (as in RDM): the engine merges moves queued between two
+        // iterations of the session loop.
+        onMouseMove={(e) => send({ t: 'm', f: PTR_FLAGS_MOVE, ...position(e) })}
         onMouseDown={(e) => onMouseButton(e, true)}
         onMouseUp={(e) => onMouseButton(e, false)}
         onContextMenu={(e) => e.preventDefault()}

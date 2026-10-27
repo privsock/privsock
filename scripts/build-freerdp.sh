@@ -25,6 +25,19 @@ if [ ! -d "$SRC" ]; then
   curl -fsSL "https://github.com/FreeRDP/FreeRDP/archive/refs/tags/$FREERDP_VERSION.tar.gz" | tar xz -C "$WORK"
 fi
 
+# Patches applied to FreeRDP (idempotent), see scripts/patches/*.patch:
+#  - freerdp-rdg-nonblocking-read: through an RD Gateway, FreeRDP 3.32 waits for
+#    the next server packet when polled with no data, freezing the session
+#    thread (and the input) for seconds. Devolutions' fork used by Remote
+#    Desktop Manager returns immediately; same fix here.
+for p in "$ROOT"/scripts/patches/freerdp-*.patch; do
+  # Already applied if it can be reverted cleanly.
+  if ! patch -d "$SRC" -p1 -R --dry-run --silent -f < "$p" >/dev/null 2>&1; then
+    patch -d "$SRC" -p1 --silent < "$p"
+    echo "patch appliqué : $(basename "$p")"
+  fi
+done
+
 # ---- OpenH264 (static)
 H264="$WORK/openh264-$OPENH264_VERSION"
 if [ ! -d "$H264" ]; then

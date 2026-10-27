@@ -34,8 +34,9 @@ type Settings struct {
 	RDPClipboard         bool   `json:"rdpClipboard"`
 	RDPIgnoreCert        bool   `json:"rdpIgnoreCert"`
 	RDPElevated          bool   `json:"rdpElevated"`
-	RDPCodec             string `json:"rdpCodec"` // "rfx" (RemoteFX progressive, as Remote Desktop Manager) or "h264" (AVC420/AVC444)
-	RDPNla               bool   `json:"rdpNla"`   // CredSSP before TLS; off for the SIA proxy, as in RDM
+	RDPCodec             string `json:"rdpCodec"`        // "rfx" (RemoteFX progressive, as Remote Desktop Manager) or "h264" (AVC420/AVC444)
+	RDPNla               bool   `json:"rdpNla"`          // CredSSP before TLS; off for the SIA proxy, as in RDM
+	RDPLightProfile      bool   `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"

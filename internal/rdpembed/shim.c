@@ -3,10 +3,16 @@
 #include "shim.h"
 
 #include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #include <winpr/crt.h>
 #include <winpr/synch.h>
 #include <winpr/string.h>
+#include <winpr/sysinfo.h>
 
 #include <freerdp/freerdp.h>
 #include <freerdp/constants.h>
@@ -24,17 +30,51 @@
 #include <freerdp/utils/helpers.h>
 
 // Implemented in Go (engine_freerdp.go).
-extern void goFrame(uintptr_t h, int x, int y, int w, int height, uint8_t* data, int stride);
-extern void goDesktopSize(uintptr_t h, int w, int height);
+extern void goDirty(uintptr_t h, int32_t* rects, int count);
+extern void goDesktopBuffer(uintptr_t h, int w, int height, int stride, uint8_t* buffer);
 extern void goPointer(uintptr_t h, int kind, int w, int height, int hx, int hy, uint8_t* data);
 extern void goEvent(uintptr_t h, int kind, char* msg);
+extern void goTrace(char* msg);
+
+// Diagnostic trace (written only when the Go side enabled it).
+static void srdp_trace(const char* fmt, ...)
+{
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	(void)vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	goTrace(buf);
+}
 
 typedef struct
 {
 	rdpClientContext common;
 	uintptr_t handle;
 	DispClientContext* disp;
+	uint8_t* buffer;  // framebuffer FreeRDP renders into (shared with Go)
+	int32_t* rects;   // dirty rectangles of the current frame (x, y, w, h)
+	size_t rectsCap;  // capacity in rectangles
+
+	// Input queue: events are sent by the session thread itself (see srdp_run).
+	CRITICAL_SECTION inputLock;
+	HANDLE inputEvent;
+	struct srdpInput* inputs;
+	size_t inputCount, inputCap;
 } srdpContext;
+
+enum { SRDP_IN_MOUSE, SRDP_IN_KEY, SRDP_IN_UNICODE, SRDP_IN_RESIZE };
+
+struct srdpInput
+{
+	int kind;
+	uint16_t flags;
+	uint16_t x, y;
+	uint32_t code; // scancode / unicode / width
+	uint32_t extra; // key: down | repeat << 1 ; resize: height
+};
+
+static void srdp_flush_input(srdpContext* c);
 
 typedef struct
 {
@@ -57,37 +97,71 @@ static BOOL srdp_begin_paint(rdpContext* context)
 	return TRUE;
 }
 
+// Called once per frame on FreeRDP's thread: only reports the changed
+// rectangles (the pixels are already in the shared buffer), so the frame
+// acknowledgement goes back to the server without delay.
 static BOOL srdp_end_paint(rdpContext* context)
 {
-	rdpGdi* gdi = context->gdi;
-	HGDI_WND hwnd = gdi->primary->hdc->hwnd;
+	srdpContext* c = (srdpContext*)context;
+	HGDI_WND hwnd = context->gdi->primary->hdc->hwnd;
 	if (!hwnd || hwnd->invalid->null)
 		return TRUE;
 
-	int32_t x = hwnd->invalid->x;
-	int32_t y = hwnd->invalid->y;
-	int32_t w = hwnd->invalid->w;
-	int32_t h = hwnd->invalid->h;
-	if (x < 0) { w += x; x = 0; }
-	if (y < 0) { h += y; y = 0; }
-	if (x + w > (int32_t)gdi->width) w = (int32_t)gdi->width - x;
-	if (y + h > (int32_t)gdi->height) h = (int32_t)gdi->height - y;
-	if (w <= 0 || h <= 0)
-		return TRUE;
-
-	uint8_t* origin = gdi->primary_buffer + (size_t)y * gdi->stride + (size_t)x * 4;
-	goFrame(handle_of(context), x, y, w, h, origin, (int)gdi->stride);
+	size_t n = hwnd->ninvalid > 0 ? (size_t)hwnd->ninvalid : 1;
+	if (n > c->rectsCap)
+	{
+		int32_t* r = realloc(c->rects, n * 4 * sizeof(int32_t));
+		if (!r)
+			return FALSE;
+		c->rects = r;
+		c->rectsCap = n;
+	}
+	if (hwnd->ninvalid > 0)
+	{
+		for (size_t i = 0; i < n; i++)
+		{
+			const GDI_RGN* rgn = &hwnd->cinvalid[i];
+			c->rects[4 * i] = rgn->x;
+			c->rects[4 * i + 1] = rgn->y;
+			c->rects[4 * i + 2] = rgn->w;
+			c->rects[4 * i + 3] = rgn->h;
+		}
+	}
+	else
+	{
+		c->rects[0] = hwnd->invalid->x;
+		c->rects[1] = hwnd->invalid->y;
+		c->rects[2] = hwnd->invalid->w;
+		c->rects[3] = hwnd->invalid->h;
+	}
+	goDirty(c->handle, c->rects, (int)n);
+	hwnd->ninvalid = 0;
 	return TRUE;
+}
+
+static uint8_t* srdp_alloc_buffer(UINT32 w, UINT32 h)
+{
+	return winpr_aligned_calloc(1, (size_t)w * h * 4, 16);
 }
 
 static BOOL srdp_desktop_resize(rdpContext* context)
 {
+	srdpContext* c = (srdpContext*)context;
 	rdpSettings* settings = context->settings;
 	UINT32 w = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
 	UINT32 h = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
-	if (!gdi_resize(context->gdi, w, h))
+	uint8_t* buffer = srdp_alloc_buffer(w, h);
+	if (!buffer)
 		return FALSE;
-	goDesktopSize(handle_of(context), (int)w, (int)h);
+	if (!gdi_resize_ex(context->gdi, w, h, w * 4, PIXEL_FORMAT_BGRA32, buffer, NULL))
+	{
+		winpr_aligned_free(buffer);
+		return FALSE;
+	}
+	// Go swaps the buffer under its lock; the old one is unused afterwards.
+	goDesktopBuffer(c->handle, (int)w, (int)h, (int)(w * 4), buffer);
+	winpr_aligned_free(c->buffer);
+	c->buffer = buffer;
 	return TRUE;
 }
 
@@ -192,12 +266,20 @@ static BOOL srdp_pre_connect(freerdp* instance)
 
 static BOOL srdp_post_connect(freerdp* instance)
 {
-	// BGRA is the format FreeRDP's SIMD decoders are optimised for; the
-	// conversion to the canvas' RGBA happens while copying (session.go).
-	if (!gdi_init(instance, PIXEL_FORMAT_BGRA32))
+	// FreeRDP renders into our buffer (as in Remote Desktop Manager). BGRA is
+	// the format its SIMD decoders are optimised for; the conversion to the
+	// canvas' RGBA happens when a viewer encodes the tiles (session.go).
+	rdpContext* context = instance->context;
+	srdpContext* c = (srdpContext*)context;
+	rdpSettings* settings = context->settings;
+	UINT32 w = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
+	UINT32 h = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
+	c->buffer = srdp_alloc_buffer(w, h);
+	if (!c->buffer)
+		return FALSE;
+	if (!gdi_init_ex(instance, PIXEL_FORMAT_BGRA32, w * 4, c->buffer, NULL))
 		return FALSE;
 
-	rdpContext* context = instance->context;
 	rdpPointer pointer = { 0 };
 	pointer.size = sizeof(srdpPointer);
 	pointer.New = srdp_pointer_new;
@@ -212,8 +294,7 @@ static BOOL srdp_post_connect(freerdp* instance)
 	context->update->EndPaint = srdp_end_paint;
 	context->update->DesktopResize = srdp_desktop_resize;
 
-	rdpGdi* gdi = context->gdi;
-	goDesktopSize(handle_of(context), (int)gdi->width, (int)gdi->height);
+	goDesktopBuffer(c->handle, (int)w, (int)h, (int)(w * 4), c->buffer);
 	goEvent(handle_of(context), SRDP_EVENT_CONNECTED, NULL);
 	return TRUE;
 }
@@ -224,7 +305,14 @@ static void srdp_post_disconnect(freerdp* instance)
 		return;
 	PubSub_UnsubscribeChannelConnected(instance->context->pubSub, srdp_on_channel_connected);
 	PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, srdp_on_channel_disconnected);
+	srdpContext* c = (srdpContext*)instance->context;
+	goDesktopBuffer(c->handle, 0, 0, 0, NULL); // detach before freeing
 	gdi_free(instance);
+	winpr_aligned_free(c->buffer);
+	c->buffer = NULL;
+	free(c->rects);
+	c->rects = NULL;
+	c->rectsCap = 0;
 }
 
 // Credentials always come from the command line: never prompt on stdin.
@@ -358,11 +446,14 @@ void* srdp_new(uintptr_t handle, int argc, char** argv, int* status)
 		*status = -1;
 		return NULL;
 	}
-	((srdpContext*)context)->handle = handle;
+	srdpContext* c = (srdpContext*)context;
+	c->handle = handle;
+	InitializeCriticalSectionAndSpinCount(&c->inputLock, 4000);
+	c->inputEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
 	*status = freerdp_client_settings_parse_command_line(context->settings, argc, argv, FALSE);
 	if (*status != 0)
 	{
-		freerdp_client_context_free(context);
+		srdp_free(context);
 		return NULL;
 	}
 	return context;
@@ -373,6 +464,12 @@ uint32_t srdp_run(void* ctx)
 	rdpContext* context = (rdpContext*)ctx;
 	freerdp* instance = context->instance;
 	uint32_t result = 0;
+
+#if defined(__APPLE__)
+	// Like RDM's high-priority session thread: decoding and frame
+	// acknowledgements are latency sensitive.
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
 
 	if (freerdp_client_start(context) != 0)
 		return FREERDP_ERROR_CONNECT_FAILED;
@@ -385,19 +482,29 @@ uint32_t srdp_run(void* ctx)
 		goto out;
 	}
 
+	srdpContext* c = (srdpContext*)context;
 	while (!freerdp_shall_disconnect_context(context))
 	{
 		HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
-		DWORD count = freerdp_get_event_handles(context, handles, ARRAYSIZE(handles));
+		handles[0] = c->inputEvent;
+		DWORD count = freerdp_get_event_handles(context, &handles[1], ARRAYSIZE(handles) - 1);
 		if (count == 0)
 			break;
-		if (WaitForMultipleObjects(count, handles, FALSE, 100) == WAIT_FAILED)
+		const DWORD w = WaitForMultipleObjects(count + 1, handles, FALSE, 100);
+		if (w == WAIT_FAILED)
 			break;
+		if (w != WAIT_TIMEOUT)
+			srdp_trace("c-wake %s", w == WAIT_OBJECT_0 ? "input" : "network");
+		srdp_flush_input(c);
+		const UINT64 t0 = winpr_GetTickCount64NS();
 		if (!freerdp_check_event_handles(context))
 		{
 			result = freerdp_get_last_error(context);
 			break;
 		}
+		const UINT64 dt = (winpr_GetTickCount64NS() - t0) / 1000000;
+		if (dt >= 20)
+			srdp_trace("c-check slow %llu ms", (unsigned long long)dt);
 	}
 	if (result == 0)
 		result = freerdp_get_last_error(context);
@@ -415,6 +522,10 @@ void srdp_stop(void* ctx)
 
 void srdp_free(void* ctx)
 {
+	srdpContext* c = (srdpContext*)ctx;
+	DeleteCriticalSection(&c->inputLock);
+	(void)CloseHandle(c->inputEvent);
+	free(c->inputs);
 	freerdp_client_context_free((rdpContext*)ctx);
 }
 
@@ -423,31 +534,48 @@ const char* srdp_error_string(uint32_t code)
 	return freerdp_get_last_error_string(code);
 }
 
-void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode)
+// ------------------------------------------------------------------ input
+//
+// Input must not be written from another thread: through the RD Gateway the
+// transport shares its TLS lock with the session thread's network reads, so a
+// foreign write waits until the next packet arrives from the server (up to
+// seconds when the session is idle). Like Remote Desktop Manager, events are
+// queued and sent by the session thread, woken up by inputEvent.
+
+static void srdp_enqueue(srdpContext* c, const struct srdpInput* in)
 {
-	rdpContext* context = (rdpContext*)ctx;
-	(void)freerdp_input_send_keyboard_event_ex(context->input, down ? TRUE : FALSE,
-	                                           repeat ? TRUE : FALSE, rdpScancode);
+	EnterCriticalSection(&c->inputLock);
+	struct srdpInput* last = c->inputCount ? &c->inputs[c->inputCount - 1] : NULL;
+	// Consecutive pointer moves: only the latest position matters.
+	if (last && in->kind == SRDP_IN_MOUSE && last->kind == SRDP_IN_MOUSE &&
+	    in->flags == PTR_FLAGS_MOVE && last->flags == PTR_FLAGS_MOVE)
+	{
+		*last = *in;
+	}
+	else
+	{
+		if (c->inputCount == c->inputCap)
+		{
+			size_t cap = c->inputCap ? c->inputCap * 2 : 64;
+			struct srdpInput* q = realloc(c->inputs, cap * sizeof(*q));
+			if (!q)
+			{
+				LeaveCriticalSection(&c->inputLock);
+				return;
+			}
+			c->inputs = q;
+			c->inputCap = cap;
+		}
+		c->inputs[c->inputCount++] = *in;
+	}
+	LeaveCriticalSection(&c->inputLock);
+	(void)SetEvent(c->inputEvent);
 }
 
-void srdp_unicode(void* ctx, int down, uint16_t code)
+static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height)
 {
-	rdpContext* context = (rdpContext*)ctx;
-	(void)freerdp_input_send_unicode_keyboard_event(context->input, down ? 0 : KBD_FLAGS_RELEASE,
-	                                                code);
-}
-
-void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y)
-{
-	rdpContext* context = (rdpContext*)ctx;
-	(void)freerdp_input_send_mouse_event(context->input, flags, x, y);
-}
-
-int srdp_resize(void* ctx, uint32_t width, uint32_t height)
-{
-	srdpContext* c = (srdpContext*)ctx;
 	if (!c->disp || !c->disp->SendMonitorLayout)
-		return -1;
+		return;
 	DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
 	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
 	layout.Width = width & ~1u; // must be even
@@ -455,7 +583,78 @@ int srdp_resize(void* ctx, uint32_t width, uint32_t height)
 	layout.Orientation = ORIENTATION_LANDSCAPE;
 	layout.DesktopScaleFactor = 100;
 	layout.DeviceScaleFactor = 100;
-	return c->disp->SendMonitorLayout(c->disp, 1, &layout) == CHANNEL_RC_OK ? 0 : -1;
+	(void)c->disp->SendMonitorLayout(c->disp, 1, &layout);
+}
+
+// Called on the session thread.
+static void srdp_flush_input(srdpContext* c)
+{
+	EnterCriticalSection(&c->inputLock);
+	struct srdpInput* batch = c->inputs;
+	size_t n = c->inputCount;
+	c->inputs = NULL;
+	c->inputCount = c->inputCap = 0;
+	(void)ResetEvent(c->inputEvent);
+	LeaveCriticalSection(&c->inputLock);
+
+	rdpInput* input = c->common.context.input;
+	for (size_t i = 0; i < n; i++)
+	{
+		const struct srdpInput* in = &batch[i];
+		switch (in->kind)
+		{
+			case SRDP_IN_MOUSE:
+			{
+				const BOOL ok = freerdp_input_send_mouse_event(input, in->flags, in->x, in->y);
+				srdp_trace("c-mouse x=%u y=%u ok=%d active=%d suspended=%d", in->x, in->y, ok,
+				           freerdp_is_active_state(c->common.context.instance->context),
+				           freerdp_settings_get_bool(c->common.context.settings, FreeRDP_SuspendInput));
+				break;
+			}
+			case SRDP_IN_KEY:
+				(void)freerdp_input_send_keyboard_event_ex(input, (in->extra & 1) ? TRUE : FALSE,
+				                                           (in->extra & 2) ? TRUE : FALSE, in->code);
+				break;
+			case SRDP_IN_UNICODE:
+				(void)freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code);
+				break;
+			case SRDP_IN_RESIZE:
+				srdp_send_resize(c, in->code, in->extra);
+				break;
+			default:
+				break;
+		}
+	}
+	free(batch);
+}
+
+void srdp_key(void* ctx, int down, int repeat, uint32_t rdpScancode)
+{
+	struct srdpInput in = { .kind = SRDP_IN_KEY, .code = rdpScancode,
+		                    .extra = (down ? 1u : 0u) | (repeat ? 2u : 0u) };
+	srdp_enqueue((srdpContext*)ctx, &in);
+}
+
+void srdp_unicode(void* ctx, int down, uint16_t code)
+{
+	struct srdpInput in = { .kind = SRDP_IN_UNICODE, .flags = down ? 0 : KBD_FLAGS_RELEASE, .code = code };
+	srdp_enqueue((srdpContext*)ctx, &in);
+}
+
+void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y)
+{
+	struct srdpInput in = { .kind = SRDP_IN_MOUSE, .flags = flags, .x = x, .y = y };
+	srdp_enqueue((srdpContext*)ctx, &in);
+}
+
+int srdp_resize(void* ctx, uint32_t width, uint32_t height)
+{
+	srdpContext* c = (srdpContext*)ctx;
+	if (!c->disp)
+		return -1;
+	struct srdpInput in = { .kind = SRDP_IN_RESIZE, .code = width, .extra = height };
+	srdp_enqueue(c, &in);
+	return 0;
 }
 
 int srdp_profile(void* ctx)

@@ -115,6 +115,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 	)
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
+	rdpembed.TraceDir = dataDir
 	a.viewers = map[string]*exec.Cmd{}
 	return a
 }

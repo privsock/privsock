@@ -3,7 +3,6 @@
 package rdpembed
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -102,17 +101,10 @@ func TestEmbeddedSessionAgainstSampleServer(t *testing.T) {
 			}
 			continue
 		}
-		rw := int(binary.LittleEndian.Uint16(data[5:]))
-		rh := int(binary.LittleEndian.Uint16(data[7:]))
-		if data[0] == msgFill && len(data) == 13 {
-			gotFrame = true
-			continue
-		}
-		if data[0] != msgRaw || len(data) != 9+rw*rh*4 {
-			t.Fatalf("malformed frame: len=%d w=%d h=%d", len(data), rw, rh)
-		}
-		if rw > 0 && rh > 0 {
-			gotFrame = true
+		for _, r := range parseBundle(t, data) {
+			if r.w > 0 && r.h > 0 {
+				gotFrame = true
+			}
 		}
 	}
 	if !gotSize || !gotConnected || !gotFrame {
@@ -169,13 +161,17 @@ func TestEmbeddedSessionConnectionFailure(t *testing.T) {
 
 func TestSessionProfile(t *testing.T) {
 	base := []string{"/v:gw.example", "/u:secureaccess /i a@b /s t /a srv /m", "/p:x",
-		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/sec:tls", "+fonts"}
+		"/gateway:g:gw.example,u:secureaccess@cyberark,p:cyberark,access-token:secureaccess,type:http", "/sec:tls", "+fonts", "/tls:enforce:1.2"}
 
-	// Default profile, aligned on Remote Desktop Manager.
-	p := sessionProfile(append(base, "/gfx:RFX,progressive"))
-	want := profGFX | profFontSmoothing
+	// Default profile = Remote Desktop Manager's: auto-detect effects, GFX, no H.264, no NLA.
+	p := sessionProfile(append(base, "/gfx:RFX,progressive", "+window-drag", "+menu-anims", "+aero"))
+	want := profGFX | profFontSmoothing | profWindowDrag | profMenuAnims | profComposition
 	if p != want {
-		t.Fatalf("profile = %08b, want %08b (GFX, fonts; no H.264, NLA, window drag, menu animations, composition)", p, want)
+		t.Fatalf("profile = %08b, want %08b", p, want)
+	}
+	// Light profile.
+	if p := sessionProfile(append(base, "/gfx:RFX,progressive")); p != profGFX|profFontSmoothing {
+		t.Fatalf("light profile = %08b", p)
 	}
 	// Optional H.264.
 	if p := sessionProfile(append(base, "/gfx:AVC444,AVC420,RFX,progressive")); p&(profH264|profAVC444) != profH264|profAVC444 {

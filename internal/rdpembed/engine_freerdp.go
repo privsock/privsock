@@ -55,6 +55,7 @@ func (e *freerdpEngine) unicode(code uint16) {
 
 func (e *freerdpEngine) mouse(flags, x, y uint16) {
 	e.with(func(ctx unsafe.Pointer) { C.srdp_mouse(ctx, C.uint16_t(flags), C.uint16_t(x), C.uint16_t(y)) })
+	tracef("mouse-sent x=%d y=%d", x, y)
 }
 
 func (e *freerdpEngine) resize(w, h int) error {
@@ -154,15 +155,25 @@ func session(h C.uintptr_t) *Session {
 	return cgo.Handle(h).Value().(*Session)
 }
 
-//export goFrame
-func goFrame(h C.uintptr_t, x, y, w, height C.int, data *C.uint8_t, stride C.int) {
-	n := int(stride)*(int(height)-1) + int(w)*4
-	session(h).frame(int(x), int(y), int(w), int(height), unsafe.Slice((*byte)(unsafe.Pointer(data)), n), int(stride))
+//export goTrace
+func goTrace(msg *C.char) {
+	tracef("%s", C.GoString(msg))
 }
 
-//export goDesktopSize
-func goDesktopSize(h C.uintptr_t, w, height C.int) {
-	session(h).desktopSize(int(w), int(height))
+//export goDirty
+func goDirty(h C.uintptr_t, rects *C.int32_t, count C.int) {
+	session(h).dirty(unsafe.Slice((*int32)(unsafe.Pointer(rects)), int(count)*4))
+}
+
+//export goDesktopBuffer
+func goDesktopBuffer(h C.uintptr_t, w, height, stride C.int, buffer *C.uint8_t) {
+	s := session(h)
+	if buffer == nil {
+		s.desktopBuffer(0, 0, 0, nil)
+		return
+	}
+	// The buffer is owned by the C side; Go only reads it, under pixMu.
+	s.desktopBuffer(int(w), int(height), int(stride), unsafe.Slice((*byte)(unsafe.Pointer(buffer)), int(stride)*int(height)))
 }
 
 //export goPointer

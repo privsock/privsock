@@ -206,18 +206,21 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		// As recommended by CyberArk: never connect to an unauthenticated server.
 		args = append(args, "/cert:deny")
 	}
-	// Session profile aligned on Remote Desktop Manager (which also embeds
-	// libfreerdp): graphics pipeline with RemoteFX progressive and no H.264,
-	// font smoothing, and the library defaults for the rest (no full window
-	// drag, no menu animations, no desktop composition). Selecting the codecs
-	// explicitly keeps FreeRDP from applying its "LAN" profile, which enables
-	// those effects and makes every window move a stream of full redraws.
+	// Session profile of Remote Desktop Manager (which also embeds libfreerdp,
+	// see Devolutions' DevolutionsRdp / RDPSession): network auto-detection
+	// with its visual effects, graphics pipeline with RemoteFX progressive and
+	// no H.264, TLS 1.2. The codecs are selected explicitly (/network:auto
+	// would turn H.264 back on), so the effects are listed explicitly too.
 	if s.RDPCodec == "h264" {
 		args = append(args, "/gfx:AVC444,AVC420,RFX,progressive")
 	} else {
 		args = append(args, "/gfx:RFX,progressive")
 	}
-	args = append(args, "+fonts", "+auto-reconnect")
+	args = append(args, "+fonts")
+	if !s.RDPLightProfile {
+		args = append(args, "+window-drag", "+menu-anims", "+aero")
+	}
+	args = append(args, "/tls:enforce:1.2", "+auto-reconnect")
 	extra, err := SplitArgs(s.FreeRDPExtraArgs)
 	if err != nil {
 		return nil, err

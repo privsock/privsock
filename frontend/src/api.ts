@@ -56,6 +56,7 @@ export interface Settings {
   rdpElevated: boolean;
   rdpCodec: 'rfx' | 'h264';
   rdpNla: boolean;
+  rdpLightProfile: boolean;
   sshMode: 'embedded' | 'external';
   sshEngine: 'openssh' | 'native';
   sshPath: string;

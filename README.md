@@ -60,17 +60,39 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
 - Clavier : les touches physiques sont envoyées en scancodes, donc la disposition (AZERTY…)
   est celle de la session Windows. Le bouton « Taper le presse-papiers » saisit un texte
   dans la session.
-- Profil de session aligné sur Remote Desktop Manager, qui embarque aussi libfreerdp (voir
-  la couche `DevolutionsRdp` du fork FreeRDP de Devolutions) :
-  - pipeline graphique avec RemoteFX progressif, **sans H.264** (option dans les paramètres) ;
-  - TLS seul vers le proxy SIA, sans NLA ;
-  - lissage des polices ;
-  - ni glissement de fenêtre plein contenu, ni animations de menus, ni composition.
-  `/network:auto` n'est plus utilisé : il appliquait le profil « LAN » de FreeRDP, qui active
-  ces effets, si bien que chaque déplacement de fenêtre devenait un flot d'images complètes.
+- Profil de session identique à celui de Remote Desktop Manager (moteur intégré **et** client
+  `sdl-freerdp` externe, qui reçoivent les mêmes arguments). Il est relevé dans le code de RDM :
+  couche `DevolutionsRdp` du fork FreeRDP de Devolutions, `RDPSession` et
+  `EmbeddedFreeRDPAPIView` décompilés, et valeurs par défaut d'une fiche RDP :
+  - pipeline graphique, RemoteFX progressif, **sans H.264** (option dans les paramètres) ;
+  - effets visuels du profil « détection automatique » (glissement plein contenu, animations,
+    composition), et un « profil allégé » en option pour les liaisons lentes ;
+  - lissage des polices, compression RDP 6.1 (défaut FreeRDP) ;
+  - TLS seul vers le proxy SIA (pas de NLA), TLS 1.2.
+- Réactivité à travers la passerelle SIA (mesurée : 67 ms entre le geste et l'affichage du
+  survol Windows, contre 50 ms pour RDM et plus d'une seconde auparavant) :
+  - **correctif FreeRDP** (`scripts/patches/freerdp-rdg-nonblocking-read.patch`, appliqué par
+    `build-freerdp.sh`). Via une RD Gateway, FreeRDP 3.32 attend le paquet suivant du serveur
+    quand la boucle de session interroge le réseau sans données, ce qui gèle la session 1 à 2 s
+    au repos. Le fork de Devolutions utilisé par RDM rend la main immédiatement. Le client
+    `sdl-freerdp` 3.32 de Homebrew présente le même défaut ;
+  - les saisies (souris, clavier, texte, redimensionnement) sont mises en file et envoyées par
+    le thread de session lui-même, réveillé immédiatement, comme dans RDM. Écrire depuis un
+    autre thread bloque derrière la lecture réseau de la passerelle ;
+  - trace de diagnostic : créer le fichier `rdp-trace.on` dans le dossier de données de
+    l'application. Les événements sont écrits dans `rdp-trace.log`.
+- Rendu, comme dans RDM :
+  - FreeRDP dessine directement dans un tampon partagé avec Go ;
+  - le rappel de fin d'image ne fait que transmettre la liste précise des rectangles modifiés
+    (environ 15 µs, contre 2 ms pour l'ancienne copie) : l'accusé de réception d'image repart
+    aussitôt vers le serveur, qui règle son débit dessus ;
+  - le thread de session tourne en priorité interactive sur macOS ;
+  - toutes les tuiles d'une image partent dans un seul message, dessiné d'un bloc au prochain
+    rafraîchissement de l'écran : une image n'apparaît jamais à moitié peinte.
 - Banc d'essai de l'affichage : `SIA_RDP_BENCH=1 "…/SIA Desktop Manager.app/Contents/MacOS/sia-desktop-manager"`
   ouvre une session synthétique et affiche dans la console le débit et la latence du rendu.
-  Mesure dans WKWebView : 60 images/s, latence p50 ≈ 6 ms, p95 ≤ 13 ms.
+  Mesure dans WKWebView : 60 images/s, latence ≈ 14 ms jusqu'à l'affichage (synchronisé sur
+  le rafraîchissement de l'écran).
 - Performances :
   - FreeRDP décode en BGRA, le format de ses chemins SIMD/NEON ;
   - H.264 (GFX AVC420/AVC444, optionnel) est décodé par OpenH264, compilé en statique ;
