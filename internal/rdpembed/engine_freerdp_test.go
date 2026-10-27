@@ -173,6 +173,10 @@ func TestSessionProfile(t *testing.T) {
 	if p := sessionProfile(append(base, "/gfx:RFX,progressive")); p != profGFX|profFontSmoothing {
 		t.Fatalf("light profile = %08b", p)
 	}
+	// Redirected folders (exchange folder, shared drives) are accepted by the parser.
+	if p := sessionProfile(append(base, "/drive:Transferts,"+t.TempDir(), "/drive:Mes_documents,"+t.TempDir())); p < 0 {
+		t.Fatal("drive redirection rejected")
+	}
 	// Optional H.264.
 	if p := sessionProfile(append(base, "/gfx:AVC444,AVC420,RFX,progressive")); p&(profH264|profAVC444) != profH264|profAVC444 {
 		t.Fatalf("h264 profile = %08b", p)

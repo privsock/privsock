@@ -40,6 +40,7 @@ type App struct {
 	procs   *launch.Processes
 	ssh     *sshterm.Manager
 	rdp     *rdpembed.Manager
+	fx      fileTabs // SFTP tabs and their transfers
 
 	benchURL string
 
@@ -117,6 +118,8 @@ func NewApp(st *store.Store, dataDir string) *App {
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
 	rdpembed.TraceDir = dataDir
 	a.viewers = map[string]*exec.Cmd{}
+	a.fx.tabs = map[string]*sftpTab{}
+	a.fx.jobs = map[string]*transferJob{}
 	return a
 }
 
@@ -140,6 +143,7 @@ func (a *App) shutdown(context.Context) {
 	a.mu.Unlock()
 	a.ssh.CloseAll()
 	a.closeAllRDP()
+	a.closeAllSFTP()
 	launch.CleanupTempFiles()
 }
 
@@ -228,6 +232,11 @@ func (a *App) BrowseFile(title string) (string, error) {
 	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: title})
 }
 
+// BrowseFolder lets the user pick a folder ("" when canceled).
+func (a *App) BrowseFolder(title string) (string, error) {
+	return wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{Title: title, CanCreateDirectories: true})
+}
+
 // ---------------------------------------------------------------- authentication
 
 func (a *App) newFlow() *pam.Flow {
@@ -311,6 +320,7 @@ func (a *App) Logout() {
 	a.AuthCancel()
 	a.ssh.CloseAll()
 	a.closeAllRDP()
+	a.closeAllSFTP()
 	a.mu.Lock()
 	a.client = nil
 	a.assets = nil
@@ -519,6 +529,10 @@ func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, emb
 	}
 	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
 	var cleanup func()
+	if s.RDPDropFolder {
+		// Redirected as \\tsclient\Transferts (only existing folders are shared).
+		_ = os.MkdirAll(s.DropDir(), 0o755)
+	}
 
 	if s.RDPMode == "rdpfile" {
 		vaultedID := ""
@@ -624,7 +638,7 @@ func (a *App) SaveMFASSHKey() (string, error) {
 		return "", err
 	}
 	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title: "Enregistrer la clé SSH MFA caching", DefaultFilename: "sia_mfa_caching_key",
+		Title: "Enregistrer la clé SSH MFA caching", DefaultFilename: "pam_mfa_caching_key",
 	})
 	if err != nil || path == "" {
 		return "", err

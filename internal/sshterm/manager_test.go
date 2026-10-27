@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -36,14 +38,36 @@ func (r *recorder) output() string {
 	return r.data.String()
 }
 
+// gatewayStyleAuth makes the server authenticate like the PAM gateway.
+var gatewayStyleAuth bool
+
+// fakeSubsystem, when set, is sent instead of running an SFTP server.
+var fakeSubsystem []byte
+
 // startServer runs an SSH server that accepts only clientKey and the expected
 // PAM user, and echoes the shell input back.
 func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string {
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, _ := ssh.NewSignerFromKey(hostPriv)
+	var offered sync.Map // session ID → valid key offered (gateway-style auth)
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if meta.User() == wantUser && string(key.Marshal()) == string(clientKey.Marshal()) {
+				if gatewayStyleAuth {
+					// Like the PAM gateway: the key is refused, the
+					// keyboard-interactive round that follows succeeds.
+					offered.Store(string(meta.SessionID()), true)
+					return nil, ssh.ErrNoAuth
+				}
+				return nil, nil
+			}
+			return nil, ssh.ErrNoAuth
+		},
+		KeyboardInteractiveCallback: func(meta ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			if _, ok := offered.Load(string(meta.SessionID())); ok && gatewayStyleAuth {
+				if _, err := challenge("", "", nil, nil); err != nil {
+					return nil, err
+				}
 				return nil, nil
 			}
 			return nil, ssh.ErrNoAuth
@@ -71,6 +95,21 @@ func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string 
 					ch, creqs, _ := nc.Accept()
 					go func() {
 						for req := range creqs {
+							if req.Type == "subsystem" && len(req.Payload) > 4 && string(req.Payload[4:]) == "sftp" {
+								req.Reply(true, nil)
+								if fakeSubsystem != nil {
+									// A gateway answering something else than SFTP (or nothing).
+									ch.Write(fakeSubsystem)
+									continue
+								}
+								if server, err := sftp.NewServer(ch); err == nil {
+									go func() {
+										_ = server.Serve()
+										ch.Close()
+									}()
+								}
+								continue
+							}
 							req.Reply(req.Type == "pty-req" || req.Type == "shell" || req.Type == "window-change", nil)
 							if req.Type == "shell" {
 								ch.Write([]byte("welcome\r\n"))
@@ -191,4 +230,108 @@ func testEmbeddedSession(t *testing.T, engine string) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("failed session not reported")
 	}
+}
+
+func TestSFTPNative(t *testing.T) { testSFTP(t, EngineNative) }
+
+// Requires the system OpenSSH client: the protocol goes through "ssh -s ... sftp".
+func TestSFTPOpenSSH(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	testSFTP(t, EngineOpenSSH)
+}
+
+func testSFTP(t *testing.T, engine string) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(block)
+	sshPub, _ := ssh.NewPublicKey(pub)
+	user := "john@example.cloud.1#acme@ec2-user@10.0.0.1"
+	host, portStr, _ := net.SplitHostPort(startServer(t, sshPub, user))
+	port, _ := strconv.Atoi(portStr)
+	dir := filepath.Join(t.TempDir(), "App Support")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(dir, &recorder{closed: make(chan string, 1)})
+
+	s, err := m.OpenSFTP(Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: keyPEM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.ToSlash(filepath.Join(t.TempDir(), "hello.txt"))
+	f, err := s.Create(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("hello sftp")); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if got, err := os.ReadFile(target); err != nil || string(got) != "hello sftp" {
+		t.Fatalf("remote file = %q, %v", got, err)
+	}
+	s.Close()
+
+	if _, err := m.OpenSFTP(Params{Engine: engine, Host: host, Port: port, User: "nobody", PrivateKey: keyPEM}); err == nil {
+		t.Fatal("expected authentication failure")
+	} else if engine == EngineOpenSSH && !strings.Contains(err.Error(), "Permission denied") {
+		t.Fatalf("ssh error not reported: %v", err)
+	}
+}
+
+// A gateway that accepts the subsystem but does not speak SFTP must produce an
+// explicit error, not an endless wait.
+func TestSFTPOpenSSHNotSFTP(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	defer func(d time.Duration) { sftpOpenTimeout = d; fakeSubsystem = nil }(sftpOpenTimeout)
+	sftpOpenTimeout = 2 * time.Second
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, _ := ssh.MarshalPrivateKey(priv, "")
+	keyPEM := pem.EncodeToMemory(block)
+	sshPub, _ := ssh.NewPublicKey(pub)
+	host, portStr, _ := net.SplitHostPort(startServer(t, sshPub, "u"))
+	port, _ := strconv.Atoi(portStr)
+	dir := t.TempDir()
+	m := NewManager(dir, &recorder{closed: make(chan string, 1)})
+
+	for _, reply := range [][]byte{[]byte("Welcome to the gateway\r\n"), {}} {
+		fakeSubsystem = reply
+		start := time.Now()
+		_, err := m.OpenSFTP(Params{Engine: EngineOpenSSH, Host: host, Port: port, User: "u", PrivateKey: keyPEM})
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("took %s", time.Since(start))
+		}
+		if len(reply) > 0 && !strings.Contains(err.Error(), "Welcome to the gateway") {
+			t.Fatalf("server reply not reported: %v", err)
+		}
+		t.Logf("%q → %v", reply, err)
+	}
+	if log, err := os.ReadFile(filepath.Join(dir, "sftp.log")); err != nil || !strings.Contains(string(log), "ÉCHEC") {
+		t.Fatalf("sftp.log: %v %q", err, log)
+	}
+}
+
+// The gateway refuses the key alone and completes the authentication with a
+// keyboard-interactive round: SFTP and the native engine must follow it.
+func TestGatewayStyleAuth(t *testing.T) {
+	gatewayStyleAuth = true
+	defer func() { gatewayStyleAuth = false }()
+	t.Run("sftp-native", func(t *testing.T) { testSFTP(t, EngineNative) })
+	t.Run("terminal-native", func(t *testing.T) { testEmbeddedSession(t, EngineNative) })
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	t.Run("sftp-openssh", func(t *testing.T) { testSFTP(t, EngineOpenSSH) })
+	t.Run("terminal-openssh", func(t *testing.T) { testEmbeddedSession(t, EngineOpenSSH) })
 }

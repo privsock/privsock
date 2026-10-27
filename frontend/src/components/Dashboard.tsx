@@ -2,6 +2,7 @@ import {
   Clock,
   Copy,
   Folder,
+  FolderSync,
   Link2,
   Monitor,
   Pencil,
@@ -23,9 +24,10 @@ interface Props {
   selectedConn: Connection | null;
   selectedFolder: FolderNode | null;
   sessions: ExternalSession[];
-  sshTabs: { kind: 'ssh' | 'rdp'; tabId: string; connectionId: string; title: string; status: string; detached?: boolean }[];
+  sshTabs: { kind: 'ssh' | 'rdp' | 'sftp'; tabId: string; connectionId: string; title: string; status: string; detached?: boolean }[];
   connecting: Set<string>;
   onConnect: (c: Connection) => void;
+  onSftp: (c: Connection) => void;
   onSelect: (id: string) => void;
   onToggleFavorite: (c: Connection) => void;
   onEdit: (c: Connection) => void;
@@ -88,12 +90,14 @@ export default function Dashboard(p: Props) {
           <div key={t.tabId} className="session-row" onDoubleClick={() => p.onFocusTab(t.tabId)}>
             {t.kind === 'rdp' ? (
               <span className="proto-icon proto-rdp small"><Monitor size={12} /></span>
+            ) : t.kind === 'sftp' ? (
+              <span className="proto-icon proto-ssh small"><FolderSync size={12} /></span>
             ) : (
               <span className="proto-icon proto-ssh small"><SquareTerminal size={12} /></span>
             )}
             <span className="session-name">{t.title}</span>
             <span className={`badge status-${t.status}`}>{statusLabel(t.status)}</span>
-            <span className="muted">{t.kind === 'rdp' ? (t.detached ? 'Bureau à distance (fenêtre détachée)' : 'Bureau à distance intégré') : 'Terminal intégré'}</span>
+            <span className="muted">{t.kind === 'rdp' ? (t.detached ? 'Bureau à distance (fenêtre détachée)' : 'Bureau à distance intégré') : t.kind === 'sftp' ? 'Transfert de fichiers' : 'Terminal intégré'}</span>
             <button className="btn small ghost" onClick={() => p.onFocusTab(t.tabId)}>Afficher</button>
             <button className="icon-btn small" title="Fermer" onClick={() => p.onCloseTab(t.tabId)}><X size={14} /></button>
           </div>
@@ -134,6 +138,11 @@ export default function Dashboard(p: Props) {
           <button className="btn primary large" disabled={busy} onClick={() => p.onConnect(c)}>
             <Play size={17} /> {busy ? 'Connexion…' : 'Ouvrir la session'}
           </button>
+          {c.protocol === 'ssh' && (
+            <button className="btn" onClick={() => p.onSftp(c)}>
+              <FolderSync size={15} /> Transfert de fichiers
+            </button>
+          )}
           <button className="btn" onClick={() => p.onInfo(c)}>
             <Link2 size={15} /> Chaîne de connexion PAM
           </button>

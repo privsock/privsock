@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
+import { FolderDown, Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
+import { isFileDrag, useFileDrop } from '../filedrop';
 import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, scancodes, wheelFlags } from './keymap';
 
 export type RdpState = 'connecting' | 'connected' | 'closed';
@@ -19,6 +20,8 @@ interface Props {
   onReconnect?: () => void;
   /** Display statistics every 3 s (benchmark mode). */
   onStats?: (report: string) => void;
+  /** Files dropped from the system on the session. */
+  onFiles?: (paths: string[]) => void;
 }
 
 /**
@@ -38,7 +41,7 @@ function cursorStyle(png: string, x: number, y: number, dpr: number): string {
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -51,6 +54,11 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   const [message, setMessage] = useState('');
   const [streamLost, setStreamLost] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  useFileDrop(`rdp:${url}`, onFiles && ((paths) => {
+    setDragOver(false);
+    onFiles(paths);
+  }));
   const callbacks = useRef({ onState, onInfo, onStats });
   callbacks.current = { onState, onInfo, onStats };
 
@@ -270,7 +278,21 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   };
 
   return (
-    <div className="rdp-view" ref={container}>
+    <div
+      className="rdp-view"
+      ref={container}
+      data-drop={onFiles ? `rdp:${url}` : undefined}
+      onDragOver={(e) => onFiles && isFileDrag(e) && setDragOver(true)}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragOver(false)}
+      onDrop={() => setDragOver(false)}
+    >
+      {dragOver && (
+        <div className="drop-overlay">
+          <FolderDown size={30} />
+          <strong>Déposer pour copier dans la session</strong>
+          <span>Les fichiers seront disponibles dans <code>\\tsclient\Transferts</code></span>
+        </div>
+      )}
       <canvas
         ref={canvas}
         className="rdp-canvas"

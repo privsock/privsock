@@ -26,6 +26,10 @@ export function BrowseFile(arg1) {
   return window['go']['main']['App']['BrowseFile'](arg1);
 }
 
+export function BrowseFolder(arg1) {
+  return window['go']['main']['App']['BrowseFolder'](arg1);
+}
+
 export function Connect(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['Connect'](arg1, arg2, arg3, arg4);
 }
@@ -36,6 +40,34 @@ export function DeleteEntry(arg1) {
 
 export function DetectFreeRDP(arg1) {
   return window['go']['main']['App']['DetectFreeRDP'](arg1);
+}
+
+export function FilesCancel(arg1) {
+  return window['go']['main']['App']['FilesCancel'](arg1);
+}
+
+export function FilesDelete(arg1, arg2, arg3) {
+  return window['go']['main']['App']['FilesDelete'](arg1, arg2, arg3);
+}
+
+export function FilesList(arg1, arg2, arg3) {
+  return window['go']['main']['App']['FilesList'](arg1, arg2, arg3);
+}
+
+export function FilesMkdir(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['FilesMkdir'](arg1, arg2, arg3, arg4);
+}
+
+export function FilesOpenLocal(arg1) {
+  return window['go']['main']['App']['FilesOpenLocal'](arg1);
+}
+
+export function FilesRename(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['FilesRename'](arg1, arg2, arg3, arg4);
+}
+
+export function FilesTransfer(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['FilesTransfer'](arg1, arg2, arg3, arg4);
 }
 
 export function GetConnectionInfo(arg1) {
@@ -74,6 +106,10 @@ export function Logout() {
   return window['go']['main']['App']['Logout']();
 }
 
+export function OpenDropFolder() {
+  return window['go']['main']['App']['OpenDropFolder']();
+}
+
 export function RDPAttach(arg1) {
   return window['go']['main']['App']['RDPAttach'](arg1);
 }
@@ -86,8 +122,20 @@ export function RDPDetach(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RDPDetach'](arg1, arg2, arg3, arg4);
 }
 
+export function RDPDropFiles(arg1) {
+  return window['go']['main']['App']['RDPDropFiles'](arg1);
+}
+
 export function RDPViewerURL(arg1) {
   return window['go']['main']['App']['RDPViewerURL'](arg1);
+}
+
+export function SFTPClose(arg1) {
+  return window['go']['main']['App']['SFTPClose'](arg1);
+}
+
+export function SFTPOpen(arg1, arg2) {
+  return window['go']['main']['App']['SFTPOpen'](arg1, arg2);
 }
 
 export function SSHClose(arg1) {

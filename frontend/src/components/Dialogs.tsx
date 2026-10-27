@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, X } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, X } from 'lucide-react';
 import { api, Connection, ConnectionInfo, Entry, errorMessage, Settings } from '../api';
 import { useToast } from './Toasts';
 
@@ -398,6 +398,41 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <input type="checkbox" checked={s.rdpNoHiDpi} onChange={(e) => set('rdpNoHiDpi', e.target.checked)} /> Session intégrée en résolution logique
                 (moins de pixels à transférer, mais rendu flou sur écran HiDPI)
               </label>
+
+              <h4>Lecteurs et fichiers</h4>
+              <label className="check">
+                <input type="checkbox" checked={s.rdpDropFolder} onChange={(e) => set('rdpDropFolder', e.target.checked)} /> Dossier d'échange : les fichiers
+                glissés sur une session y sont copiés, visible dans Windows sous <code>\\tsclient\Transferts</code>
+              </label>
+              {s.rdpDropFolder && (
+                <div className="drive-row">
+                  <input value={s.rdpDropDir} onChange={(e) => set('rdpDropDir', e.target.value)} placeholder="~/PAM Transferts (par défaut)" spellCheck={false} />
+                  <button className="btn small" onClick={async () => { const p = await api.browseFolder("Dossier d'échange"); if (p) set('rdpDropDir', p); }}>
+                    <FolderOpen size={14} /> Parcourir
+                  </button>
+                </div>
+              )}
+              <p className="hint">Dossiers locaux partagés avec les sessions (accessibles dans Windows sous <code>\\tsclient\&lt;nom&gt;</code>) :</p>
+              {(s.rdpDrives || []).map((d, i) => (
+                <div className="drive-row" key={i}>
+                  <input className="drive-name" value={d.name} placeholder="Nom" onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} spellCheck={false} />
+                  <input value={d.path} placeholder="Chemin du dossier" onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} spellCheck={false} />
+                  <button className="icon-btn small" title="Retirer" onClick={() => set('rdpDrives', (s.rdpDrives || []).filter((_, j) => j !== i))}>
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
+              <button
+                className="btn small"
+                onClick={async () => {
+                  const p = await api.browseFolder('Dossier à partager avec les sessions RDP');
+                  if (!p) return;
+                  const name = p.split(/[\\/]/).filter(Boolean).pop() || 'Dossier';
+                  set('rdpDrives', [...(s.rdpDrives || []), { name, path: p }]);
+                }}
+              >
+                <FolderPlus size={14} /> Ajouter un dossier partagé
+              </button>
 
               <h4>Affichage</h4>
               <label className="check">

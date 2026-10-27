@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -118,5 +119,36 @@ func TestBuildFreeRDPArgsHiDPI(t *testing.T) {
 	argv, _ = BuildFreeRDPArgs(s, t2)
 	if args := strings.Join(argv, " "); strings.Contains(args, "/scale") {
 		t.Errorf("unexpected scaling at 100%%: %s", args)
+	}
+}
+
+func TestRedirectedDrives(t *testing.T) {
+	drop, docs := t.TempDir(), t.TempDir()
+	s := store.DefaultSettings()
+	s.RDPDropDir = drop
+	s.RDPDrives = []store.Drive{
+		{Name: "Mes documents", Path: docs},
+		{Name: "transferts", Path: docs},                 // duplicate name
+		{Name: "Absent", Path: filepath.Join(docs, "x")}, // missing folder
+		{Name: "Virgule", Path: docs + ",x"},
+	}
+	argv, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drives []string
+	for _, a := range argv {
+		if strings.HasPrefix(a, "/drive:") {
+			drives = append(drives, a)
+		}
+	}
+	want := []string{"/drive:Transferts," + drop, "/drive:Mes_documents," + docs}
+	if !reflect.DeepEqual(drives, want) {
+		t.Fatalf("drives = %q, want %q", drives, want)
+	}
+	s.RDPDropFolder = false
+	s.RDPDrives = nil
+	if got := RedirectedDrives(s); len(got) != 0 {
+		t.Fatalf("no drive expected, got %v", got)
 	}
 }

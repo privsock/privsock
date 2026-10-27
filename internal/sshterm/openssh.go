@@ -41,7 +41,7 @@ func (s *opensshSession) close() {
 
 // writeKey stages the key in a private temp file: OpenSSH needs a path for -i.
 func writeKey(key []byte) (string, error) {
-	f, err := os.CreateTemp("", "sia_ssh_key_*")
+	f, err := os.CreateTemp("", "pam_ssh_key_*")
 	if err != nil {
 		return "", err
 	}
@@ -55,8 +55,8 @@ func writeKey(key []byte) (string, error) {
 	return path, nil
 }
 
-// OpenSSHArgs builds the ssh command line used for embedded sessions.
-func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
+// commonOpenSSHArgs are the options shared by terminal and SFTP sessions.
+func commonOpenSSHArgs(keyPath, knownHosts string, port int) []string {
 	return []string{
 		"-i", keyPath,
 		"-o", "IdentitiesOnly=yes",
@@ -66,9 +66,12 @@ func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ServerAliveInterval=30",
 		"-p", strconv.Itoa(port),
-		"-t",
-		user + "@" + host,
 	}
+}
+
+// OpenSSHArgs builds the ssh command line used for embedded sessions.
+func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
+	return append(commonOpenSSHArgs(keyPath, knownHosts, port), "-t", user+"@"+host)
 }
 
 func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {

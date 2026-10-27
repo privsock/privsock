@@ -2,6 +2,7 @@ import { MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMe
 import {
   Clock,
   Copy,
+  FolderSync,
   KeyRound,
   LayoutDashboard,
   Link2,
@@ -37,16 +38,18 @@ import Login from './components/Login';
 import NavTree from './components/NavTree';
 import Dashboard from './components/Dashboard';
 import TerminalTab from './components/TerminalTab';
+import SftpTab from './sftp/SftpTab';
 import RdpTab from './rdp/RdpTab';
 import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
 import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog, SettingsDialog } from './components/Dialogs';
 import { useToast } from './components/Toasts';
+import { useAsk } from './components/Ask';
 import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './tree';
 
 interface SessionTab {
-  kind: 'ssh' | 'rdp';
+  kind: 'ssh' | 'rdp' | 'sftp';
   tabId: string;
   connectionId: string;
   title: string;
@@ -77,6 +80,7 @@ const emptyEntry = (folder = ''): Entry => ({
 
 export default function App() {
   const toast = useToast();
+  const ask = useAsk();
   const [state, setState] = useState<AppState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -235,6 +239,14 @@ export default function App() {
     [toast],
   );
 
+  // File transfer tab (SFTP through the gateway) for an SSH connection.
+  const openSftp = (c: Connection) => {
+    if (c.protocol !== 'ssh') return;
+    const tabId = `sftp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setTabs((t) => [...t, { kind: 'sftp', tabId, connectionId: c.id, title: c.name, status: 'connecting' }]);
+    setActiveTab(tabId);
+  };
+
   const toggleFavorite = async (c: Connection) => {
     const fav = await api.toggleFavorite(c.id);
     setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, favorite: fav } : x)));
@@ -253,7 +265,7 @@ export default function App() {
 
   const deleteEntry = async (c: Connection) => {
     if (c.source !== 'local') return;
-    if (!window.confirm(`Supprimer l'entrée « ${c.name} » ?`)) return;
+    if (!(await ask.confirm({ title: 'Supprimer l’entrée', message: `Supprimer l'entrée « ${c.name} » ?`, confirmLabel: 'Supprimer', danger: true }))) return;
     await api.deleteEntry(c.id);
     setConnections((list) => list.filter((x) => x.id !== c.id));
     if (selectedId === c.id) setSelectedId(null);
@@ -316,6 +328,7 @@ export default function App() {
       y: e.clientY,
       items: [
         { label: 'Ouvrir la session', icon: <Play size={15} />, onClick: () => connect(c), shortcut: '↵' },
+        ...(c.protocol === 'ssh' ? [{ label: 'Transfert de fichiers (SFTP)', icon: <FolderSync size={15} />, onClick: () => openSftp(c) }] : []),
         { separator: true, label: '' },
         { label: c.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris', icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
         { label: "Copier l'adresse", icon: <Copy size={15} />, onClick: () => api.copy(c.address) },
@@ -398,6 +411,7 @@ export default function App() {
         <div className="ribbon-groups">
           <div className="ribbon-group">
             <RibbonButton icon={<Play size={20} />} label="Ouvrir" primary disabled={!selectedConn || connecting.has(selectedConn.id)} onClick={() => selectedConn && connect(selectedConn)} />
+            <RibbonButton icon={<FolderSync size={20} />} label="SFTP" disabled={selectedConn?.protocol !== 'ssh'} onClick={() => selectedConn && openSftp(selectedConn)} />
             <RibbonButton icon={<RefreshCw size={20} className={loading ? 'spin' : ''} />} label="Actualiser" onClick={() => loadConnections(true)} />
           </div>
           <div className="ribbon-group">
@@ -471,7 +485,7 @@ export default function App() {
                 onAuxClick={(e) => e.button === 1 && closeTab(t.tabId)}
               >
                 <span className={`tab-dot status-${t.status}`} />
-                {t.kind === 'rdp' ? <Monitor size={14} /> : <SquareTerminal size={14} />}
+                {t.kind === 'rdp' ? <Monitor size={14} /> : t.kind === 'sftp' ? <FolderSync size={14} /> : <SquareTerminal size={14} />}
                 <span className="tab-title">{t.title}</span>
                 <button
                   className="tab-close"
@@ -496,6 +510,7 @@ export default function App() {
                 sshTabs={tabs}
                 connecting={connecting}
                 onConnect={connect}
+                onSftp={openSftp}
                 onSelect={(id) => setSelectedId(id)}
                 onToggleFavorite={toggleFavorite}
                 onEdit={editEntry}
@@ -535,6 +550,9 @@ export default function App() {
                   connect(c, t.tabId);
                 }}
               />
+            ))}
+            {tabs.filter((t) => t.kind === 'sftp').map((t) => (
+              <SftpTab key={t.tabId} tabId={t.tabId} connectionId={t.connectionId} title={t.title} active={activeTab === t.tabId} onStatus={setTabStatus} />
             ))}
             {tabs.filter((t) => t.kind === 'ssh').map((t) => (
               <TerminalTab

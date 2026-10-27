@@ -1,6 +1,7 @@
-import { useRef } from 'react';
-import { ClipboardType, ExternalLink, Keyboard, MonitorUp, Power } from 'lucide-react';
-import { api } from '../api';
+import { useCallback, useRef } from 'react';
+import { ClipboardType, ExternalLink, FolderOpen, Keyboard, MonitorUp, Power } from 'lucide-react';
+import { api, errorMessage } from '../api';
+import { useToast } from '../components/Toasts';
 import RdpView, { RdpState, RdpViewHandle } from './RdpView';
 
 interface ToolbarProps {
@@ -8,6 +9,23 @@ interface ToolbarProps {
   status: string;
   view: React.RefObject<RdpViewHandle | null>;
   children?: React.ReactNode;
+}
+
+/**
+ * Copies files dropped on a session into the exchange folder, redirected in
+ * the session as \\tsclient\Transferts.
+ */
+export function useDropToSession() {
+  const toast = useToast();
+  return useCallback(
+    (paths: string[]) => {
+      api
+        .rdpDropFiles(paths)
+        .then((r) => toast('success', `${r.count} élément(s) copié(s) dans la session`, `Disponible(s) dans ${r.share} (${r.dir})`))
+        .catch((e) => toast('error', 'Copie vers la session impossible', errorMessage(e)));
+    },
+    [toast],
+  );
 }
 
 /** Actions shared by the tab and the detached window. */
@@ -27,6 +45,9 @@ export function RdpToolbar({ title, status, view, children }: ToolbarProps) {
       </button>
       <button className="btn small ghost" title="Saisir le texte du presse-papiers dans la session" onClick={typeClipboard} disabled={status !== 'connected'}>
         <ClipboardType size={14} /> Taper le presse-papiers
+      </button>
+      <button className="btn small ghost" title="Ouvrir le dossier d'échange (\\tsclient\Transferts dans la session)" onClick={() => api.openDropFolder()}>
+        <FolderOpen size={14} /> Dossier d'échange
       </button>
       {children}
     </div>
@@ -50,6 +71,7 @@ interface Props {
 
 export default function RdpTab(p: Props) {
   const view = useRef<RdpViewHandle | null>(null);
+  const dropFiles = useDropToSession();
   return (
     <div className="rdp-tab" style={{ display: p.active ? 'flex' : 'none' }}>
       <RdpToolbar title={p.title} status={p.status} view={view}>
@@ -84,6 +106,7 @@ export default function RdpTab(p: Props) {
           onState={(s, m) => p.onStatus(p.tabId, s, m)}
           onInfo={p.onInfo}
           onReconnect={p.onReconnect}
+          onFiles={dropFiles}
         />
       )}
     </div>

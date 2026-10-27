@@ -41,8 +41,11 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 24, G: 26, B: 31, A: 1},
-		OnStartup:        app.startup,
-		OnShutdown:       app.shutdown,
+		// Files dropped from the system (RDP exchange folder, SFTP upload).
+		// The web view keeps its own drag and drop for the panes.
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
+		OnStartup:   app.startup,
+		OnShutdown:  app.shutdown,
 		Bind: []interface{}{
 			app,
 			viewer,
@@ -75,6 +78,7 @@ func runViewer(app *App, viewer *Viewer) {
 		MinHeight:        320,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: &options.RGBA{R: 20, G: 22, B: 27, A: 1},
+		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
 		OnStartup:        app.startup,
 		Bind:             []interface{}{app, viewer},
 	})

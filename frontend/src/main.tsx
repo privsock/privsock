@@ -3,6 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 import App from './App';
 import { ToastProvider } from './components/Toasts';
+import { AskProvider } from './components/Ask';
 import ViewerRoot from './rdp/ViewerRoot';
 import { api } from './api';
 
@@ -15,6 +16,8 @@ api
   .then((info) => {
     root.render(
       // No StrictMode: its double effects would open every session twice in dev.
-      <ToastProvider>{info?.url ? <ViewerRoot info={info} /> : <App />}</ToastProvider>,
+      <ToastProvider>
+        <AskProvider>{info?.url ? <ViewerRoot info={info} /> : <App />}</AskProvider>
+      </ToastProvider>,
     );
   });

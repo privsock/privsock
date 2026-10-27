@@ -58,6 +58,9 @@ export interface Settings {
   rdpNla: boolean;
   rdpLightProfile: boolean;
   rdpNoHiDpi: boolean;
+  rdpDropFolder: boolean;
+  rdpDropDir: string;
+  rdpDrives: Drive[] | null;
   sshMode: 'embedded' | 'external';
   sshEngine: 'openssh' | 'native';
   sshPath: string;
@@ -146,6 +149,48 @@ export interface ConnectionInfo {
   command: string;
 }
 
+export interface Drive {
+  name: string;
+  path: string;
+}
+
+export type FileSide = 'local' | 'remote';
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  link: boolean;
+  size: number;
+  mode: string;
+  modTime: number;
+}
+
+export interface Listing {
+  path: string;
+  parent: string;
+  entries: FileEntry[] | null;
+}
+
+export interface Transfer {
+  id: string;
+  tabId: string;
+  direction: 'upload' | 'download';
+  label: string;
+  destDir: string;
+  done: number;
+  total: number;
+  current: string;
+  state: 'queued' | 'running' | 'done' | 'error' | 'canceled';
+  error?: string;
+}
+
+export interface DropResult {
+  count: number;
+  dir: string;
+  share: string;
+}
+
 const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
 
 export const api = {
@@ -182,6 +227,20 @@ export const api = {
   sshWrite: (tab: string, data: string) => Go.SSHWrite(tab, data),
   sshResize: (tab: string, cols: number, rows: number) => Go.SSHResize(tab, cols, rows),
   sshClose: (tab: string) => Go.SSHClose(tab),
+
+  sftpOpen: (tab: string, conn: string) => cast<{ localHome: string; remoteHome: string }>(Go.SFTPOpen(tab, conn)),
+  sftpClose: (tab: string) => Go.SFTPClose(tab),
+  filesList: (tab: string, side: FileSide, dir: string) => cast<Listing>(Go.FilesList(tab, side, dir)),
+  filesMkdir: (tab: string, side: FileSide, dir: string, name: string) => Go.FilesMkdir(tab, side, dir, name),
+  filesRename: (tab: string, side: FileSide, path: string, name: string) => Go.FilesRename(tab, side, path, name),
+  filesDelete: (tab: string, side: FileSide, paths: string[]) => Go.FilesDelete(tab, side, paths),
+  filesOpenLocal: (path: string) => Go.FilesOpenLocal(path),
+  filesTransfer: (tab: string, direction: 'upload' | 'download', sources: string[], destDir: string) =>
+    cast<Transfer>(Go.FilesTransfer(tab, direction, sources, destDir)),
+  filesCancel: (id: string) => Go.FilesCancel(id),
+  rdpDropFiles: (paths: string[]) => cast<DropResult>(Go.RDPDropFiles(paths)),
+  openDropFolder: () => Go.OpenDropFolder(),
+  browseFolder: (title: string) => Go.BrowseFolder(title),
 
   sessions: () => cast<ExternalSession[]>(Go.ListSessions()),
   killSession: (id: string) => Go.KillSession(id),

@@ -44,7 +44,7 @@ const keyFileTTL = 2 * time.Minute
 // MFA caching key. terminalTpl is an optional custom command where "{ssh}"
 // expands to the ssh argv.
 func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway string) error {
-	keyPath, err := WriteSecretFile("sia_ssh_key_*", key, keyFileTTL)
+	keyPath, err := WriteSecretFile("pam_ssh_key_*", key, keyFileTTL)
 	if err != nil {
 		return err
 	}

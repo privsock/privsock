@@ -1,0 +1,398 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"pam-desktop-manager/internal/files"
+	"pam-desktop-manager/internal/launch"
+	"pam-desktop-manager/internal/sshterm"
+	"pam-desktop-manager/internal/store"
+)
+
+// File transfer tabs: a local pane and an SFTP pane through the PAM gateway.
+
+// Transfer is a queued copy, reported to the UI with "xfer:update" events.
+type Transfer struct {
+	ID        string `json:"id"`
+	TabID     string `json:"tabId"`
+	Direction string `json:"direction"` // "upload" (local → remote) or "download"
+	Label     string `json:"label"`     // first source name, "+ N" when several
+	DestDir   string `json:"destDir"`
+	Done      int64  `json:"done"`
+	Total     int64  `json:"total"`
+	Current   string `json:"current"`
+	State     string `json:"state"` // queued, running, done, error, canceled
+	Error     string `json:"error,omitempty"`
+}
+
+// Listing is the content of a folder.
+type Listing struct {
+	Path    string        `json:"path"`
+	Parent  string        `json:"parent"` // "" at the root
+	Entries []files.Entry `json:"entries"`
+}
+
+// SFTPInfo is returned when a file transfer tab connects.
+type SFTPInfo struct {
+	LocalHome  string `json:"localHome"`
+	RemoteHome string `json:"remoteHome"`
+}
+
+type sftpTab struct {
+	s     *sshterm.SFTP
+	queue chan *transferJob
+	stop  chan struct{}
+}
+
+type transferJob struct {
+	t       Transfer
+	sources []string
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+type fileTabs struct {
+	mu   sync.Mutex
+	tabs map[string]*sftpTab
+	jobs map[string]*transferJob
+	seq  atomic.Int64
+}
+
+func (a *App) sftpTab(tabID string) (*sftpTab, error) {
+	a.fx.mu.Lock()
+	defer a.fx.mu.Unlock()
+	t, ok := a.fx.tabs[tabID]
+	if !ok {
+		return nil, errors.New("session SFTP fermée")
+	}
+	return t, nil
+}
+
+// fsFor returns the file system of a pane.
+func (a *App) fsFor(tabID, side string) (files.FS, error) {
+	if side == "local" {
+		return files.Local{}, nil
+	}
+	t, err := a.sftpTab(tabID)
+	if err != nil {
+		return nil, err
+	}
+	return files.Remote{C: t.s.Client}, nil
+}
+
+// SFTPOpen connects a file transfer tab to an SSH connection.
+func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
+	c, err := a.findConnection(connectionID)
+	if err != nil {
+		return SFTPInfo{}, err
+	}
+	client, err := a.currentClient()
+	if err != nil {
+		return SFTPInfo{}, err
+	}
+	claims, err := client.Claims()
+	if err != nil {
+		return SFTPInfo{}, err
+	}
+	key, err := client.MFACachingSSHKey()
+	if err != nil {
+		return SFTPInfo{}, fmt.Errorf("clé SSH MFA caching indisponible : %w", err)
+	}
+	s := a.store.Settings()
+	sess, err := a.ssh.OpenSFTP(sshterm.Params{
+		Engine:     s.SSHEngine,
+		SSHPath:    s.SSHPath,
+		Host:       launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
+		Port:       launch.SSHGatewayPort,
+		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
+		PrivateKey: []byte(key),
+	})
+	if err != nil {
+		return SFTPInfo{}, err
+	}
+	remoteHome, err := sess.Getwd()
+	if err != nil || remoteHome == "" {
+		remoteHome = "/"
+	}
+	localHome, _ := os.UserHomeDir()
+	tab := &sftpTab{s: sess, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
+	a.fx.mu.Lock()
+	if old, ok := a.fx.tabs[tabID]; ok {
+		a.closeSFTPTabLocked(tabID, old)
+	}
+	a.fx.tabs[tabID] = tab
+	a.fx.mu.Unlock()
+	go a.runTransfers(tab)
+	return SFTPInfo{LocalHome: localHome, RemoteHome: remoteHome}, nil
+}
+
+// SFTPClose disconnects a file transfer tab and cancels its transfers.
+func (a *App) SFTPClose(tabID string) {
+	a.fx.mu.Lock()
+	defer a.fx.mu.Unlock()
+	if t, ok := a.fx.tabs[tabID]; ok {
+		a.closeSFTPTabLocked(tabID, t)
+	}
+}
+
+func (a *App) closeSFTPTabLocked(tabID string, t *sftpTab) {
+	delete(a.fx.tabs, tabID)
+	for _, j := range a.fx.jobs {
+		if j.t.TabID == tabID {
+			j.cancel()
+		}
+	}
+	close(t.stop)
+	t.s.Close()
+}
+
+func (a *App) closeAllSFTP() {
+	a.fx.mu.Lock()
+	defer a.fx.mu.Unlock()
+	for id, t := range a.fx.tabs {
+		a.closeSFTPTabLocked(id, t)
+	}
+}
+
+// FilesList lists a folder of a pane ("local" or "remote"). An empty dir
+// is the home folder.
+func (a *App) FilesList(tabID, side, dir string) (Listing, error) {
+	f, err := a.fsFor(tabID, side)
+	if err != nil {
+		return Listing{}, err
+	}
+	var parent string
+	if side == "local" {
+		if dir == "" {
+			dir, _ = os.UserHomeDir()
+		}
+		if dir, err = filepath.Abs(dir); err != nil {
+			return Listing{}, err
+		}
+		if p := filepath.Dir(dir); p != dir {
+			parent = p
+		}
+	} else {
+		t, _ := a.sftpTab(tabID)
+		if dir == "" {
+			dir = "."
+		}
+		if real, err := t.s.RealPath(dir); err == nil {
+			dir = real
+		}
+		if dir != "/" {
+			parent = path.Dir(dir)
+		}
+	}
+	entries, err := files.List(f, dir)
+	if err != nil {
+		return Listing{}, fmt.Errorf("%s : %w", dir, err)
+	}
+	return Listing{Path: dir, Parent: parent, Entries: entries}, nil
+}
+
+// FilesMkdir creates a folder in dir and returns its path.
+func (a *App) FilesMkdir(tabID, side, dir, name string) (string, error) {
+	f, err := a.fsFor(tabID, side)
+	if err != nil {
+		return "", err
+	}
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+	p := f.Join(dir, name)
+	if _, err := f.Stat(p); err == nil {
+		return "", fmt.Errorf("« %s » existe déjà", name)
+	}
+	return p, f.MkdirAll(p)
+}
+
+// FilesRename renames a file or folder within its folder.
+func (a *App) FilesRename(tabID, side, oldPath, newName string) error {
+	f, err := a.fsFor(tabID, side)
+	if err != nil {
+		return err
+	}
+	if err := checkName(newName); err != nil {
+		return err
+	}
+	newPath := f.Join(f.Dir(oldPath), newName)
+	if _, err := f.Stat(newPath); err == nil {
+		return fmt.Errorf("« %s » existe déjà", newName)
+	}
+	return f.Rename(oldPath, newPath)
+}
+
+// FilesDelete deletes files and folders (recursively).
+func (a *App) FilesDelete(tabID, side string, paths []string) error {
+	f, err := a.fsFor(tabID, side)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if p == "" || p == "/" || f.Dir(p) == p {
+			return fmt.Errorf("suppression de %q refusée", p)
+		}
+		if err := f.RemoveAll(p); err != nil {
+			return fmt.Errorf("%s : %w", f.Base(p), err)
+		}
+	}
+	return nil
+}
+
+// FilesOpenLocal opens a local file with the default application.
+func (a *App) FilesOpenLocal(p string) error { return launch.OpenWithSystem(p) }
+
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("nom invalide : %q", name)
+	}
+	return nil
+}
+
+// FilesTransfer queues a copy: "upload" copies local sources into a remote
+// folder, "download" remote sources into a local folder. Existing files are
+// overwritten (the UI asks first).
+func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir string) (Transfer, error) {
+	t, err := a.sftpTab(tabID)
+	if err != nil {
+		return Transfer{}, err
+	}
+	if len(sources) == 0 {
+		return Transfer{}, errors.New("aucun fichier sélectionné")
+	}
+	if direction != "upload" && direction != "download" {
+		return Transfer{}, fmt.Errorf("sens de transfert inconnu : %s", direction)
+	}
+	label := path.Base(filepath.ToSlash(sources[0]))
+	if len(sources) > 1 {
+		label += fmt.Sprintf(" + %d", len(sources)-1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &transferJob{
+		t: Transfer{
+			ID: fmt.Sprintf("xfer-%d", a.fx.seq.Add(1)), TabID: tabID, Direction: direction,
+			Label: label, DestDir: destDir, State: "queued",
+		},
+		sources: sources, ctx: ctx, cancel: cancel,
+	}
+	a.fx.mu.Lock()
+	a.fx.jobs[job.t.ID] = job
+	a.fx.mu.Unlock()
+	select {
+	case t.queue <- job:
+	default:
+		a.forgetJob(job)
+		return Transfer{}, errors.New("trop de transferts en attente")
+	}
+	a.emit("xfer:update", job.t)
+	return job.t, nil
+}
+
+// FilesCancel cancels a queued or running transfer.
+func (a *App) FilesCancel(transferID string) {
+	a.fx.mu.Lock()
+	j, ok := a.fx.jobs[transferID]
+	a.fx.mu.Unlock()
+	if ok {
+		j.cancel()
+	}
+}
+
+func (a *App) forgetJob(j *transferJob) {
+	a.fx.mu.Lock()
+	delete(a.fx.jobs, j.t.ID)
+	a.fx.mu.Unlock()
+	j.cancel()
+}
+
+// runTransfers runs the tab's transfers one after the other.
+func (a *App) runTransfers(tab *sftpTab) {
+	for {
+		select {
+		case <-tab.stop:
+			return
+		case job := <-tab.queue:
+			a.runTransfer(tab, job)
+		}
+	}
+}
+
+func (a *App) runTransfer(tab *sftpTab, job *transferJob) {
+	defer a.forgetJob(job)
+	t := &job.t
+	if job.ctx.Err() != nil {
+		t.State = "canceled"
+		a.emit("xfer:update", *t)
+		return
+	}
+	t.State = "running"
+	a.emit("xfer:update", *t)
+	remote := files.Remote{C: tab.s.Client}
+	var src, dst files.FS = files.Local{}, remote
+	if t.Direction == "download" {
+		src, dst = remote, files.Local{}
+	}
+	err := files.Copy(job.ctx, src, job.sources, dst, t.DestDir, func(done, total int64, current string) {
+		t.Done, t.Total, t.Current = done, total, current
+		a.emit("xfer:update", *t)
+	})
+	switch {
+	case errors.Is(err, context.Canceled):
+		t.State = "canceled"
+	case err != nil:
+		t.State, t.Error = "error", err.Error()
+	default:
+		t.State = "done"
+	}
+	t.Current = ""
+	a.emit("xfer:update", *t)
+}
+
+// ---------------------------------------------------------------- RDP drag and drop
+
+// DropResult tells where dropped files were copied.
+type DropResult struct {
+	Count int    `json:"count"`
+	Dir   string `json:"dir"`
+	Share string `json:"share"` // path in the session
+}
+
+// RDPDropFiles copies files dropped on an RDP session into the exchange
+// folder, redirected in the session as \\tsclient\Transferts. Existing names
+// are kept: the copies get a " (2)" suffix.
+func (a *App) RDPDropFiles(paths []string) (DropResult, error) {
+	s := a.store.Settings()
+	if !s.RDPDropFolder {
+		return DropResult{}, errors.New("le dossier d'échange est désactivé dans les paramètres RDP")
+	}
+	dir := s.DropDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return DropResult{}, err
+	}
+	pairs := make([]files.Pair, 0, len(paths))
+	for _, p := range paths {
+		pairs = append(pairs, files.Pair{Src: p, Dst: files.UniqueName(files.Local{}, dir, filepath.Base(p))})
+	}
+	if err := files.CopyPairs(context.Background(), files.Local{}, pairs, files.Local{}, nil); err != nil {
+		return DropResult{}, err
+	}
+	return DropResult{Count: len(paths), Dir: dir, Share: `\\tsclient\` + store.DropDriveName}, nil
+}
+
+// OpenDropFolder shows the exchange folder in the file manager.
+func (a *App) OpenDropFolder() error {
+	dir := a.store.Settings().DropDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return launch.OpenWithSystem(dir)
+}

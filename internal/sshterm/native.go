@@ -40,6 +40,21 @@ func (s *nativeSession) close() {
 	})
 }
 
+// gatewayAuth offers the MFA caching key, then answers the keyboard-interactive
+// round the gateway uses to complete it (OpenSSH does the same). Questions
+// cannot be answered without a user: they make the authentication fail.
+func gatewayAuth(signer ssh.Signer) []ssh.AuthMethod {
+	return []ssh.AuthMethod{
+		ssh.PublicKeys(signer),
+		ssh.KeyboardInteractive(func(_, instruction string, questions []string, _ []bool) ([]string, error) {
+			if len(questions) > 0 {
+				return nil, fmt.Errorf("la passerelle demande une saisie : %s %s", instruction, strings.Join(questions, " "))
+			}
+			return []string{}, nil
+		}),
+	}
+}
+
 // hostKeyCallback implements trust-on-first-use against a private known_hosts
 // file: unknown hosts are recorded, changed keys are rejected.
 func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
@@ -82,7 +97,7 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 	}
 	cfg := &ssh.ClientConfig{
 		User:            p.User,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth:            gatewayAuth(signer),
 		HostKeyCallback: hostKeys,
 		Timeout:         20 * time.Second,
 	}

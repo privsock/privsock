@@ -14,6 +14,10 @@ Gestionnaire de connexions RDP / SSH adossé à la **passerelle d'accès PAM** :
   - **SSH** : un onglet terminal intégré (xterm.js) se connecte à la passerelle PAM avec la
     **clé SSH MFA caching**. Il utilise le client OpenSSH du système dans un pseudo-terminal
     (ou, au choix, le moteur natif Go). Un terminal externe est aussi possible ;
+  - **SFTP** (cibles SSH) : un onglet de transfert de fichiers à deux volets, l'ordinateur
+    local à gauche et le serveur à droite, à la manière de FileZilla ;
+- RDP : **dossier d'échange** alimenté par glisser-déposer et **dossiers partagés**
+  (redirection de lecteurs, `\\tsclient\<nom>` dans la session) ;
 - entrées locales (cibles connues mais absentes du portail), dossiers, favoris, récents,
   recherche, thème sombre/clair.
 
@@ -29,7 +33,9 @@ internal/pam/client         Services du SDK : assets du portail, SSO (mot de pas
 internal/launch             Arguments FreeRDP, client FreeRDP externe, terminal externe
 internal/rdpembed           RDP intégré : libfreerdp (cgo, tag « freerdp »), flux WebSocket local
 frontend/src/rdp            Affichage <canvas>, clavier/souris, onglet et fenêtre détachée
-internal/sshterm            Sessions SSH intégrées (x/crypto/ssh, TOFU sur la passerelle)
+internal/sshterm            Sessions SSH et SFTP intégrées (OpenSSH ou x/crypto/ssh, TOFU sur la passerelle)
+internal/files              Listes, renommage, suppression et copies récursives local ⇄ SFTP
+frontend/src/sftp           Onglet de transfert de fichiers (deux volets, file de transferts)
 internal/store              Paramètres et entrées locales (JSON dans le dossier de config)
 frontend/                   React + TypeScript + xterm.js
 ```
@@ -104,8 +110,40 @@ libfreerdp (thread de session) ──images RGBA──▶ Session (copie de l'é
     une tuile d'une seule couleur part sous forme de simple remplissage ;
   - le spectateur accuse réception de ce qu'il a dessiné et le moteur garde au plus 4 Mo en
     vol : en cas de charge, les images intermédiaires sont sautées au lieu de s'accumuler.
-- Pas encore pris en charge en mode intégré : presse-papiers partagé, son,
-  redirection de lecteurs. Utilisez le client externe si besoin.
+- Fichiers (moteur intégré et client externe) :
+  - **dossier d'échange** (`~/PAM Transferts` par défaut), redirigé dans chaque session sous
+    `\\tsclient\Transferts`. Les fichiers et dossiers glissés depuis le Finder ou
+    l'Explorateur sur une session y sont copiés (sans écraser : « nom (2) »). Dans l'autre sens,
+    ce qui est déposé dans `\\tsclient\Transferts` côté Windows arrive dans ce dossier. Le
+    bouton « Dossier d'échange » de la barre de session l'ouvre ;
+  - **dossiers partagés** (paramètres RDP → Lecteurs et fichiers) : chaque dossier est
+    redirigé (`/drive:<nom>,<chemin>`) et apparaît dans l'Explorateur de la session ;
+  - la stratégie du serveur doit autoriser la redirection de lecteurs ;
+  - FreeRDP ne permet pas de déposer un fichier à un endroit précis du bureau distant. Cela
+    passerait par le transfert de fichiers du presse-papiers, non pris en charge par libfreerdp
+    sur macOS. Le dossier d'échange le remplace.
+- Pas encore pris en charge en mode intégré : presse-papiers partagé, son. Utilisez le client
+  externe si besoin.
+
+### SFTP
+
+- Ouverture : clic droit sur une cible SSH → « Transfert de fichiers (SFTP) », bouton « SFTP »
+  du ruban ou bouton du tableau de bord.
+- Même moteur et même clé MFA caching que le terminal : avec OpenSSH, le client du système lance
+  le sous-système `sftp` (`ssh -s … sftp`) et le protocole passe par ses entrées / sorties
+  (`github.com/pkg/sftp`). Le moteur natif Go se connecte directement.
+- Volets : chemin éditable, parent, dossier de départ, actualiser, nouveau dossier, tri par nom,
+  taille ou date, sélection multiple (⌘/Ctrl, Maj).
+- Transferts :
+  - glisser des éléments d'un volet à l'autre, ou sur un dossier précis ;
+  - double-clic sur un fichier ;
+  - fichiers déposés depuis le Finder ou l'Explorateur sur le volet distant ;
+  - les dossiers sont copiés récursivement et les dates de modification conservées ;
+  - avant d'écraser des éléments existants, l'application demande confirmation.
+- File de transferts : progression, annulation, requêtes SFTP concurrentes pour le débit.
+- Clic droit : ouvrir, envoyer / télécharger, ouvrir avec l'application par défaut (local),
+  renommer (F2), supprimer (⌦ ou ⌘⌫, avec confirmation), nouveau dossier, actualiser (F5),
+  copier le chemin. ⌫ remonte au dossier parent.
 
 ## Prérequis
 
@@ -211,6 +249,8 @@ Raccourcis : `⌘/Ctrl+F` recherche, `F5` actualiser, `⌘/Ctrl+N` nouvelle entr
     l'application.
 - Les clés d'hôte des passerelles SSH sont épinglées (TOFU) dans
   `<config>/PAMDesktopManager/known_hosts`. Un changement de clé bloque la connexion.
+- Dossiers partagés RDP : seuls le dossier d'échange et les dossiers choisis sont exposés aux
+  sessions. Décochez le dossier d'échange pour n'en exposer aucun.
 - La session PAM n'est pas persistée : une nouvelle authentification est demandée à
   chaque lancement.
 - Le SDK envoie une télémétrie limitée. Pour la désactiver, définissez

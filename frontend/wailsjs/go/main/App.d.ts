@@ -17,11 +17,27 @@ export function BenchReport(arg1:string):Promise<void>;
 
 export function BrowseFile(arg1:string):Promise<string>;
 
+export function BrowseFolder(arg1:string):Promise<string>;
+
 export function Connect(arg1:string,arg2:number,arg3:number,arg4:number):Promise<main.ConnectResult>;
 
 export function DeleteEntry(arg1:string):Promise<void>;
 
 export function DetectFreeRDP(arg1:string):Promise<string>;
+
+export function FilesCancel(arg1:string):Promise<void>;
+
+export function FilesDelete(arg1:string,arg2:string,arg3:Array<string>):Promise<void>;
+
+export function FilesList(arg1:string,arg2:string,arg3:string):Promise<main.Listing>;
+
+export function FilesMkdir(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
+
+export function FilesOpenLocal(arg1:string):Promise<void>;
+
+export function FilesRename(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function FilesTransfer(arg1:string,arg2:string,arg3:Array<string>,arg4:string):Promise<main.Transfer>;
 
 export function GetConnectionInfo(arg1:string):Promise<main.ConnectionInfo>;
 
@@ -41,13 +57,21 @@ export function ListSessions():Promise<Array<launch.Session>>;
 
 export function Logout():Promise<void>;
 
+export function OpenDropFolder():Promise<void>;
+
 export function RDPAttach(arg1:string):Promise<void>;
 
 export function RDPClose(arg1:string):Promise<void>;
 
 export function RDPDetach(arg1:string,arg2:string,arg3:number,arg4:number):Promise<void>;
 
+export function RDPDropFiles(arg1:Array<string>):Promise<main.DropResult>;
+
 export function RDPViewerURL(arg1:string):Promise<string>;
+
+export function SFTPClose(arg1:string):Promise<void>;
+
+export function SFTPOpen(arg1:string,arg2:string):Promise<main.SFTPInfo>;
 
 export function SSHClose(arg1:string):Promise<void>;
 

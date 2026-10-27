@@ -26,18 +26,21 @@ type Settings struct {
 	FreeRDPPath      string `json:"freerdpPath"`
 	FreeRDPExtraArgs string `json:"freerdpExtraArgs"`
 	// PAM RDP gateway host ("{subdomain}" / "{platformDomain}" placeholders).
-	RDPGatewayHost       string `json:"rdpGatewayHost"`
-	RDPFullscreen        bool   `json:"rdpFullscreen"`
-	RDPWidth             int    `json:"rdpWidth"`
-	RDPHeight            int    `json:"rdpHeight"`
-	RDPDynamicResolution bool   `json:"rdpDynamicResolution"`
-	RDPClipboard         bool   `json:"rdpClipboard"`
-	RDPIgnoreCert        bool   `json:"rdpIgnoreCert"`
-	RDPElevated          bool   `json:"rdpElevated"`
-	RDPCodec             string `json:"rdpCodec"`        // "rfx" (RemoteFX progressive) or "h264" (AVC420/AVC444)
-	RDPNla               bool   `json:"rdpNla"`          // CredSSP before TLS; off for the PAM proxy
-	RDPLightProfile      bool   `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
-	RDPNoHiDPI           bool   `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
+	RDPGatewayHost       string  `json:"rdpGatewayHost"`
+	RDPFullscreen        bool    `json:"rdpFullscreen"`
+	RDPWidth             int     `json:"rdpWidth"`
+	RDPHeight            int     `json:"rdpHeight"`
+	RDPDynamicResolution bool    `json:"rdpDynamicResolution"`
+	RDPClipboard         bool    `json:"rdpClipboard"`
+	RDPIgnoreCert        bool    `json:"rdpIgnoreCert"`
+	RDPElevated          bool    `json:"rdpElevated"`
+	RDPCodec             string  `json:"rdpCodec"`        // "rfx" (RemoteFX progressive) or "h264" (AVC420/AVC444)
+	RDPNla               bool    `json:"rdpNla"`          // CredSSP before TLS; off for the PAM proxy
+	RDPLightProfile      bool    `json:"rdpLightProfile"` // no full window drag / menu animations / composition (slow links)
+	RDPDropFolder        bool    `json:"rdpDropFolder"`   // exchange folder redirected as a drive, filled by drag and drop
+	RDPDropDir           string  `json:"rdpDropDir"`      // exchange folder, "" = DefaultDropDir()
+	RDPDrives            []Drive `json:"rdpDrives"`       // local folders redirected as drives
+	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`      // embedded: desktop in logical points (upscaled, blurry on HiDPI screens) instead of physical pixels
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -50,6 +53,32 @@ type Settings struct {
 	// UI
 	Theme   string `json:"theme"`   // "dark" or "light"
 	GroupBy string `json:"groupBy"` // "domain", "platform", "access", "network", "none"
+}
+
+// Drive is a local folder redirected into RDP sessions (\\tsclient\<Name>).
+type Drive struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// DropDriveName is the name of the exchange folder in the sessions.
+const DropDriveName = "Transferts"
+
+// DefaultDropDir is the exchange folder used when none is configured.
+func DefaultDropDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "PAM Transferts")
+}
+
+// DropDir returns the exchange folder.
+func (s Settings) DropDir() string {
+	if s.RDPDropDir != "" {
+		return s.RDPDropDir
+	}
+	return DefaultDropDir()
 }
 
 // Entry is a connection defined locally by the user. It still goes through
@@ -94,6 +123,7 @@ func DefaultSettings() Settings {
 		RDPHeight:            900,
 		RDPDynamicResolution: true,
 		RDPClipboard:         true,
+		RDPDropFolder:        true,
 		SSHMode:              "embedded",
 		SSHEngine:            "openssh",
 		SSHPath:              "ssh",

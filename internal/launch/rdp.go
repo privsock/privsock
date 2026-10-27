@@ -128,6 +128,37 @@ const (
 	pamGatewayAccessToken = "secureaccess"
 )
 
+// RedirectedDrives returns the local folders shared with RDP sessions: the
+// exchange folder (drag and drop) then the configured drives. Folders that do
+// not exist, and names or paths FreeRDP cannot parse (commas), are skipped.
+func RedirectedDrives(s store.Settings) []store.Drive {
+	var all []store.Drive
+	if s.RDPDropFolder {
+		all = append(all, store.Drive{Name: store.DropDriveName, Path: s.DropDir()})
+	}
+	all = append(all, s.RDPDrives...)
+	var out []store.Drive
+	seen := map[string]bool{}
+	for _, d := range all {
+		// Shown as \\tsclient\<name>: FreeRDP replaces these characters anyway.
+		name := strings.Map(func(r rune) rune {
+			if strings.ContainsRune(` :<>"/\|,`, r) {
+				return '_'
+			}
+			return r
+		}, strings.TrimSpace(d.Name))
+		if name == "" || seen[strings.ToLower(name)] || d.Path == "" || strings.Contains(d.Path, ",") {
+			continue
+		}
+		if info, err := os.Stat(d.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		out = append(out, store.Drive{Name: name, Path: d.Path})
+	}
+	return out
+}
+
 // GatewayOption is the FreeRDP /gateway option for the PAM RD Gateway.
 func GatewayOption(gateway string) string {
 	return fmt.Sprintf("/gateway:g:%s,u:%s,p:%s,access-token:%s,type:http",
@@ -212,6 +243,9 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	}
 	if t.Title != "" && !embedded {
 		args = append(args, "/t:"+t.Title)
+	}
+	for _, d := range RedirectedDrives(s) {
+		args = append(args, "/drive:"+d.Name+","+d.Path)
 	}
 	if s.RDPDynamicResolution {
 		args = append(args, "+dynamic-resolution")
