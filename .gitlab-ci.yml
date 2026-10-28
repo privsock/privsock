@@ -1,4 +1,4 @@
-# PAM Desktop Manager — GitLab CI (GitLab.com SaaS runners).
+# PAM Desktop Manager — GitLab CI.
 #
 #  - every push / merge request: Go tests and frontend type check (Linux);
 #  - tag "v*" (e.g. v1.0.6): builds for Linux, macOS and Windows, uploads them to
@@ -8,8 +8,13 @@
 # The version shown by the application comes from "git describe" (scripts/build.sh),
 # hence the full clone (GIT_DEPTH: 0) to get the tags.
 #
-# macOS runners (saas-macos-*) require GitLab Premium or Ultimate; Windows runners
-# (saas-windows-*) are in beta.
+# Runners:
+#  - Linux and Windows: GitLab.com SaaS Linux runners (Docker), Windows being
+#    cross-compiled with mingw-w64;
+#  - macOS: a self-hosted runner on a Mac (shell executor, tag "macos"), since
+#    a macOS application can only be built with Apple's SDK on a Mac. Register
+#    it as "protected" and protect the "v*" tags: on this public project, only
+#    the release pipelines may run on it (see README, "Runner macOS").
 
 stages: [test, build, release]
 
@@ -64,6 +69,7 @@ test:
     - (cd frontend && npx vite build --logLevel warn)
     # The main package needs the GTK / WebKit headers: vetted by the Linux build.
     - go vet ./internal/...
+    - GOOS=windows CGO_ENABLED=0 go vet ./internal/... # Windows code, without waiting for a release
     - go test -count=1 ./internal/...
 
 # ---------------------------------------------------------------- build
@@ -91,17 +97,19 @@ build:linux:
     paths: [dist/]
     expire_in: 30 days
 
+# Self-hosted Mac (shell executor): Xcode command line tools and Homebrew are
+# expected; the formulas are installed on the first run only.
 build:macos:
   stage: build
-  tags: [saas-macos-medium-m1]
-  image: macos-15-xcode-16
+  tags: [macos]
   extends: [.build-rules, .freerdp-cache]
   needs: [test]
   variables:
     HOMEBREW_NO_AUTO_UPDATE: "1"
     HOMEBREW_NO_INSTALL_CLEANUP: "1"
   before_script:
-    - brew install go node cmake ninja openssl@3 pkgconf
+    - eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
+    - for f in go node cmake ninja openssl@3 pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
     - go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS_VERSION
     - export PATH="$(go env GOPATH)/bin:$PATH"
   script:
@@ -115,25 +123,28 @@ build:macos:
     paths: [dist/]
     expire_in: 30 days
 
-# Windows: MSYS2 UCRT64 toolchain and its FreeRDP package; the DLLs are shipped
-# next to the executable.
+# Windows, cross-compiled from Linux with mingw-w64: libfreerdp and OpenSSL
+# built statically for Windows, a single executable without DLL.
 build:windows:
   stage: build
-  tags: [saas-windows-medium-amd64]
+  image: golang:1.26-trixie
   extends: [.build-rules]
   needs: [test]
-  variables:
-    MSYSTEM: UCRT64
-    CHERE_INVOKING: "1"
-    MSYS2_PATH_TYPE: inherit
+  cache:
+    key:
+      prefix: freerdp-$CI_JOB_NAME
+      files: [scripts/build-freerdp.sh, scripts/patches/freerdp-rdg-nonblocking-read.patch]
+    paths: [third_party/freerdp-windows-amd64]
   before_script:
-    - choco install msys2 -y --no-progress --params "/NoUpdate /InstallDir:C:\msys64"
-    - >
-      C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed git zip
-      mingw-w64-ucrt-x86_64-go mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
-      mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-nodejs"
+    - apt-get update -qq
+    - apt-get install -y -qq cmake ninja-build nasm perl mingw-w64 nodejs npm curl zip >/dev/null
+    - go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS_VERSION
   script:
-    - C:\msys64\usr\bin\bash.exe -lc "scripts/ci-windows.sh"
+    - test -f third_party/freerdp-windows-amd64/lib/libfreerdp3.a || TARGET=windows-amd64 scripts/build-freerdp.sh
+    - VERSION=${CI_COMMIT_TAG:-$(git describe --tags --always)}
+    - scripts/build.sh -platform windows/amd64
+    - mkdir -p dist
+    - (cd build/bin && zip -q "../../dist/pam-desktop-manager-${VERSION}-windows-amd64.zip" pam-desktop-manager.exe)
   artifacts:
     paths: [dist/]
     expire_in: 30 days

@@ -50,29 +50,29 @@ jobs:
           name: pam-desktop-manager-${{ runner.os }}
           path: ${{ matrix.artifact }}
 
-  # Windows: MSYS2 (UCRT64) toolchain and FreeRDP package, DLLs shipped next to the exe.
+  # Windows, cross-compiled from Linux with mingw-w64 (static libfreerdp and
+  # OpenSSL): a single executable without DLL.
   windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # tags, for the version shown in the application
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/setup-go@v5
         with:
-          msystem: UCRT64
-          install: >-
-            mingw-w64-ucrt-x86_64-go mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-nodejs
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build nasm perl mingw-w64
+      - name: Static libfreerdp (Windows)
+        run: TARGET=windows-amd64 scripts/build-freerdp.sh
       - name: Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
       - name: Build
-        run: PKG_CONFIG=pkg-config scripts/build.sh -platform windows/amd64
-      - name: Bundle FreeRDP DLLs
-        run: ldd build/bin/pam-desktop-manager.exe | awk '/ucrt64/ {print $3}' | xargs -I{} cp {} build/bin/
+        run: scripts/build.sh -platform windows/amd64
       - uses: actions/upload-artifact@v4
         with:
           name: pam-desktop-manager-Windows
-          path: build/bin/
+          path: build/bin/pam-desktop-manager.exe

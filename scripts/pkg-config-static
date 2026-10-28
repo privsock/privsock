@@ -5,9 +5,17 @@
 # OpenSSL is linked from its static archives and, on macOS, the system
 # frameworks used by FreeRDP's channels are added, so that the binary has no
 # dependency outside the operating system.
+#
+# Cross-compilation (scripts/build.sh): FREERDP_PREFIX points to the libraries
+# of the target and FREERDP_OS=windows adapts the system libraries.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-P="$ROOT/third_party/freerdp"
-export PKG_CONFIG_PATH="$P/lib/pkgconfig:$P/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+P="${FREERDP_PREFIX:-$ROOT/third_party/freerdp}"
+if [ -n "$FREERDP_OS" ]; then
+  # Only the target's .pc files, never the host's.
+  export PKG_CONFIG_LIBDIR="$P/lib/pkgconfig"
+else
+  export PKG_CONFIG_PATH="$P/lib/pkgconfig:$P/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 
 out=$(pkg-config --static "$@") || exit $?
 case " $* " in
@@ -22,7 +30,11 @@ case " $* " in
         fi
       done
     done
-    if [ "$(uname -s)" = Darwin ]; then
+    if [ "$FREERDP_OS" = windows ]; then
+      # No libdl on Windows; the Win32 libraries used by WinPR / FreeRDP.
+      out=$(printf ' %s ' "$out" | sed 's# -ldl # #g')
+      out="$out -lws2_32 -lcrypt32 -lsecur32 -lbcrypt -lncrypt -lshlwapi -lole32 -loleaut32 -luuid -lrpcrt4 -ldbghelp -lwinmm -lwtsapi32 -lnetapi32 -lcredui -lwinscard -luserenv -lversion -lwinspool -lntdll -ladvapi32 -luser32 -lgdi32 -lshell32"
+    elif [ "$(uname -s)" = Darwin ]; then
       # OpenH264 is C++: macOS ships libc++, not libstdc++.
       out=$(printf ' %s ' "$out" | sed 's# -lstdc++ # -lc++ #g')
       out="$out -lz -framework CoreFoundation -framework CoreServices -framework Security -framework Foundation -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework CoreMedia -framework IOKit"

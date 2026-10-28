@@ -5,20 +5,34 @@
 #   scripts/build-freerdp.sh            # installs into third_party/freerdp
 #   wails build -tags freerdp           # PKG_CONFIG is set by scripts/pkg-config-static
 #
+# TARGET=windows-amd64 cross-compiles for Windows from Linux with mingw-w64
+# (into third_party/freerdp-windows-amd64), OpenSSL included: see
+# scripts/build-windows.sh.
+#
 # H.264 (RDP GFX AVC420/AVC444) is decoded by OpenH264, built statically too:
 # compared to RemoteFX it divides the bandwidth used through the PAM gateway.
 #
 # Requirements: cmake, ninja, make, a C/C++ compiler, OpenSSL development files
 # (macOS: brew install cmake ninja openssl@3 ; Debian/Ubuntu: apt install
-# cmake ninja-build nasm libssl-dev zlib1g-dev).
+# cmake ninja-build nasm libssl-dev zlib1g-dev ; Windows cross-compilation:
+# apt install cmake ninja-build nasm perl mingw-w64).
 set -euo pipefail
 
 FREERDP_VERSION="${FREERDP_VERSION:-3.32.2}"
 OPENH264_VERSION="${OPENH264_VERSION:-2.6.0}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.4}"
+TARGET="${TARGET:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PREFIX="${PREFIX:-$ROOT/third_party/freerdp}"
-WORK="${WORK:-$ROOT/third_party/build}"
+PREFIX="${PREFIX:-$ROOT/third_party/freerdp${TARGET:+-$TARGET}}"
+WORK="${WORK:-$ROOT/third_party/build${TARGET:+-$TARGET}}"
 mkdir -p "$WORK" "$PREFIX"
+JOBS="$(getconf _NPROCESSORS_ONLN)"
+
+case "$TARGET" in
+  "") ;;
+  windows-amd64) MINGW=x86_64-w64-mingw32 ;;
+  *) echo "cible non prise en charge : $TARGET (windows-amd64)" >&2; exit 1 ;;
+esac
 
 SRC="$WORK/FreeRDP-$FREERDP_VERSION"
 if [ ! -d "$SRC" ]; then
@@ -43,16 +57,50 @@ if [ ! -d "$H264" ]; then
   curl -fsSL "https://github.com/cisco/openh264/archive/refs/tags/v$OPENH264_VERSION.tar.gz" | tar xz -C "$WORK"
 fi
 H264_OPTS=(PREFIX="$PREFIX")
-if [ "$(uname -s)" = Darwin ]; then
+if [ -n "${MINGW:-}" ]; then
+  H264_OPTS+=(OS=mingw_nt ARCH=x86_64 CC="$MINGW-gcc" CXX="$MINGW-g++" AR="$MINGW-ar")
+elif [ "$(uname -s)" = Darwin ]; then
   H264_OPTS+=(OS=darwin ARCH="$(uname -m)" CFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-12.0}"
               LDFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-12.0}")
 fi
-make -C "$H264" -j"$(getconf _NPROCESSORS_ONLN)" "${H264_OPTS[@]}" install-static
+make -C "$H264" -j"$JOBS" "${H264_OPTS[@]}" install-static
 # Relocatable, like FreeRDP's own .pc files: the project folder may move.
 sed -i.bak 's#^prefix=.*#prefix=${pcfiledir}/../..#; s#^libdir=.*#libdir=${prefix}/lib#' "$PREFIX/lib/pkgconfig/openh264.pc" && rm -f "$PREFIX/lib/pkgconfig/openh264.pc.bak"
 
+# ---- OpenSSL (static), Windows only: the other platforms link the system /
+# Homebrew static archives.
+if [ -n "${MINGW:-}" ] && [ ! -f "$PREFIX/lib/libcrypto.a" ]; then
+  SSL="$WORK/openssl-$OPENSSL_VERSION"
+  if [ ! -d "$SSL" ]; then
+    curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" | tar xz -C "$WORK"
+  fi
+  (cd "$SSL" && ./Configure mingw64 no-shared no-tests no-docs no-apps \
+     --cross-compile-prefix="$MINGW-" --prefix="$PREFIX" --libdir=lib \
+   && make -j"$JOBS" build_libs && make install_dev)
+fi
+
 EXTRA=()
-case "$(uname -s)" in
+if [ -n "${MINGW:-}" ]; then
+  cat > "$WORK/mingw.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER $MINGW-gcc)
+set(CMAKE_CXX_COMPILER $MINGW-g++)
+set(CMAKE_RC_COMPILER $MINGW-windres)
+# Debian's mingw-w64 has no C11 <threads.h>: FreeRDP then uses __thread. GCC 14
+# rejects DWORD* for UINT32* (same size on Windows) in a few FreeRDP calls.
+set(CMAKE_C_FLAGS_INIT "-D__STDC_NO_THREADS__ -Wno-error=incompatible-pointer-types")
+set(CMAKE_FIND_ROOT_PATH /usr/$MINGW $PREFIX)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+EOF
+  EXTRA+=(-DCMAKE_TOOLCHAIN_FILE="$WORK/mingw.cmake"
+          -DOPENSSL_ROOT_DIR="$PREFIX" -DOPENSSL_USE_STATIC_LIBS=ON -DUSE_UNWIND=OFF
+          -DWITH_CLIENT_WINDOWS=OFF)
+fi
+case "${MINGW:+cross-}$(uname -s)" in
   Darwin)
     OPENSSL="$(brew --prefix openssl@3)"
     EXTRA+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
@@ -87,4 +135,12 @@ cmake -S "$SRC" -B "$WORK/out" -G Ninja \
   "${EXTRA[@]}"
 cmake --build "$WORK/out"
 cmake --install "$WORK/out"
+if [ -n "${MINGW:-}" ]; then
+  # On Windows the channel archives land in the prefix root, not in the
+  # plugin directory of the .pc files.
+  mkdir -p "$PREFIX/lib/freerdp3"
+  for f in "$PREFIX"/lib*-common.a "$PREFIX"/objects-*; do
+    [ -e "$f" ] && rm -rf "$PREFIX/lib/freerdp3/$(basename "$f")" && mv "$f" "$PREFIX/lib/freerdp3/"
+  done
+fi
 echo "libfreerdp statique installée dans $PREFIX"

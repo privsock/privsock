@@ -236,9 +236,13 @@ compilation. Pour viser plus ancien, compilez OpenSSL avec la même cible.
 Sans `-tags freerdp`, l'application se compile sans cgo, par exemple pour Windows depuis
 macOS, et utilise le client FreeRDP externe.
 
-Sous Windows, le workflow CI compile avec la chaîne MSYS2 UCRT64 et son paquet FreeRDP. Les
-DLL sont copiées à côté de l'exécutable. Ce chemin n'a pas encore été validé sur un poste
-Windows.
+Windows se compile **depuis Linux** avec mingw-w64 (Debian : `apt install cmake ninja-build
+nasm perl mingw-w64`) : `TARGET=windows-amd64 scripts/build-freerdp.sh` compile OpenSSL,
+OpenH264 et libfreerdp (avec les mêmes correctifs) dans `third_party/freerdp-windows-amd64`,
+puis `scripts/build.sh -platform windows/amd64` produit un exécutable unique, lié
+statiquement, sans DLL à livrer. Les bindings JavaScript ne pouvant pas être générés par un
+binaire Windows, ce build réutilise ceux de `frontend/wailsjs` (régénérés par les builds
+macOS / Linux : à commiter).
 
 ### Client FreeRDP externe (optionnel)
 
@@ -267,6 +271,7 @@ scripts/build.sh                               # build avec la version du commit
 export PKG_CONFIG=$PWD/scripts/pkg-config-static   # moteur RDP intégré (après build-freerdp.sh)
 wails dev -tags freerdp                        # développement (rechargement à chaud)
 wails build -tags freerdp                      # plateforme courante, RDP intégré
+scripts/build.sh -platform windows/amd64       # Windows depuis Linux (mingw-w64, RDP intégré)
 wails build -platform windows/amd64            # Windows depuis macOS (sans RDP intégré)
 wails build -tags "freerdp webkit2_41"         # sur une machine Linux
 go test ./internal/...                         # tests unitaires
@@ -275,7 +280,8 @@ go test -tags freerdp ./internal/rdpembed/     # RDP intégré, contre sfreerdp-
 
 ### Intégration continue et releases (GitLab)
 
-`.gitlab-ci.yml` utilise les runners SaaS de GitLab.com :
+`.gitlab-ci.yml` utilise les runners SaaS Linux de GitLab.com, plus un runner macOS
+auto-hébergé :
 
 | Événement | Jobs |
 |---|---|
@@ -285,19 +291,43 @@ go test -tags freerdp ./internal/rdpembed/     # RDP intégré, contre sfreerdp-
 
 - **Linux** (`golang:1.26-trixie`) : libfreerdp statique, build `freerdp webkit2_41`, archive
   `.tar.gz` (nécessite GTK 3 et WebKitGTK 4.1 sur le poste).
-- **macOS** (`saas-macos-medium-m1`, Apple Silicon) : bundle `.app` compressé avec `ditto`.
-  Les runners macOS sont réservés aux offres GitLab Premium et Ultimate. Le bundle n'est ni
-  signé ni notarisé : Gatekeeper demande une confirmation au premier lancement.
-- **Windows** (`saas-windows-medium-amd64`, bêta) : MSYS2 UCRT64 et son paquet FreeRDP
-  (`scripts/ci-windows.sh`), DLL livrées à côté de l'exécutable dans un `.zip`. Ce paquet
-  FreeRDP n'inclut pas le correctif de la passerelle (voir « Réactivité »).
+- **Windows** (`golang:1.26-trixie`, compilation croisée mingw-w64) : libfreerdp et OpenSSL
+  statiques pour Windows, exécutable unique dans un `.zip`.
+- **macOS** (runner auto-hébergé, tag `macos`) : bundle `.app` compressé avec `ditto`. Le
+  bundle n'est ni signé ni notarisé : Gatekeeper demande une confirmation au premier
+  lancement. Tant que le Mac est éteint, le job attend et la release avec lui.
 - **Release** : les archives sont déposées dans le registre de paquets génériques du projet
   (`pam-desktop-manager/<tag>`), puis la release GitLab est créée avec les liens. Le message
   d'un tag annoté (`git tag -a v1.0.6 -m "…"`) sert de notes de version.
 - libfreerdp (≈ 5 min) est mise en cache par plateforme et reconstruite quand
   `scripts/build-freerdp.sh` ou les correctifs changent.
 
-Le workflow GitHub `.github/workflows/build.yml` reste disponible.
+Le workflow GitHub `.github/workflows/build.yml` reste disponible (même compilation croisée
+pour Windows).
+
+#### Runner macOS
+
+Une application macOS ne se compile qu'avec le SDK d'Apple, sur un Mac : le job `build:macos`
+tourne sur un runner GitLab installé sur un Mac, avec l'exécuteur *shell* (Docker sur Mac
+n'exécute que des conteneurs Linux). Prérequis : outils en ligne de commande Xcode
+(`xcode-select --install`) et Homebrew ; le job installe go, node, cmake, ninja, openssl@3
+et pkgconf au premier passage.
+
+```bash
+brew install gitlab-runner
+gitlab-runner register --url https://gitlab.com --token <jeton glrt-…> --executor shell
+brew services start gitlab-runner
+```
+
+Le jeton se crée dans *Settings → CI/CD → Runners → New project runner* avec le tag `macos`,
+sans cocher « Run untagged jobs ». Le projet étant public, le runner exécute le code des
+pipelines sur ce Mac :
+
+- cocher **Protected** sur le runner : seuls les pipelines des branches et tags protégés
+  l'utilisent ;
+- protéger les tags `v*` (*Settings → Repository → Protected tags*) ;
+- les merge requests venant de forks tournent dans le projet du fork et n'ont pas accès à ce
+  runner.
 
 ## Langues
 
