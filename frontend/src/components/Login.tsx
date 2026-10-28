@@ -34,9 +34,11 @@ const mechanismIcons: Record<string, typeof Mail> = {
 interface Props {
   settings: Settings | null;
   onLoggedIn: () => void;
+  /** Version of the application (git commit), shown at the bottom. */
+  version?: string;
 }
 
-export default function Login({ settings, onLoggedIn }: Props) {
+export default function Login({ settings, onLoggedIn, version }: Props) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [subdomain, setSubdomain] = useState('');
@@ -303,6 +305,7 @@ export default function Login({ settings, onLoggedIn }: Props) {
             </div>
           )}
         </div>
+        {version && <div className="login-footer muted">{version}</div>}
       </div>
     </div>
   );

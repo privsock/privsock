@@ -455,7 +455,7 @@ export default function App() {
   }
 
   if (!state.loggedIn) {
-    return <Login settings={settings} onLoggedIn={onLoggedIn} />;
+    return <Login settings={settings} onLoggedIn={onLoggedIn} version={state.version} />;
   }
 
   const isMac = state.os === 'darwin';
@@ -686,9 +686,12 @@ export default function App() {
         <span className="status-item">{t('{n} entrées', { n: connections.length })}</span>
         <span className="status-item">{t('{n} session(s) active(s)', { n: activeCount })}</span>
         <span className="spacer" />
-        <span className={`status-item ${state.freerdp ? '' : 'warn'}`} title={state.freerdp || state.freerdpError}>
-          {state.freerdp ? t('FreeRDP : {name}', { name: state.freerdp.split(/[\\/]/).pop() || '' }) : t('FreeRDP introuvable')}
-        </span>
+        {/* The external FreeRDP client only matters when it is used instead of the embedded engine. */}
+        {(!state.rdpEmbedded || settings.rdpClient === 'external') && (
+          <span className={`status-item ${state.freerdp ? '' : 'warn'}`} title={state.freerdp || state.freerdpError}>
+            {state.freerdp ? t('FreeRDP : {name}', { name: state.freerdp.split(/[\\/]/).pop() || '' }) : t('FreeRDP introuvable')}
+          </span>
+        )}
         {expires && <span className="status-item">{t("Jeton valide jusqu'à {time}", { time: expires.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}</span>}
         <span className="status-item muted" title={t('Version (commit git)')}>{state.version}</span>
       </footer>
