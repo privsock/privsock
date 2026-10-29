@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PAM Desktop Manager — RDP, SSH, SFTP and PostgreSQL through your PAM gateway</title>
+  <meta name="description" content="Free desktop connection manager for the PAM access gateway: one sign-in, all your machines, RDP, SSH, SFTP and PostgreSQL sessions in tabs. macOS, Windows and Linux.">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-project="{{PROJECT_URL}}">
+  <header class="nav">
+    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28"> PAM Desktop Manager</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="#security">Security</a>
+      <a href="{{PROJECT_URL}}" class="nav-source">Source code</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-text">
+        <img class="hero-icon" src="assets/icon.png" alt="PAM Desktop Manager" width="96" height="96">
+        <h1>Your servers, through the PAM gateway, <span class="grad">in one window.</span></h1>
+        <p class="lead">
+          Sign in once to your PAM platform and every machine you are entitled to is there.
+          Double-click: the RDP desktop, SSH terminal, file transfer or database console opens in a tab —
+          no connection strings, no tokens to copy.
+        </p>
+        <div class="cta">
+          <a class="btn primary" id="cta-download" href="#download">Download</a>
+          <a class="btn" href="#features">See the features</a>
+        </div>
+        <p class="meta" id="cta-meta">Free and open source · macOS, Windows and Linux</p>
+      </div>
+
+      <!-- Stylized view of the application window. -->
+      <div class="window" aria-hidden="true">
+        <div class="win-bar"><i></i><i></i><i></i><span>PAM Desktop Manager</span></div>
+        <div class="win-body">
+          <aside class="win-tree">
+            <div class="tree-search">Search machines…</div>
+            <div class="tree-group">▾ corp.example</div>
+            <div class="tree-item"><b class="rdp">RDP</b> srv-ad01</div>
+            <div class="tree-item on"><b class="ssh">SSH</b> srv-web01</div>
+            <div class="tree-item"><b class="ssh">SSH</b> srv-batch02</div>
+            <div class="tree-item"><b class="pg">PG</b> billing-db</div>
+            <div class="tree-group">▾ Favorites</div>
+            <div class="tree-item"><b class="rdp">RDP</b> jump-win</div>
+          </aside>
+          <div class="win-main">
+            <div class="win-tabs"><span>srv-ad01</span><span class="on">srv-web01</span><span>billing-db</span></div>
+            <pre class="win-term"><span class="g">admin@srv-web01</span>:<span class="b">~</span>$ systemctl status nginx
+<span class="g">●</span> nginx.service - A high performance web server
+   Active: <span class="g">active (running)</span> since Tue 08:12
+<span class="g">admin@srv-web01</span>:<span class="b">~</span>$ ls releases/
+<span class="b">40</span>  <span class="b">41</span>  <span class="b">42</span>  <span class="c">current -> 42</span>
+<span class="g">admin@srv-web01</span>:<span class="b">~</span>$ <span class="cursor"> </span></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <h2>Everything you open through the gateway</h2>
+      <p class="section-lead">One application for the protocols of your PAM access portal, with the MFA handled for you.</p>
+      <div class="grid">
+        <article class="card">
+          <div class="card-icon rdp">RDP</div>
+          <h3>Remote desktop in a tab</h3>
+          <p>Embedded RDP engine, sharp on high-density displays. Detach a session into its own window, go full screen, re-attach — without reconnecting.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon ssh">SSH</div>
+          <h3>Built-in terminal</h3>
+          <p>SSH sessions with the temporary key of the platform, in tabs. Color themes, from Darcula and Monokai to your own.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon sftp">SFTP</div>
+          <h3>Two-pane file transfer</h3>
+          <p>Your computer on the left, the server on the right. Drag and drop files and folders, rename, delete, follow the transfer queue.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon pg">PG</div>
+          <h3>PostgreSQL client</h3>
+          <p>Database explorer, SQL consoles with completion, data editor, roles and administration, plus a <code>psql</code> console.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon mfa">MFA</div>
+          <h3>One sign-in</h3>
+          <p>Password, push, OTP, SMS, e-mail or your identity provider. The temporary passwords and keys are fetched for each session.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon kbd">KBD</div>
+          <h3>Any keyboard, any server</h3>
+          <p>Type with your own layout on a server configured for another one: characters are converted for the remote layout.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon files">⇅</div>
+          <h3>Files in RDP sessions</h3>
+          <p>Drop files on a session to send them; share local folders with the remote desktop.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon lang">Aa</div>
+          <h3>Your language</h3>
+          <p>English, French, German, Spanish and Italian, following your system. Dark and light themes.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download" class="section download">
+      <h2>Download</h2>
+      <p class="section-lead" id="release-info">The latest release is on the project's <a href="{{PROJECT_URL}}/-/releases">releases page</a>.</p>
+      <div class="platforms">
+        <article class="platform" data-os="windows">
+          <h3>Windows</h3>
+          <p class="req">Windows 10 or 11, x64</p>
+          <a class="btn primary" data-asset="windows-amd64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
+          <p class="note">Extract and run <code>pam-desktop-manager.exe</code>. The application is not signed: if SmartScreen stops it, choose <em>More info</em> → <em>Run anyway</em>.</p>
+        </article>
+        <article class="platform" data-os="macos">
+          <h3>macOS</h3>
+          <p class="req">Apple Silicon, macOS 12 or later</p>
+          <a class="btn primary" data-asset="macos-arm64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
+          <p class="note">Move the app to <em>Applications</em>. It is not notarized: on first launch, open <em>System Settings → Privacy &amp; Security</em> and click <em>Open Anyway</em>.</p>
+        </article>
+        <article class="platform" data-os="linux">
+          <h3>Linux</h3>
+          <p class="req">x64 · Debian 12, Ubuntu 22.04 or later</p>
+          <a class="btn primary" data-asset="linux-amd64" href="{{PROJECT_URL}}/-/releases">Download .tar.gz</a>
+          <p class="note">Requires GTK 3 and WebKitGTK 4.1: <code>sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0</code>.</p>
+        </article>
+      </div>
+      <p class="small">Previous versions and release notes: <a href="{{PROJECT_URL}}/-/releases">all releases</a>.</p>
+    </section>
+
+    <section id="security" class="section">
+      <h2>Built for privileged access</h2>
+      <div class="grid three">
+        <article class="card plain">
+          <h3>No secret on disk</h3>
+          <p>Temporary passwords and keys are fetched for each session and kept in memory. The only exception, the key handed to OpenSSH, is readable by you only and deleted when the session ends.</p>
+        </article>
+        <article class="card plain">
+          <h3>Verified gateways</h3>
+          <p>RDP connections are refused when the gateway certificate is not trusted by your system; SSH gateway keys are pinned.</p>
+        </article>
+        <article class="card plain">
+          <h3>Open source</h3>
+          <p>GPL-3.0-or-later. Read the code, build it yourself, report issues on the <a href="{{PROJECT_URL}}">project page</a>.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>© 2026 Jérôme Coste (Kalybus) · <a href="{{PROJECT_URL}}/-/blob/main/LICENSE">GNU GPL v3 or later</a> · <a href="{{PROJECT_URL}}/-/blob/main/THIRD_PARTY_NOTICES.txt">Third-party notices</a> · <a href="{{PROJECT_URL}}">Source code</a></p>
+    <p class="small">PAM Desktop Manager is an independent project, not affiliated with any PAM vendor.</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

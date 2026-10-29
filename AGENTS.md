@@ -348,7 +348,8 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 |---|---|
 | Push, merge request | `test`: translation check, TypeScript types, `go vet` (also for Windows), Go tests (Linux) |
 | `v*` tag (`git tag v1.0.6 && git push origin v1.0.6`) | Linux, macOS, Windows builds, then release |
-| *Run pipeline* (Build → Pipelines) | Linux / macOS / Windows builds, no release |
+| *Run pipeline* (Build → Pipelines) | Linux / macOS / Windows builds, website, no release |
+| `website/` changed on the default branch | website (GitLab Pages) |
 
 - **Linux** (`golang:1.26-trixie`): static libfreerdp, `freerdp webkit2_41` build,
   `.tar.gz` archive (requires GTK 3 and WebKitGTK 4.1 on the user's computer).
@@ -362,6 +363,12 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 - **Release**: the archives are uploaded to the project's generic package registry
   (`pam-desktop-manager/<tag>`), then the GitLab release is created with the links. The
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
+- **Website** (`pages` job, `website/`): static presentation and download page on GitLab
+  Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
+  `public/`, replaces `{{PROJECT_URL}}` and writes `release.json` (latest release, from the
+  releases API); `app.js` reads it for the download links, which otherwise point to the
+  releases page. Deployed after each release and when `website/` changes on the default
+  branch. Local preview: `website/build.sh /tmp/site && python3 -m http.server -d /tmp/site`.
 - libfreerdp (≈ 5 min) is cached per platform and rebuilt when `scripts/build-freerdp.sh`
   or the patches change.
 

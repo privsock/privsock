@@ -20,7 +20,8 @@ Italian.
 
 ## Installation
 
-Download the archive for your system from the project's **Releases** page.
+Download the archive for your system from the project's website (GitLab Pages) or its
+**Releases** page.
 
 ### Windows
 
