@@ -112,8 +112,12 @@ case "${MINGW:+cross-}$(uname -s)" in
     ;;
 esac
 
+# USE_VERSION_FROM_GIT_TAG=OFF: the sources sit inside this project's git
+# repository, whose tag (v1.1.3…) FreeRDP would take for its own version on a
+# tagged commit (freerdp1.pc instead of freerdp3.pc).
 cmake -S "$SRC" -B "$WORK/out" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DUSE_VERSION_FROM_GIT_TAG=OFF \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DBUILD_SHARED_LIBS=OFF \

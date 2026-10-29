@@ -39,6 +39,21 @@ case " $* " in
       out=$(printf ' %s ' "$out" | sed 's# -lstdc++ # -lc++ #g')
       out="$out -lz -framework CoreFoundation -framework CoreServices -framework Security -framework Foundation -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework CoreMedia -framework IOKit"
     fi
+    # pkg-config --static repeats the same libraries hundreds of times: on
+    # Linux the link command then exceeds the limit of what gcc passes to the
+    # linker ("Argument list too long"). Keep the first -L of each directory
+    # and the last occurrence of each library, which preserves the static
+    # link order (a library after everything that uses it).
+    out=$(printf '%s\n' $out | awk '
+      { tok[NR] = $0; if ($0 ~ /^-l/ || $0 ~ /\.a$/) last[$0] = NR }
+      END {
+        for (i = 1; i <= NR; i++) {
+          t = tok[i]
+          if (t ~ /^-L/) { if (seen[t]++) continue }
+          else if ((t ~ /^-l/ || t ~ /\.a$/) && last[t] != i) continue
+          printf "%s ", t
+        }
+      }')
     ;;
 esac
 printf '%s\n' "$out"
