@@ -103,6 +103,11 @@ Tabs can be reordered by drag and drop.
 
 - The terminal uses your system's OpenSSH client (included in macOS, Linux and Windows
   10/11). A built-in engine, without OpenSSH, is available in the settings.
+- **Terminal theme**: **Settings → SSH → Terminal theme**. Pick a built-in theme (Darcula,
+  Monokai, Dracula, One Dark, Nord, Solarized, high contrast…) or click **Customize** to
+  create your own from the one shown and adjust each color, with a live preview. Themes can
+  be shared: **Export** copies a theme as JSON, **Import** reads one from the clipboard
+  (also accepts Windows Terminal color schemes).
 - **File transfer**: right-click an SSH machine → **File transfer (SFTP)**. Your computer is
   on the left, the server on the right.
   - drag files from one pane to the other, or from Finder / Explorer;

@@ -557,3 +557,34 @@ func TestDeleteEntryClearsFavorite(t *testing.T) {
 		t.Fatalf("favorites on disk = %v", d.Favorites)
 	}
 }
+
+// Custom terminal themes are saved, reloaded and deep-copied: editing the
+// returned colors must not change the stored settings.
+func TestTerminalThemes(t *testing.T) {
+	t.Parallel()
+	s, path := openTemp(t)
+	if got := s.Settings(); got.TerminalTheme != "" || len(got.TerminalThemes) != 0 {
+		t.Fatalf("defaults: %q %v", got.TerminalTheme, got.TerminalThemes)
+	}
+	err := s.UpdateSettings(func(st *Settings) {
+		st.TerminalTheme = "custom-1"
+		st.TerminalThemes = []TerminalTheme{{ID: "custom-1", Name: "Mine", Base: "darcula", Colors: map[string]string{"background": "#101010"}}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Settings()
+	got.TerminalThemes[0].Colors["background"] = "#ffffff"
+	got.TerminalThemes[0].Name = "changed"
+	if again := s.Settings(); again.TerminalThemes[0].Colors["background"] != "#101010" || again.TerminalThemes[0].Name != "Mine" {
+		t.Fatalf("the store shares its themes: %+v", again.TerminalThemes)
+	}
+	reopened, err := openPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := reopened.Settings()
+	if st.TerminalTheme != "custom-1" || len(st.TerminalThemes) != 1 || st.TerminalThemes[0].Base != "darcula" || st.TerminalThemes[0].Colors["background"] != "#101010" {
+		t.Fatalf("after reload: %q %+v", st.TerminalTheme, st.TerminalThemes)
+	}
+}

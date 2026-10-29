@@ -6,6 +6,7 @@ import { Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import { api, errorMessage, Settings } from '../api';
 import { t } from '../i18n';
+import { resolveTerminalTheme } from '../terminal/themes';
 
 // One global listener per event, dispatched to the terminals by tab id.
 type Handler = { data: (b: Uint8Array) => void; closed: (reason: string) => void };
@@ -22,28 +23,6 @@ function wire() {
   });
   api.on('ssh:closed', (id: string, reason: string) => handlers.get(id)?.closed(reason));
 }
-
-const darkTheme = {
-  background: '#14161b',
-  foreground: '#d8dee9',
-  cursor: '#5eb1ff',
-  selectionBackground: '#2c4a6e',
-  black: '#1d2026', red: '#f2777a', green: '#99cc99', yellow: '#ffcc66',
-  blue: '#6699cc', magenta: '#cc99cc', cyan: '#66cccc', white: '#d3d0c8',
-  brightBlack: '#5c6370', brightRed: '#ff8a8d', brightGreen: '#b5e8b5', brightYellow: '#ffd98a',
-  brightBlue: '#8cbcf0', brightMagenta: '#e0b3e0', brightCyan: '#8ae6e6', brightWhite: '#ffffff',
-};
-
-const lightTheme = {
-  background: '#fbfcfd',
-  foreground: '#24292f',
-  cursor: '#0969da',
-  selectionBackground: '#b6d7ff',
-  black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#9a6700',
-  blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
-  brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01',
-  brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
-};
 
 type Status = 'connecting' | 'connected' | 'closed' | 'error';
 
@@ -83,7 +62,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
       cursorBlink: true,
       allowProposedApi: true,
       scrollback: 10000,
-      theme: settings.theme === 'light' ? lightTheme : darkTheme,
+      theme: resolveTerminalTheme(settings),
     });
     const f = new FitAddon();
     t.loadAddon(f);
@@ -113,9 +92,9 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     if (!t) return;
     t.options.fontSize = settings.terminalFontSize || 14;
     t.options.fontFamily = settings.terminalFont;
-    t.options.theme = settings.theme === 'light' ? lightTheme : darkTheme;
+    t.options.theme = resolveTerminalTheme(settings);
     fit.current?.fit();
-  }, [settings.terminalFontSize, settings.terminalFont, settings.theme]);
+  }, [settings.terminalFontSize, settings.terminalFont, settings.theme, settings.terminalTheme, settings.terminalThemes]);
 
   // (Re)connect.
   useEffect(() => {
@@ -148,7 +127,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
   }, [active]);
 
   return (
-    <div className="terminal-tab" style={{ display: active ? 'flex' : 'none' }}>
+    <div className="terminal-tab" style={{ display: active ? 'flex' : 'none', background: resolveTerminalTheme(settings).background }}>
       <div className="terminal-host" ref={host} />
       {status === 'connecting' && (
         <div className="terminal-overlay">

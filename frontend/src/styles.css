@@ -1304,6 +1304,83 @@ code {
 [data-theme='light'] .terminal-tab {
   background: #fbfcfd;
 }
+/* Terminal theme settings (SSH tab of the settings). */
+.theme-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 30px;
+}
+.theme-preview {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+.theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  margin-top: 8px;
+}
+.theme-swatches span {
+  height: 12px;
+  border-radius: 2px;
+}
+.theme-editor {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--bg-elev);
+}
+.theme-editor-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.theme-editor-head .field {
+  flex: 1;
+  margin-bottom: 0;
+}
+.theme-colors {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 16px;
+  margin-top: 10px;
+}
+.theme-color {
+  display: grid;
+  grid-template-columns: 28px 1fr 92px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.theme-color input[type='color'] {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+.theme-color input.mono {
+  padding: 3px 6px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text);
+}
+.theme-color input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
 .terminal-host {
   flex: 1;
   min-height: 0;

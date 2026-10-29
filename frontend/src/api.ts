@@ -2,6 +2,7 @@
 import * as Go from '../wailsjs/go/main/App';
 import * as ViewerGo from '../wailsjs/go/main/Viewer';
 import { ClipboardGetText, ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
+import type { CustomTheme } from './terminal/themes';
 
 export type Protocol = 'rdp' | 'ssh' | 'postgres';
 
@@ -70,6 +71,9 @@ export interface Settings {
   sshTerminal: string;
   terminalFontSize: number;
   terminalFont: string;
+  /** "" follows the application theme; otherwise a built-in or custom theme ID. */
+  terminalTheme: string;
+  terminalThemes: CustomTheme[] | null;
   diagnostics: boolean;
   dbDefaultDatabase: string;
   dbSslMode: string;

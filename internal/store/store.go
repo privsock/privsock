@@ -5,6 +5,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,11 @@ type Settings struct {
 	SSHTerminal      string `json:"sshTerminal"` // custom external terminal command, "{ssh}" is replaced by the ssh argv
 	TerminalFontSize int    `json:"terminalFontSize"`
 	TerminalFont     string `json:"terminalFont"`
+	// TerminalTheme is the color theme of the terminal tabs: "" follows the
+	// application theme, otherwise a built-in theme ID (frontend/src/terminal/
+	// themes.ts) or the ID of one of TerminalThemes.
+	TerminalTheme  string          `json:"terminalTheme"`
+	TerminalThemes []TerminalTheme `json:"terminalThemes"` // custom themes
 
 	// Databases (PostgreSQL through the PAM database proxy)
 	DBDefaultDatabase string `json:"dbDefaultDatabase"` // database opened first ("postgres")
@@ -85,6 +91,17 @@ func (s Settings) Resolution() string {
 type Drive struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+}
+
+// TerminalTheme is a custom terminal color theme. Colors maps the xterm.js
+// theme keys (background, foreground, cursor, selectionBackground, black…
+// brightWhite) to CSS colors; missing keys come from the built-in theme it
+// was created from.
+type TerminalTheme struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Base   string            `json:"base"`
+	Colors map[string]string `json:"colors"`
 }
 
 // DropDriveName is the name of the exchange folder in the sessions.
@@ -226,9 +243,21 @@ func (s *Store) saveLocked() error {
 func (s *Store) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.data.Settings
-	// Deep copy: the caller must not share the drive list with the store.
-	out.RDPDrives = slices.Clone(out.RDPDrives)
+	return cloneSettings(s.data.Settings)
+}
+
+// cloneSettings deep-copies the slices and maps of the settings: callers must
+// not share them with the store.
+func cloneSettings(in Settings) Settings {
+	out := in
+	out.RDPDrives = slices.Clone(in.RDPDrives)
+	if in.TerminalThemes != nil {
+		out.TerminalThemes = make([]TerminalTheme, len(in.TerminalThemes))
+		for i, th := range in.TerminalThemes {
+			th.Colors = maps.Clone(th.Colors)
+			out.TerminalThemes[i] = th
+		}
+	}
 	return out
 }
 
@@ -236,8 +265,7 @@ func (s *Store) Settings() Settings {
 func (s *Store) SaveSettings(settings Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	settings.RDPDrives = slices.Clone(settings.RDPDrives)
-	s.data.Settings = settings
+	s.data.Settings = cloneSettings(settings)
 	return s.saveLocked()
 }
 

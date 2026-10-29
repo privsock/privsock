@@ -1117,6 +1117,24 @@ export namespace store {
 	        this.description = source["description"];
 	    }
 	}
+	export class TerminalTheme {
+	    id: string;
+	    name: string;
+	    base: string;
+	    colors: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new TerminalTheme(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.base = source["base"];
+	        this.colors = source["colors"];
+	    }
+	}
 	export class Settings {
 	    lastUsername: string;
 	    tenantSubdomain: string;
@@ -1149,6 +1167,8 @@ export namespace store {
 	    sshTerminal: string;
 	    terminalFontSize: number;
 	    terminalFont: string;
+	    terminalTheme: string;
+	    terminalThemes: TerminalTheme[];
 	    dbDefaultDatabase: string;
 	    dbSslMode: string;
 	    dbMaxRows: number;
@@ -1195,6 +1215,8 @@ export namespace store {
 	        this.sshTerminal = source["sshTerminal"];
 	        this.terminalFontSize = source["terminalFontSize"];
 	        this.terminalFont = source["terminalFont"];
+	        this.terminalTheme = source["terminalTheme"];
+	        this.terminalThemes = this.convertValues(source["terminalThemes"], TerminalTheme);
 	        this.dbDefaultDatabase = source["dbDefaultDatabase"];
 	        this.dbSslMode = source["dbSslMode"];
 	        this.dbMaxRows = source["dbMaxRows"];

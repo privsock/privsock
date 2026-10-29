@@ -5,6 +5,7 @@ import { useToast } from './Toasts';
 import { defaultPort } from './icons';
 import { LANGUAGES, t } from '../i18n';
 import { resolutionMode } from '../rdp/resolution';
+import TerminalThemeSettings from '../terminal/TerminalThemeSettings';
 
 /** Inserts elements into a translated sentence in place of its {name} placeholders. */
 function markup(text: string, nodes: Record<string, ReactNode>): ReactNode {
@@ -272,7 +273,8 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
 
   const reset = async () => {
     const d = await api.defaultSettings();
-    setS({ ...d, lastUsername: s.lastUsername, tenantSubdomain: s.tenantSubdomain, identityUrl: s.identityUrl });
+    // Custom terminal themes are user content: kept (only the selection is reset).
+    setS({ ...d, lastUsername: s.lastUsername, tenantSubdomain: s.tenantSubdomain, identityUrl: s.identityUrl, terminalThemes: s.terminalThemes });
   };
 
   const browse = async () => {
@@ -642,6 +644,7 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                     <input value={s.terminalFont} onChange={(e) => set('terminalFont', e.target.value)} />
                   </label>
                 </div>
+                <TerminalThemeSettings s={s} update={(p) => setS((prev) => ({ ...prev, ...p }))} />
                 </>
               ) : (
                 <>

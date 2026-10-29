@@ -57,7 +57,9 @@ Connection manager backed by the **PAM access gateway**:
     available;
   - **SSH**: a built-in terminal tab (xterm.js) connects to the PAM gateway with the **MFA
     caching SSH key**. It runs the system's OpenSSH client in a pseudo-terminal (or,
-    optionally, the native Go engine). An external terminal is also possible;
+    optionally, the native Go engine). An external terminal is also possible. Color themes:
+    built-in ones and custom ones (`frontend/src/terminal/themes.ts`, saved in
+    `Settings.terminalThemes`; JSON import / export, Windows Terminal schemes accepted);
   - **SFTP** (SSH targets): a two-pane file transfer tab, the local computer on the left and
     the server on the right, FileZilla-style;
 - **PostgreSQL**: explorer, SQL consoles, data editor, administration and `psql` through the
