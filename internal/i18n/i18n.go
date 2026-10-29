@@ -1,11 +1,12 @@
 // Package i18n translates the messages produced by the Go side (errors,
-// session states…) shown in the UI. French is the source language: messages
-// are written in French in the code and serve as keys of the catalogs
-// (locales/<lang>.json, kept in sync by scripts/i18n.py).
+// session states…) shown in the UI. The code uses text keys
+// ("namespace.name"), translated by the catalogs locales/<lang>.json (French
+// is the reference language, kept in sync by scripts/i18n.py).
 //
-// Use T for plain strings and Tf / Errorf with fmt verbs; the argument must be
-// a string literal so that scripts/i18n.py can extract it. Messages built at
-// package initialisation are not translated: translate at the point of use.
+// Use T for plain strings and Tf / Errorf when the message has fmt verbs; the
+// key must be a string literal so that scripts/i18n.py can find it. Messages
+// built at package initialisation are not translated: translate at the point
+// of use.
 package i18n
 
 import (
@@ -16,9 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 )
-
-// Source is the language of the messages in the code.
-const Source = "fr"
 
 // Fallback is used when the system language is not supported.
 const Fallback = "en"
@@ -35,11 +33,8 @@ var (
 )
 
 func init() {
-	current.Store(Source)
+	current.Store(Fallback)
 	for _, lang := range Supported {
-		if lang == Source {
-			continue
-		}
 		data, err := files.ReadFile("locales/" + lang + ".json")
 		if err != nil {
 			continue
@@ -89,16 +84,16 @@ func Set(lang string) {
 // Lang returns the current language.
 func Lang() string { return current.Load().(string) }
 
-// T translates a message written in the source language.
-func T(src string) string {
-	lang := Lang()
-	if lang == Source {
-		return src
-	}
-	if tr := catalogs[lang][src]; tr != "" {
+// T translates a text key: current language, then Fallback, then the key
+// itself.
+func T(key string) string {
+	if tr := catalogs[Lang()][key]; tr != "" {
 		return tr
 	}
-	return src
+	if tr := catalogs[Fallback][key]; tr != "" {
+		return tr
+	}
+	return key
 }
 
 // Tf translates a format string, then formats it.

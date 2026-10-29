@@ -57,7 +57,7 @@ func (a *App) dbParams(connectionID, db string) (pg.ConnParams, error) {
 		return pg.ConnParams{}, err
 	}
 	if c.Protocol != "postgres" {
-		return pg.ConnParams{}, i18n.Errorf("protocole non supporté : %s", c.Protocol)
+		return pg.ConnParams{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
 	}
 	client, err := a.currentClient()
 	if err != nil {
@@ -69,7 +69,7 @@ func (a *App) dbParams(connectionID, db string) (pg.ConnParams, error) {
 	}
 	token, err := client.MFACachingDBPassword()
 	if err != nil {
-		return pg.ConnParams{}, i18n.Errorf("jeton MFA caching de base de données indisponible : %w", err)
+		return pg.ConnParams{}, i18n.Errorf("db.database_mfa_caching_token", err)
 	}
 	s := a.store.Settings()
 	if db == "" {

@@ -9,5 +9,5 @@ import "pam-desktop-manager/internal/i18n"
 func Available() bool { return false }
 
 func startEngine(*Session, []string) error {
-	return i18n.Error("moteur RDP intégré non compilé (option -tags freerdp)")
+	return i18n.Error("rdp.embedded_rdp_engine_not_compiled")
 }

@@ -486,7 +486,7 @@ func TestKeyboardArgAndLayouts(t *testing.T) {
 
 // Not parallel: switches the global language.
 func TestKeyboardLayoutNamesTranslated(t *testing.T) {
-	defer i18n.Set(i18n.Source)
+	defer i18n.Set("fr")
 	i18n.Set("fr")
 	fr := KeyboardLayouts()
 	i18n.Set("en")

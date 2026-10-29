@@ -125,7 +125,7 @@ const serverNode = (server: ServerInfo | null): TreeNode => ({
   id: ROOT_ID,
   parent: null,
   kind: 'server',
-  label: server ? t('PostgreSQL {version}', { version: server.version }) : 'PostgreSQL',
+  label: server ? t('db.postgresql', { version: server.version }) : 'PostgreSQL',
   hint: server?.currentUser,
 });
 
@@ -159,8 +159,8 @@ export default function Explorer(p: ExplorerProps) {
     async (n: TreeNode): Promise<Fetched> => {
       switch (n.kind) {
         case 'server': {
-          const dbs: TreeNode = { id: DATABASES_ID, parent: n.id, kind: 'databases', label: t('Bases de données') };
-          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: t('Rôles') };
+          const dbs: TreeNode = { id: DATABASES_ID, parent: n.id, kind: 'databases', label: t('common.databases') };
+          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: t('db.roles') };
           return { nodes: [dbs, roles], children: { [n.id]: [DATABASES_ID, ROLES_ID] } };
         }
         case 'databases': {
@@ -174,13 +174,13 @@ export default function Explorer(p: ExplorerProps) {
             data: d,
             label: d.name,
             hint: formatSize(d.sizeBytes),
-            title: [d.comment, t('Propriétaire : {owner}', { owner: d.owner }), `${d.encoding} · ${d.collation}`].filter(Boolean).join('\n'),
+            title: [d.comment, t('db.owner_2', { owner: d.owner }), `${d.encoding} · ${d.collation}`].filter(Boolean).join('\n'),
           }));
           return { nodes, children: { [n.id]: nodes.map((x) => x.id) } };
         }
         case 'database': {
           const id = schemasId(n.db);
-          const node: TreeNode = { id, parent: n.id, kind: 'schemas', db: n.db, label: t('Schémas') };
+          const node: TreeNode = { id, parent: n.id, kind: 'schemas', db: n.db, label: t('db.schemas') };
           return { nodes: [node], children: { [n.id]: [id] }, expand: [id] };
         }
         case 'schemas': {
@@ -193,7 +193,7 @@ export default function Explorer(p: ExplorerProps) {
             schema: s.name,
             data: s,
             label: s.name,
-            title: [s.comment, t('Propriétaire : {owner}', { owner: s.owner })].filter(Boolean).join('\n'),
+            title: [s.comment, t('db.owner_2', { owner: s.owner })].filter(Boolean).join('\n'),
           }));
           return { nodes, children: { [n.id]: nodes.map((x) => x.id) } };
         }
@@ -285,8 +285,8 @@ export default function Explorer(p: ExplorerProps) {
                 hint: `${c.type}${c.nullable ? '' : ' · NOT NULL'}`,
                 title: [
                   c.type,
-                  c.nullable ? t('Accepte NULL') : t('Non NULL'),
-                  c.identity ? t('Identité : {mode}', { mode: c.identity }) : c.default ? t('Défaut : {expr}', { expr: c.default }) : '',
+                  c.nullable ? t('db.nullable') : t('db.not_null'),
+                  c.identity ? t('db.identity_2', { mode: c.identity }) : c.default ? t('db.default_2', { expr: c.default }) : '',
                   c.comment,
                 ]
                   .filter(Boolean)
@@ -328,7 +328,7 @@ export default function Explorer(p: ExplorerProps) {
               })),
           );
           group('triggers', false, (gid) =>
-            list(d.triggers).map((tr) => ({ id: childId(gid, `tr:${tr.name}`), parent: gid, kind: 'trigger' as const, ...base, data: tr, label: tr.name, hint: tr.enabled ? '' : t('désactivé'), title: tr.definition, leaf: true })),
+            list(d.triggers).map((tr) => ({ id: childId(gid, `tr:${tr.name}`), parent: gid, kind: 'trigger' as const, ...base, data: tr, label: tr.name, hint: tr.enabled ? '' : t('db.disabled'), title: tr.definition, leaf: true })),
           );
           return { nodes, children };
         }
@@ -340,8 +340,8 @@ export default function Explorer(p: ExplorerProps) {
             kind: 'role',
             data: r,
             label: r.name,
-            hint: [r.superuser ? t('superutilisateur') : '', r.login ? '' : t('groupe')].filter(Boolean).join(' · '),
-            title: [r.comment, list(r.memberOf).length ? t('Membre de : {roles}', { roles: list(r.memberOf).join(', ') }) : ''].filter(Boolean).join('\n'),
+            hint: [r.superuser ? t('db.superuser') : '', r.login ? '' : t('db.group')].filter(Boolean).join(' · '),
+            title: [r.comment, list(r.memberOf).length ? t('db.member_2', { roles: list(r.memberOf).join(', ') }) : ''].filter(Boolean).join('\n'),
             leaf: true,
           }));
           return { nodes, children: { [n.id]: nodes.map((x) => x.id) } };
@@ -548,7 +548,7 @@ export default function Explorer(p: ExplorerProps) {
   const admin = (req: AdminRequest, ...refresh: string[]) => setDialog({ req, refresh });
 
   const renameFlow = async (title: string, current: string, req: (newName: string) => { db: string; op: Operation }, refresh: string) => {
-    const name = await ask.prompt({ title, label: t('Nouveau nom'), initial: current, confirmLabel: t('Aperçu SQL…') });
+    const name = await ask.prompt({ title, label: t('common.new_name'), initial: current, confirmLabel: t('db.sql_preview') });
     if (!name || name === current) return;
     const r = req(name);
     admin({ kind: 'preview', db: r.db, op: r.op, title }, refresh);
@@ -602,13 +602,13 @@ export default function Explorer(p: ExplorerProps) {
       case 'database':
         return () =>
           admin(
-            { kind: 'drop', db: serverDb(n.db), op: { kind: 'drop_database', name: n.db }, title: t('Supprimer la base de données'), message: t('La base « {name} » et toutes ses données seront définitivement supprimées.', { name: n.db }), force: true },
+            { kind: 'drop', db: serverDb(n.db), op: { kind: 'drop_database', name: n.db }, title: t('db.drop_database'), message: t('db.database_and_all_data', { name: n.db }), force: true },
             DATABASES_ID,
           );
       case 'schema':
         return () =>
           admin(
-            { kind: 'drop', db: n.db, op: { kind: 'drop_schema', database: n.db, name: n.schema }, title: t('Supprimer le schéma'), message: t('Le schéma « {name} » sera supprimé.', { name: n.schema }), cascade: true },
+            { kind: 'drop', db: n.db, op: { kind: 'drop_schema', database: n.db, name: n.schema }, title: t('db.drop_schema'), message: t('db.schema_will_dropped', { name: n.schema }), cascade: true },
             schemasId(n.db),
           );
       case 'relation': {
@@ -627,7 +627,7 @@ export default function Explorer(p: ExplorerProps) {
               db: n.db,
               op: { kind: kinds[n.data.kind], database: n.db, schema: n.schema, name: n.data.name },
               title: dropTitle(n.data.kind),
-              message: t('« {name} » sera définitivement supprimé(e).', { name: qualified(n.schema, n.data.name) }),
+              message: t('db.will_permanently_deleted', { name: qualified(n.schema, n.data.name) }),
               cascade: true,
             },
             n.parent || ROOT_ID,
@@ -640,8 +640,8 @@ export default function Explorer(p: ExplorerProps) {
               kind: 'drop',
               db: n.db,
               op: { kind: 'drop_function', database: n.db, schema: n.schema, name: routineSignature(n.data) },
-              title: t('Supprimer la fonction'),
-              message: t('La fonction « {name} » sera supprimée.', { name: routineSignature(n.data) }),
+              title: t('db.drop_function'),
+              message: t('db.function_will_dropped', { name: routineSignature(n.data) }),
               cascade: true,
             },
             schemaId(n.db, n.schema),
@@ -653,8 +653,8 @@ export default function Explorer(p: ExplorerProps) {
               kind: 'drop',
               db: n.db,
               op: { kind: 'drop_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name },
-              title: t('Supprimer la colonne'),
-              message: t('La colonne « {column} » de « {table} » et ses données seront supprimées.', { column: n.data.name, table: n.table }),
+              title: t('db.drop_column'),
+              message: t('db.column_and_data_will', { column: n.data.name, table: n.table }),
               cascade: true,
             },
             n.id,
@@ -662,13 +662,13 @@ export default function Explorer(p: ExplorerProps) {
       case 'index':
         return () =>
           admin(
-            { kind: 'drop', db: n.db, op: { kind: 'drop_index', database: n.db, schema: n.schema, name: n.data.name }, title: t('Supprimer l’index'), message: t('L’index « {name} » sera supprimé.', { name: n.data.name }), cascade: true },
+            { kind: 'drop', db: n.db, op: { kind: 'drop_index', database: n.db, schema: n.schema, name: n.data.name }, title: t('db.drop_index'), message: t('db.index_will_dropped', { name: n.data.name }), cascade: true },
             n.id,
           );
       case 'role':
         return () =>
           admin(
-            { kind: 'drop', db: serverDb(), op: { kind: 'drop_role', name: n.data.name }, title: t('Supprimer le rôle'), message: t('Le rôle « {name} » sera supprimé. Il ne doit plus posséder d’objets.', { name: n.data.name }) },
+            { kind: 'drop', db: serverDb(), op: { kind: 'drop_role', name: n.data.name }, title: t('db.drop_role'), message: t('db.role_will_dropped_must', { name: n.data.name }) },
             ROLES_ID,
           );
       default:
@@ -679,18 +679,18 @@ export default function Explorer(p: ExplorerProps) {
   const renameRequest = (n: TreeNode): (() => void) | null => {
     switch (n.kind) {
       case 'database':
-        return () => renameFlow(t('Renommer la base de données'), n.db, (newName) => ({ db: serverDb(n.db), op: { kind: 'rename_database', name: n.db, newName } }), DATABASES_ID);
+        return () => renameFlow(t('db.rename_database'), n.db, (newName) => ({ db: serverDb(n.db), op: { kind: 'rename_database', name: n.db, newName } }), DATABASES_ID);
       case 'schema':
-        return () => renameFlow(t('Renommer le schéma'), n.schema, (newName) => ({ db: n.db, op: { kind: 'rename_schema', database: n.db, name: n.schema, newName } }), schemasId(n.db));
+        return () => renameFlow(t('db.rename_schema'), n.schema, (newName) => ({ db: n.db, op: { kind: 'rename_schema', database: n.db, name: n.schema, newName } }), schemasId(n.db));
       case 'relation':
         return isTableKind(n.data.kind)
-          ? () => renameFlow(t('Renommer la table'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_table', database: n.db, schema: n.schema, name: n.data.name, newName } }), n.parent || ROOT_ID)
+          ? () => renameFlow(t('db.rename_table'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_table', database: n.db, schema: n.schema, name: n.data.name, newName } }), n.parent || ROOT_ID)
           : null;
       case 'column':
         return () =>
-          renameFlow(t('Renommer la colonne'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name, newName } }), n.id);
+          renameFlow(t('db.rename_column'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name, newName } }), n.id);
       case 'role':
-        return () => renameFlow(t('Renommer le rôle'), n.data.name, (newName) => ({ db: serverDb(), op: { kind: 'rename_role', name: n.data.name, newName } }), ROLES_ID);
+        return () => renameFlow(t('db.rename_role'), n.data.name, (newName) => ({ db: serverDb(), op: { kind: 'rename_role', name: n.data.name, newName } }), ROLES_ID);
       default:
         return null;
     }
@@ -700,41 +700,41 @@ export default function Explorer(p: ExplorerProps) {
   const I = 15;
 
   const menuFor = (n: TreeNode): MenuItem[] => {
-    const refresh: MenuItem = { label: t('Actualiser'), icon: <RefreshCw size={I} />, shortcut: 'F5', onClick: () => refreshNode(n.id) };
-    const ddl: MenuItem = { label: t('DDL'), icon: <FileCode size={I} />, onClick: () => openDdl(n) };
+    const refresh: MenuItem = { label: t('common.refresh'), icon: <RefreshCw size={I} />, shortcut: 'F5', onClick: () => refreshNode(n.id) };
+    const ddl: MenuItem = { label: t('db.ddl'), icon: <FileCode size={I} />, onClick: () => openDdl(n) };
     const drop = dropRequest(n);
-    const dropItem: MenuItem[] = drop ? [{ label: t('Supprimer…'), icon: <Trash2 size={I} />, danger: true, shortcut: '⌦', onClick: drop }] : [];
+    const dropItem: MenuItem[] = drop ? [{ label: t('common.delete_2'), icon: <Trash2 size={I} />, danger: true, shortcut: '⌦', onClick: drop }] : [];
     const rename = renameRequest(n);
-    const renameItem: MenuItem[] = rename ? [{ label: t('Renommer…'), icon: <Pencil size={I} />, shortcut: 'F2', onClick: rename }] : [];
+    const renameItem: MenuItem[] = rename ? [{ label: t('common.rename'), icon: <Pencil size={I} />, shortcut: 'F2', onClick: rename }] : [];
     switch (n.kind) {
       case 'server':
         return [
-          { label: t('Nouvelle console'), icon: <SquareTerminal size={I} />, onClick: () => p.onOpenConsole(serverDb()) },
-          { label: t('Nouvelle base de données…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) },
-          { label: t('Nouveau rôle…'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
+          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, onClick: () => p.onOpenConsole(serverDb()) },
+          { label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) },
+          { label: t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
           sep,
           refresh,
         ];
       case 'databases':
-        return [{ label: t('Nouvelle base de données…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) }, sep, refresh];
+        return [{ label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) }, sep, refresh];
       case 'database':
         return [
-          { label: t('Nouvelle console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
-          { label: t('Ouvrir psql ici'), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
+          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
+          { label: t('db.open_psql_here'), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
           sep,
-          { label: t('Nouveau schéma…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, schemasId(n.db)) },
+          { label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, schemasId(n.db)) },
           ...renameItem,
           {
-            label: t('Changer le propriétaire…'),
+            label: t('db.change_owner_2'),
             icon: <UserCog size={I} />,
             onClick: () =>
-              admin({ kind: 'owner', db: serverDb(), op: { kind: 'alter_database_owner', name: n.db }, current: n.data.owner, objectLabel: t('la base « {name} »', { name: n.db }) }, DATABASES_ID),
+              admin({ kind: 'owner', db: serverDb(), op: { kind: 'alter_database_owner', name: n.db }, current: n.data.owner, objectLabel: t('db.database', { name: n.db }) }, DATABASES_ID),
           },
           {
-            label: t('Commentaire…'),
+            label: t('db.comment_2'),
             icon: <MessageSquare size={I} />,
             onClick: () =>
-              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'database', database: n.db, name: n.db }, current: n.data.comment, objectLabel: t('la base « {name} »', { name: n.db }) }, DATABASES_ID),
+              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'database', database: n.db, name: n.db }, current: n.data.comment, objectLabel: t('db.database', { name: n.db }) }, DATABASES_ID),
           },
           ddl,
           sep,
@@ -743,18 +743,18 @@ export default function Explorer(p: ExplorerProps) {
           refresh,
         ];
       case 'schemas':
-        return [{ label: t('Nouveau schéma…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, n.id) }, sep, refresh];
+        return [{ label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, n.id) }, sep, refresh];
       case 'schema':
         return [
-          { label: t('Nouvelle table…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) },
-          { label: t('Nouvelle console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db, `SET search_path TO ${quoteIdent(n.schema)};\n\n`) },
+          { label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) },
+          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db, `SET search_path TO ${quoteIdent(n.schema)};\n\n`) },
           sep,
           ...renameItem,
           {
-            label: t('Commentaire…'),
+            label: t('db.comment_2'),
             icon: <MessageSquare size={I} />,
             onClick: () =>
-              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'schema', database: n.db, schema: n.schema, name: n.schema }, current: n.data.comment, objectLabel: t('le schéma « {name} »', { name: n.schema }) }, schemasId(n.db)),
+              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'schema', database: n.db, schema: n.schema, name: n.schema }, current: n.data.comment, objectLabel: t('db.schema', { name: n.schema }) }, schemasId(n.db)),
           },
           ddl,
           sep,
@@ -764,12 +764,12 @@ export default function Explorer(p: ExplorerProps) {
         ];
       case 'group': {
         const items: MenuItem[] = [];
-        if (n.group === 'tables') items.push({ label: t('Nouvelle table…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) });
+        if (n.group === 'tables') items.push({ label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) });
         if (n.table && n.group === 'columns' && n.relKind && isTableKind(n.relKind))
-          items.push({ label: t('Ajouter une colonne…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.table! }, n.id) });
+          items.push({ label: t('db.add_column_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.table! }, n.id) });
         if (n.table && n.group === 'indexes') {
           const rel = relationNodeOf(n);
-          if (rel) items.push({ label: t('Créer un index…'), icon: <Plus size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.table!, columns: await columnsOf(rel) }, n.id) });
+          if (rel) items.push({ label: t('db.create_index'), icon: <Plus size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.table!, columns: await columnsOf(rel) }, n.id) });
         }
         if (items.length) items.push(sep);
         items.push(refresh);
@@ -779,36 +779,36 @@ export default function Explorer(p: ExplorerProps) {
         const k = n.data.kind;
         const qn = qualified(n.schema, n.data.name);
         const items: MenuItem[] = [];
-        if (hasData(k)) items.push({ label: t('Ouvrir les données'), icon: <Table2 size={I} />, shortcut: 'F4', onClick: () => p.onOpenData(n.db, n.schema, n.data.name, k) });
-        if (hasDetails(k)) items.push({ label: t('Propriétés'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.data.name) });
+        if (hasData(k)) items.push({ label: t('db.open_data'), icon: <Table2 size={I} />, shortcut: 'F4', onClick: () => p.onOpenData(n.db, n.schema, n.data.name, k) });
+        if (hasDetails(k)) items.push({ label: t('db.properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.data.name) });
         items.push(
           {
-            label: hasData(k) ? t('Nouvelle console avec SELECT') : t('Nouvelle console'),
+            label: hasData(k) ? t('db.new_console_with_select') : t('db.new_console'),
             icon: <SquareTerminal size={I} />,
             shortcut: '⌘↵',
             onClick: () => p.onOpenConsole(n.db, k === 'sequence' ? `SELECT last_value, is_called\nFROM ${qn};` : selectSql(n.schema, n.data.name)),
           },
-          { label: t('Copier le nom qualifié'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(qn) },
+          { label: t('db.copy_qualified_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(qn) },
           ddl,
           sep,
         );
         if (isTableKind(k)) {
           items.push(...renameItem);
           items.push(
-            { label: t('Ajouter une colonne…'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.data.name }, n.id) },
-            { label: t('Créer un index…'), icon: <Hash size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.data.name, columns: await columnsOf(n) }, n.id) },
+            { label: t('db.add_column_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.data.name }, n.id) },
+            { label: t('db.create_index'), icon: <Hash size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.data.name, columns: await columnsOf(n) }, n.id) },
             {
-              label: t('Commentaire…'),
+              label: t('db.comment_2'),
               icon: <MessageSquare size={I} />,
               onClick: () =>
                 admin(
-                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'table', database: n.db, schema: n.schema, name: n.data.name }, current: n.data.comment, objectLabel: t('la table « {name} »', { name: qn }) },
+                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'table', database: n.db, schema: n.schema, name: n.data.name }, current: n.data.comment, objectLabel: t('db.table_2', { name: qn }) },
                   n.parent || ROOT_ID,
                 ),
             },
             sep,
             {
-              label: t('Vider (TRUNCATE)…'),
+              label: t('db.truncate_truncate'),
               icon: <Eraser size={I} />,
               danger: true,
               onClick: () =>
@@ -817,10 +817,10 @@ export default function Explorer(p: ExplorerProps) {
                     kind: 'drop',
                     db: n.db,
                     op: { kind: 'truncate_table', database: n.db, schema: n.schema, name: n.data.name },
-                    title: t('Vider la table'),
-                    message: t('Toutes les lignes de « {name} » seront définitivement supprimées.', { name: qn }),
+                    title: t('db.truncate_table'),
+                    message: t('db.all_rows_will_permanently', { name: qn }),
                     cascade: true,
-                    confirmLabel: t('Vider'),
+                    confirmLabel: t('db.truncate'),
                   },
                   n.parent || ROOT_ID,
                 ),
@@ -829,9 +829,9 @@ export default function Explorer(p: ExplorerProps) {
         }
         if (k === 'matview')
           items.push({
-            label: t('Rafraîchir la vue matérialisée…'),
+            label: t('db.refresh_materialized_view_2'),
             icon: <RefreshCw size={I} />,
-            onClick: () => admin({ kind: 'preview', db: n.db, op: { kind: 'refresh_matview', database: n.db, schema: n.schema, name: n.data.name }, title: t('Rafraîchir la vue matérialisée') }, n.parent || ROOT_ID),
+            onClick: () => admin({ kind: 'preview', db: n.db, op: { kind: 'refresh_matview', database: n.db, schema: n.schema, name: n.data.name }, title: t('db.refresh_materialized_view') }, n.parent || ROOT_ID),
           });
         items.push(...dropItem);
         if (hasDetails(k)) items.push(sep, refresh);
@@ -840,20 +840,20 @@ export default function Explorer(p: ExplorerProps) {
       case 'column': {
         const editable = isTableKind(n.relKind);
         const items: MenuItem[] = [
-          { label: t('Copier le nom'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(quoteIdent(n.data.name)) },
-          { label: t('Propriétés de la table'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
+          { label: t('db.copy_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(quoteIdent(n.data.name)) },
+          { label: t('db.table_properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
         ];
         if (editable)
           items.push(
             sep,
             ...renameItem,
-            { label: t('Modifier (type, NULL, défaut)…'), icon: <Pencil size={I} />, onClick: () => admin({ kind: 'alter_column', db: n.db, schema: n.schema, table: n.table, column: n.data }, n.id) },
+            { label: t('db.modify_type_null_default'), icon: <Pencil size={I} />, onClick: () => admin({ kind: 'alter_column', db: n.db, schema: n.schema, table: n.table, column: n.data }, n.id) },
             {
-              label: t('Commentaire…'),
+              label: t('db.comment_2'),
               icon: <MessageSquare size={I} />,
               onClick: () =>
                 admin(
-                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'column', database: n.db, schema: n.schema, name: n.table, column: n.data.name }, current: n.data.comment, objectLabel: t('la colonne « {name} »', { name: n.data.name }) },
+                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'column', database: n.db, schema: n.schema, name: n.table, column: n.data.name }, current: n.data.comment, objectLabel: t('db.column_2', { name: n.data.name }) },
                   n.id,
                 ),
             },
@@ -864,24 +864,24 @@ export default function Explorer(p: ExplorerProps) {
         return items;
       }
       case 'index':
-        return [ddl, { label: t('Copier le nom'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.name) }, sep, ...dropItem, sep, refresh];
+        return [ddl, { label: t('db.copy_name'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.name) }, sep, ...dropItem, sep, refresh];
       case 'constraint':
       case 'trigger':
         return [
-          { label: t('Copier la définition'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.definition) },
-          { label: t('Propriétés de la table'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
+          { label: t('db.copy_definition'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.definition) },
+          { label: t('db.table_properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
           sep,
           refresh,
         ];
       case 'routine':
-        return [ddl, { label: t('Copier la signature'), icon: <Copy size={I} />, onClick: () => api.copy(`${quoteIdent(n.schema)}.${routineSignature(n.data)}`) }, sep, ...dropItem, sep, refresh];
+        return [ddl, { label: t('db.copy_signature'), icon: <Copy size={I} />, onClick: () => api.copy(`${quoteIdent(n.schema)}.${routineSignature(n.data)}`) }, sep, ...dropItem, sep, refresh];
       case 'type':
-        return [{ label: t('Copier le nom'), icon: <Copy size={I} />, onClick: () => api.copy(qualified(n.schema, n.name)) }, sep, refresh];
+        return [{ label: t('db.copy_name'), icon: <Copy size={I} />, onClick: () => api.copy(qualified(n.schema, n.name)) }, sep, refresh];
       case 'roles':
-        return [{ label: t('Nouveau rôle…'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
+        return [{ label: t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
       case 'role':
         return [
-          { label: t('Modifier…'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(n.data.name) },
+          { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(n.data.name) },
           ...renameItem,
           ddl,
           sep,
@@ -1029,7 +1029,7 @@ export default function Explorer(p: ExplorerProps) {
           <input
             ref={filterRef}
             value={filter}
-            placeholder={t('Filtrer les éléments chargés')}
+            placeholder={t('db.filter_loaded_items')}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') setFilter('');
@@ -1042,25 +1042,25 @@ export default function Explorer(p: ExplorerProps) {
             spellCheck={false}
           />
           {filter && (
-            <button className="icon-btn small" onClick={() => setFilter('')} title={t('Effacer')}>
+            <button className="icon-btn small" onClick={() => setFilter('')} title={t('db.clear')}>
               <X size={12} />
             </button>
           )}
         </div>
-        <button className="icon-btn small" title={t('Tout replier')} onClick={collapseAll}>
+        <button className="icon-btn small" title={t('db.collapse_all')} onClick={collapseAll}>
           <ChevronsDownUp size={14} />
         </button>
         <button
           className="icon-btn small"
-          title={t('Options d’affichage')}
+          title={t('db.view_options')}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             setMenu({
               x: r.left,
               y: r.bottom + 4,
               items: [
-                { label: t('Afficher les schémas système'), icon: showSystemSchemas ? <Check size={I} /> : null, onClick: () => setShowSystemSchemas((v) => !v) },
-                { label: t('Afficher les rôles système'), icon: showSystemRoles ? <Check size={I} /> : null, onClick: () => setShowSystemRoles((v) => !v) },
+                { label: t('db.show_system_schemas'), icon: showSystemSchemas ? <Check size={I} /> : null, onClick: () => setShowSystemSchemas((v) => !v) },
+                { label: t('db.show_system_roles'), icon: showSystemRoles ? <Check size={I} /> : null, onClick: () => setShowSystemRoles((v) => !v) },
               ],
             });
           }}
@@ -1069,7 +1069,7 @@ export default function Explorer(p: ExplorerProps) {
         </button>
       </div>
       <div className="db-tree" tabIndex={0} ref={listRef} role="tree" onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
-        {!server && <div className="db-tree-empty muted">{t('Non connecté')}</div>}
+        {!server && <div className="db-tree-empty muted">{t('db.not_connected')}</div>}
         {server &&
           rows.map((r) => {
             if (r.type === 'error')
@@ -1077,13 +1077,13 @@ export default function Explorer(p: ExplorerProps) {
                 <div key={`err:${r.id}`} className="db-row db-row-error" style={{ paddingLeft: 8 + r.depth * 14 }} title={r.message}>
                   <AlertCircle size={13} />
                   <span className="db-row-label">{r.message}</span>
-                  <button className="btn small ghost" onClick={() => load(r.id)}>{t('Réessayer')}</button>
+                  <button className="btn small ghost" onClick={() => load(r.id)}>{t('common.retry')}</button>
                 </div>
               );
             if (r.type === 'empty')
               return (
                 <div key={`empty:${r.id}`} className="db-row db-row-empty" style={{ paddingLeft: 8 + r.depth * 14 + 18 }}>
-                  {t('Aucun élément')}
+                  {t('db.no_items')}
                 </div>
               );
             const n = tree.nodes[r.id];
@@ -1143,15 +1143,15 @@ export default function Explorer(p: ExplorerProps) {
 function dropTitle(k: RelationKind): string {
   switch (k) {
     case 'view':
-      return t('Supprimer la vue');
+      return t('db.drop_view');
     case 'matview':
-      return t('Supprimer la vue matérialisée');
+      return t('db.drop_materialized_view');
     case 'sequence':
-      return t('Supprimer la séquence');
+      return t('db.drop_sequence');
     case 'foreign':
-      return t('Supprimer la table étrangère');
+      return t('db.drop_foreign_table');
     default:
-      return t('Supprimer la table');
+      return t('db.drop_table');
   }
 }
 

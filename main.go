@@ -56,7 +56,7 @@ func main() {
 			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{
 				Title:   "PAM Desktop Manager",
-				Message: i18n.Tf("Connexions RDP / SSH via la passerelle PAM\nVersion %s", Version),
+				Message: i18n.Tf("app.rdp_ssh_connections_through", Version) + "\n\n" + Copyright + "\n" + i18n.T("app.license_notice"),
 			},
 		},
 	})

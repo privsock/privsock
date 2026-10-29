@@ -7,14 +7,14 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "author": {
-    "name": "Kalybus",
+    "name": "Jérôme Coste (Kalybus)",
     "email": "contact@jeromecoste.fr"
   },
   "info": {
     "companyName": "PAM Desktop Manager",
     "productName": "PAM Desktop Manager",
     "productVersion": "1.0.0",
-    "copyright": "",
+    "copyright": "Copyright © 2026 Jérôme Coste (Kalybus) — GPL-3.0-or-later",
     "comments": "Connexions RDP/SSH via la passerelle PAM (MFA caching)"
   }
 }

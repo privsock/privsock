@@ -25,19 +25,19 @@ export default function ValueViewer({ column, type, value, onClose }: { column: 
       footer={
         <>
           <span className="muted mono">{type}</span>
-          {value !== null && <span className="muted">{t('{n} caractères', { n: [...value].length })}</span>}
+          {value !== null && <span className="muted">{t('db.characters', { n: [...value].length })}</span>}
           <span className="spacer" />
           {pretty !== null && (
             <label className="check dbc-inline-check">
               <input type="checkbox" checked={formatted} onChange={(e) => setFormatted(e.target.checked)} />
-              {t('JSON formaté')}
+              {t('db.formatted_json')}
             </label>
           )}
           <button className="btn small" onClick={copy} disabled={value === null}>
             {copied ? <Check size={14} className="ok" /> : <Copy size={14} />}
-            {t('Copier')}
+            {t('common.copy')}
           </button>
-          <button className="btn small primary" onClick={onClose}>{t('Fermer')}</button>
+          <button className="btn small primary" onClick={onClose}>{t('common.close')}</button>
         </>
       }
     >

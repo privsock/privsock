@@ -61,7 +61,7 @@ export function CellEditor({ initial, typed, onCommit, onCancel }: { initial: Ce
           }
         }}
       />
-      <button className="rg-editor-null" title={t('Mettre à NULL')} onMouseDown={(e) => e.preventDefault()} onClick={() => commit(null, null)}>
+      <button className="rg-editor-null" title={t('db.set_null')} onMouseDown={(e) => e.preventDefault()} onClick={() => commit(null, null)}>
         NULL
       </button>
     </div>
@@ -72,17 +72,17 @@ export function CellEditor({ initial, typed, onCommit, onCancel }: { initial: Ce
 export function ChangesPreview({ count, sql, error, loading, applying, onApply, onClose }: { count: number; sql: string; error: string; loading: boolean; applying: boolean; onApply: () => void; onClose: () => void }) {
   return (
     <Modal
-      title={t('Valider les modifications')}
+      title={t('db.submit_changes')}
       wide
       onClose={() => !applying && onClose()}
       footer={
         <>
-          <span className="muted">{t('{n} modifications', { n: count })}</span>
+          <span className="muted">{t('db.changes', { n: count })}</span>
           <span className="spacer" />
-          <button className="btn" onClick={onClose} disabled={applying}>{t('Annuler')}</button>
+          <button className="btn" onClick={onClose} disabled={applying}>{t('common.cancel')}</button>
           <button className="btn primary" onClick={onApply} disabled={loading || applying || !sql}>
             {applying && <Loader2 size={14} className="spin" />}
-            {t('Exécuter')}
+            {t('db.execute')}
           </button>
         </>
       }

@@ -98,7 +98,7 @@ export default function RoleEditor({ tabId, role, db, active, onSaved, onOpenCon
         if (!creating) {
           const found = all.find((x) => x.name === role);
           if (!found) {
-            setError(t('Le rôle « {name} » n’existe plus.', { name: role }));
+            setError(t('db.role_no_longer_exists', { name: role }));
           } else {
             const d = toDef(found);
             setOriginal(d);
@@ -155,49 +155,49 @@ export default function RoleEditor({ tabId, role, db, active, onSaved, onOpenCon
     <div className="db-view" style={{ display: active ? 'flex' : 'none' }}>
       <div className="db-view-toolbar">
         {def.login ? <User size={15} className="db-ico-role" /> : <Users size={15} className="db-ico-group" />}
-        <strong>{creating ? t('Nouveau rôle') : t('Rôle « {name} »', { name: role })}</strong>
+        <strong>{creating ? t('db.new_role') : t('db.role_2', { name: role })}</strong>
         <span className="spacer" />
         {!creating && (
-          <button className="icon-btn small" title={t('Recharger')} onClick={() => setReload((n) => n + 1)}>
+          <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
             <RefreshCw size={14} />
           </button>
         )}
         <button className="btn small primary" disabled={!valid || loading} onClick={save}>
-          <Save size={13} /> {creating ? t('Créer…') : t('Appliquer…')}
+          <Save size={13} /> {creating ? t('db.create') : t('db.apply')}
         </button>
       </div>
       {loading ? (
-        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('Chargement…')}</div>
+        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('db.loading')}</div>
       ) : error ? (
         <div className="db-view-body"><div className="db-error-box">{error}</div></div>
       ) : (
         <div className="db-view-body">
           <div className="db-role-form">
             <section>
-              <h4>{t('Identité')}</h4>
+              <h4>{t('db.identity')}</h4>
               <label className="field">
-                <span>{t('Nom')}</span>
+                <span>{t('common.name')}</span>
                 <input value={def.name} disabled={!creating} autoFocus={creating} onChange={(e) => set('name', e.target.value)} spellCheck={false} />
               </label>
-              {!creating && <p className="hint">{t('Pour renommer le rôle, utilisez le menu contextuel de l’explorateur.')}</p>}
+              {!creating && <p className="hint">{t('db.to_rename_role_use')}</p>}
               <div className="form-grid">
                 <label className="field">
-                  <span>{creating ? t('Mot de passe') : t('Nouveau mot de passe')}</span>
-                  <input type="password" value={def.password} autoComplete="new-password" placeholder={creating ? t('aucun') : t('inchangé')} onChange={(e) => set('password', e.target.value)} />
+                  <span>{creating ? t('common.password') : t('common.new_password')}</span>
+                  <input type="password" value={def.password} autoComplete="new-password" placeholder={creating ? t('db.none') : t('db.unchanged')} onChange={(e) => set('password', e.target.value)} />
                 </label>
                 <label className="field">
-                  <span>{t('Confirmation')}</span>
+                  <span>{t('db.confirmation')}</span>
                   <input type="password" value={confirm} autoComplete="new-password" onChange={(e) => setConfirm(e.target.value)} className={passwordMismatch ? 'invalid' : ''} />
                 </label>
               </div>
-              {passwordMismatch && <p className="hint db-hint-error">{t('Les mots de passe ne correspondent pas.')}</p>}
+              {passwordMismatch && <p className="hint db-hint-error">{t('db.passwords_do_not_match')}</p>}
               <div className="form-grid">
                 <label className="field">
-                  <span>{t('Limite de connexions (-1 = illimitée)')}</span>
+                  <span>{t('db.connection_limit_1_unlimited')}</span>
                   <input type="number" min={-1} value={def.connLimit} onChange={(e) => set('connLimit', e.target.value === '' ? -1 : Math.max(-1, parseInt(e.target.value, 10) || 0))} />
                 </label>
                 <div className="field">
-                  <span>{t('Valide jusqu’au')}</span>
+                  <span>{t('db.valid_until')}</span>
                   {/* An empty datetime-local shows today's date greyed in WebKit: hidden when there is no limit. */}
                   <label className="check">
                     <input
@@ -205,47 +205,47 @@ export default function RoleEditor({ tabId, role, db, active, onSaved, onOpenCon
                       checked={!validLocal}
                       onChange={(e) => setValidLocal(e.target.checked ? '' : toLocalInput(new Date(Date.now() + 90 * 86400e3).toISOString()))}
                     />{' '}
-                    {t('Sans date d’expiration')}
+                    {t('db.no_expiry_date')}
                   </label>
                   {validLocal && <input type="datetime-local" value={validLocal} onChange={(e) => setValidLocal(e.target.value)} />}
                 </div>
               </div>
               <label className="field">
-                <span>{t('Commentaire')}</span>
+                <span>{t('db.comment')}</span>
                 <textarea rows={2} value={def.comment} onChange={(e) => set('comment', e.target.value)} />
               </label>
             </section>
 
             <section>
-              <h4>{t('Attributs')}</h4>
+              <h4>{t('db.attributes')}</h4>
               <div className="db-role-flags">
-                {flag('login', t('Connexion (LOGIN)'), t('Le rôle peut se connecter : c’est un utilisateur.'))}
-                {flag('inherit', t('Hérite des privilèges (INHERIT)'), t('Le rôle dispose des privilèges des rôles dont il est membre.'))}
-                {flag('createDb', t('Créer des bases (CREATEDB)'), t('Le rôle peut créer des bases de données.'))}
-                {flag('createRole', t('Créer des rôles (CREATEROLE)'), t('Le rôle peut créer, modifier et supprimer des rôles.'))}
-                {flag('replication', t('Réplication (REPLICATION)'), t('Le rôle peut lancer la réplication en continu.'))}
-                {flag('bypassRls', t('Ignorer la sécurité des lignes (BYPASSRLS)'), t('Les politiques de sécurité au niveau des lignes ne s’appliquent pas au rôle.'))}
-                {flag('superuser', t('Superutilisateur (SUPERUSER)'), t('Le rôle contourne toutes les vérifications de droits.'))}
+                {flag('login', t('db.can_login_login'), t('db.role_can_log_in'))}
+                {flag('inherit', t('db.inherit_privileges_inherit'), t('db.role_has_privileges_roles'))}
+                {flag('createDb', t('db.create_databases_createdb'), t('db.role_can_create_databases'))}
+                {flag('createRole', t('db.create_roles_createrole'), t('db.role_can_create_alter'))}
+                {flag('replication', t('db.replication_replication'), t('db.role_can_initiate_streaming'))}
+                {flag('bypassRls', t('db.bypass_row_level_security'), t('db.row_level_security_policies'))}
+                {flag('superuser', t('db.superuser_superuser'), t('db.role_bypasses_all_permission'))}
               </div>
               {def.superuser && (
                 <p className="hint db-hint-warn">
-                  <Shield size={12} /> {t('Un superutilisateur a tous les droits sur le serveur.')}
+                  <Shield size={12} /> {t('db.superuser_has_all_privileges')}
                 </p>
               )}
 
-              <h4>{t('Membre de')}</h4>
+              <h4>{t('db.member')}</h4>
               <div className="db-member-tools">
                 <div className="db-search small">
                   <Search size={13} />
-                  <input value={memberFilter} placeholder={t('Filtrer')} onChange={(e) => setMemberFilter(e.target.value)} spellCheck={false} />
+                  <input value={memberFilter} placeholder={t('db.filter')} onChange={(e) => setMemberFilter(e.target.value)} spellCheck={false} />
                 </div>
                 <label className="check db-inline-check">
                   <input type="checkbox" checked={showSystem} onChange={(e) => setShowSystem(e.target.checked)} />
-                  {t('Rôles système')}
+                  {t('db.system_roles')}
                 </label>
               </div>
               <div className="db-multi tall">
-                {candidates.length === 0 && <div className="muted db-multi-empty">{t('Aucun rôle')}</div>}
+                {candidates.length === 0 && <div className="muted db-multi-empty">{t('db.no_roles')}</div>}
                 {candidates.map((r) => (
                   <label key={r.name} className={`db-multi-item ${def.memberOf.includes(r.name) ? 'on' : ''}`}>
                     <input type="checkbox" checked={def.memberOf.includes(r.name)} onChange={() => toggleMember(r.name)} />
@@ -256,7 +256,7 @@ export default function RoleEditor({ tabId, role, db, active, onSaved, onOpenCon
               </div>
               {!creating && list(roles.find((r) => r.name === role)?.members).length > 0 && (
                 <p className="hint">
-                  {t('Membres : {names}', { names: list(roles.find((r) => r.name === role)?.members).join(', ') })}
+                  {t('db.members', { names: list(roles.find((r) => r.name === role)?.members).join(', ') })}
                 </p>
               )}
             </section>
@@ -268,7 +268,7 @@ export default function RoleEditor({ tabId, role, db, active, onSaved, onOpenCon
           tabId={tabId}
           db={db}
           op={op}
-          title={creating ? t('Créer le rôle') : t('Modifier le rôle')}
+          title={creating ? t('db.create_role') : t('db.modify_role')}
           onClose={() => setOp(null)}
           onDone={() => {
             const name = op.role?.name || '';

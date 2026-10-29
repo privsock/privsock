@@ -157,3 +157,17 @@ names.
 ## Development
 
 Building, architecture, CI and technical choices are described in [`AGENTS.md`](AGENTS.md).
+
+## License
+
+Copyright © 2026 Jérôme Coste (Kalybus).
+
+PAM Desktop Manager is free software: you can redistribute it and/or modify it under the
+terms of the [GNU General Public License](LICENSE) as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later version. It is
+distributed in the hope that it will be useful, but **without any warranty**; without even
+the implied warranty of merchantability or fitness for a particular purpose.
+
+The application includes third-party components (FreeRDP, OpenSSL, OpenH264, Go modules,
+npm packages) under their own licenses, listed in
+[`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) and shipped with every release.

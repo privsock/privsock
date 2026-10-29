@@ -71,7 +71,7 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return TableData{}, i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+		return TableData{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	defer conn.Release()
 	pc := conn.Conn().PgConn()
@@ -153,12 +153,12 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	keys := info.PrimaryKey
 	if len(keys) == 0 {
 		if info.Kind != "table" {
-			return "", i18n.Errorf("%s.%s n'est pas modifiable : pas de clé primaire", schema, table)
+			return "", i18n.Errorf("pg.not_editable_no_primary", schema, table)
 		}
 		keys = []string{"ctid"}
 	}
 	if info.Kind != "table" && info.Kind != "partitioned" {
-		return "", i18n.Errorf("%s.%s n'est pas une table modifiable", schema, table)
+		return "", i18n.Errorf("pg.not_editable_table", schema, table)
 	}
 	qname := qualify(schema, table)
 	type stmt struct {
@@ -204,7 +204,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			}
 			stmts = append(stmts, stmt{sql: fmt.Sprintf("DELETE FROM %s\nWHERE %s;", qname, where), single: true})
 		default:
-			return "", i18n.Errorf("type de modification inconnu : %s", ch.Kind)
+			return "", i18n.Errorf("pg.unknown_change_type", ch.Kind)
 		}
 	}
 	all := make([]string, len(stmts))
@@ -221,7 +221,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return "", i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+		return "", i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	defer conn.Release()
 	pc := conn.Conn().PgConn()
@@ -235,11 +235,11 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	for _, s := range stmts {
 		sets, qerr, err := runSQL(ctx, pc, s.sql, 0)
 		if err != nil {
-			return "", i18n.Errorf("échec de l'instruction :\n%s\n%w", s.sql, err)
+			return "", i18n.Errorf("pg.statement_failed", s.sql, err)
 		}
 		if qerr != nil {
 			rollback()
-			return "", i18n.Errorf("échec de l'instruction :\n%s\n%w", s.sql, queryErrorText(qerr))
+			return "", i18n.Errorf("pg.statement_failed", s.sql, queryErrorText(qerr))
 		}
 		if s.single {
 			var n int64
@@ -248,7 +248,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			}
 			if n != 1 {
 				rollback()
-				return "", i18n.Errorf("%d lignes concernées au lieu d'une, modifications annulées :\n%s", n, s.sql)
+				return "", i18n.Errorf("pg.rows_affected_instead_one", n, s.sql)
 			}
 		}
 	}
@@ -257,7 +257,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			rollback()
 			err = queryErrorText(qerr)
 		}
-		return "", i18n.Errorf("échec de la validation : %w", err)
+		return "", i18n.Errorf("pg.commit_failed", err)
 	}
 	return script, nil
 }
@@ -272,12 +272,12 @@ func keyCondition(keys []string, values map[string]interface{}) (string, error) 
 	for i, k := range keys {
 		v, ok := values[k]
 		if !ok {
-			return "", i18n.Errorf("valeur de la clé %s manquante", k)
+			return "", i18n.Errorf("pg.missing_value_key", k)
 		}
 		switch {
 		case k == "ctid" && len(keys) == 1:
 			if v == nil {
-				return "", i18n.Errorf("valeur de la clé %s manquante", k)
+				return "", i18n.Errorf("pg.missing_value_key", k)
 			}
 			conds[i] = "ctid = " + literal(v) + "::tid"
 		case v == nil:

@@ -48,11 +48,11 @@ function CopyField({ label, value, secret }: { label: string; value: string; sec
       <div className="copy-field">
         <input readOnly value={shown ? value : '•'.repeat(Math.min(value.length, 32))} className="mono" />
         {secret && (
-          <button type="button" className="icon-btn" onClick={() => setShown(!shown)} title={shown ? t('Masquer') : t('Afficher')}>
+          <button type="button" className="icon-btn" onClick={() => setShown(!shown)} title={shown ? t('dialogs.hide') : t('common.show')}>
             {shown ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
         )}
-        <button type="button" className="icon-btn" onClick={copy} title={t('Copier')}>
+        <button type="button" className="icon-btn" onClick={copy} title={t('common.copy')}>
           {copied ? <Check size={16} className="ok" /> : <Copy size={16} />}
         </button>
       </div>
@@ -86,32 +86,32 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
   const saveKey = async () => {
     try {
       const path = await api.saveMfaKey();
-      if (path) toast('success', t('Clé SSH enregistrée'), path);
+      if (path) toast('success', t('dialogs.ssh_key_saved'), path);
     } catch (e) {
-      toast('error', t('Clé SSH MFA caching'), errorMessage(e));
+      toast('error', t('dialogs.mfa_caching_ssh_key'), errorMessage(e));
     }
   };
 
   return (
     <Modal
-      title={t('Jetons MFA caching PAM')}
+      title={t('dialogs.pam_mfa_caching_tokens')}
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={saveKey}>{t('Exporter la clé SSH…')}</button>
+          <button className="btn" onClick={saveKey}>{t('dialogs.export_ssh_key')}</button>
           <span className="spacer" />
           <button className="btn" onClick={load} disabled={busy}>
-            <RefreshCw size={15} className={busy ? 'spin' : ''} /> {t('Nouveau mot de passe')}
+            <RefreshCw size={15} className={busy ? 'spin' : ''} /> {t('common.new_password')}
           </button>
-          <button className="btn primary" onClick={onClose}>{t('Fermer')}</button>
+          <button className="btn primary" onClick={onClose}>{t('common.close')}</button>
         </>
       }
     >
       <p className="muted">
-        {t("Mot de passe à usage RDP généré par le PAM à partir de votre session authentifiée (MFA caching). Il permet de se connecter avec n'importe quel client RDP sans repasser par le MFA, pendant sa durée de validité.")}
+        {t("dialogs.rdp_password_generated_by")}
       </p>
       {busy && !password && <div className="center-pad"><Loader2 className="spin" /></div>}
-      {password && <CopyField label={t('Mot de passe MFA caching (DPA-RDP)')} value={password} secret />}
+      {password && <CopyField label={t('dialogs.mfa_caching_password_dpa')} value={password} secret />}
       {error && <div className="alert error">{error}</div>}
     </Modal>
   );
@@ -126,30 +126,30 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
     api.connectionInfo(conn.id).then(setInfo).catch((e) => setError(errorMessage(e)));
   }, [conn.id]);
   return (
-    <Modal title={t('Connexion PAM — {name}', { name: conn.name })} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>{t('Fermer')}</button>}>
+    <Modal title={t('dialogs.pam_connection', { name: conn.name })} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>{t('common.close')}</button>}>
       {!info && !error && <div className="center-pad"><Loader2 className="spin" /></div>}
       {error && <div className="alert error">{error}</div>}
       {info && (
         <>
           <p className="muted">
             {info.protocol === 'ssh'
-              ? t('Utilisez ces paramètres avec votre client SSH et la clé SSH MFA caching.')
+              ? t('dialogs.use_these_settings_with')
               : info.protocol === 'postgres'
-                ? t('Utilisez ces paramètres avec votre client PostgreSQL ; le mot de passe est le jeton MFA caching de base de données.')
-                : t('Utilisez ces paramètres avec votre client RDP et le mot de passe MFA caching.')}
+                ? t('dialogs.use_these_settings_with_postgresql')
+                : t('dialogs.use_these_settings_with_rdp')}
           </p>
           {info.protocol === 'postgres' ? (
-            <CopyField label={t('Proxy PostgreSQL PAM')} value={`${info.host}:${info.port}`} />
+            <CopyField label={t('dialogs.pam_postgresql_proxy')} value={`${info.host}:${info.port}`} />
           ) : info.protocol === 'ssh' ? (
-            <CopyField label={t('Passerelle SSH PAM')} value={info.port ? `${info.host}:${info.port}` : info.host} />
+            <CopyField label={t('dialogs.pam_ssh_gateway')} value={info.port ? `${info.host}:${info.port}` : info.host} />
           ) : (
             <>
-              {info.gateway && <CopyField label={t('Passerelle Bureau à distance (RD Gateway)')} value={info.gateway} />}
-              <CopyField label={t('Ordinateur')} value={info.host} />
+              {info.gateway && <CopyField label={t('dialogs.remote_desktop_gateway_rd')} value={info.gateway} />}
+              <CopyField label={t('dialogs.computer')} value={info.host} />
             </>
           )}
-          <CopyField label={t("Nom d'utilisateur (chaîne de connexion)")} value={info.username} />
-          <CopyField label={t('Ligne de commande')} value={info.command} />
+          <CopyField label={t("dialogs.username_connection_string")} value={info.username} />
+          <CopyField label={t('dialogs.command_line')} value={info.command} />
         </>
       )}
     </Modal>
@@ -173,13 +173,13 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
 
   return (
     <Modal
-      title={entry.id ? t('Modifier l\'entrée') : t('Nouvelle entrée')}
+      title={entry.id ? t('dialogs.edit_entry') : t('dialogs.new_entry')}
       onClose={onClose}
       footer={
         <>
           <span className="spacer" />
-          <button className="btn" onClick={onClose}>{t('Annuler')}</button>
-          <button className="btn primary" onClick={save}>{t('Enregistrer')}</button>
+          <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
+          <button className="btn primary" onClick={save}>{t('dialogs.save')}</button>
         </>
       }
     >
@@ -196,36 +196,36 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
       </div>
       <div className="form-grid">
         <label className="field span2">
-          <span>{t('Nom')}</span>
-          <input autoFocus value={e.name} onChange={(x) => set('name', x.target.value)} placeholder={t('Serveur de fichiers')} />
+          <span>{t('common.name')}</span>
+          <input autoFocus value={e.name} onChange={(x) => set('name', x.target.value)} placeholder={t('dialogs.file_server')} />
         </label>
         <label className="field">
-          <span>{t('Adresse de la cible *')}</span>
-          <input value={e.address} onChange={(x) => set('address', x.target.value)} placeholder={t('srv01.corp.local ou 10.0.0.12')} spellCheck={false} />
+          <span>{t('dialogs.target_address')}</span>
+          <input value={e.address} onChange={(x) => set('address', x.target.value)} placeholder={t('dialogs.srv01_corp_local_or')} spellCheck={false} />
         </label>
         <label className="field">
-          <span>{t('Port')}</span>
+          <span>{t('common.port')}</span>
           <input type="number" value={e.port || ''} onChange={(x) => set('port', parseInt(x.target.value) || 0)} placeholder={String(defaultPort(e.protocol))} />
         </label>
         <label className="field">
-          <span>{t('Compte cible')} <em className="muted">{t('(vide = ZSP)')}</em></span>
+          <span>{t('common.target_account')} <em className="muted">{t('dialogs.empty_zsp')}</em></span>
           <input value={e.targetUser} onChange={(x) => set('targetUser', x.target.value)} spellCheck={false} />
         </label>
         <label className="field">
-          <span>{t('Domaine')}</span>
+          <span>{t('common.domain')}</span>
           <input value={e.domain} onChange={(x) => set('domain', x.target.value)} spellCheck={false} />
         </label>
         <label className="field">
-          <span>{t('Nom du réseau PAM')}</span>
+          <span>{t('dialogs.pam_network_name')}</span>
           <input value={e.networkName} onChange={(x) => set('networkName', x.target.value)} spellCheck={false} />
         </label>
         <label className="field">
-          <span>{t('Dossier')} <em className="muted">{t('(ex : Prod/Linux)')}</em></span>
+          <span>{t('dialogs.folder')} <em className="muted">{t('dialogs.e_g_prod_linux')}</em></span>
           <input list="folders" value={e.folder} onChange={(x) => set('folder', x.target.value)} />
           <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
         </label>
         <label className="field span2">
-          <span>{t('Description')}</span>
+          <span>{t('common.description')}</span>
           <textarea rows={3} value={e.description} onChange={(x) => set('description', x.target.value)} />
         </label>
       </div>
@@ -266,7 +266,7 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
       await api.saveSettings(s);
       onSaved(s);
     } catch (e) {
-      toast('error', t('Paramètres'), errorMessage(e));
+      toast('error', t('common.settings'), errorMessage(e));
     }
   };
 
@@ -276,7 +276,7 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
   };
 
   const browse = async () => {
-    const p = await api.browseFile(t('Sélectionner le client FreeRDP'));
+    const p = await api.browseFile(t('dialogs.select_freerdp_client'));
     if (p) {
       set('freerdpPath', p);
       runDetect(p);
@@ -286,14 +286,14 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
   return (
     <Modal
       wide
-      title={t('Paramètres')}
+      title={t('common.settings')}
       onClose={onClose}
       footer={
         <>
-          <button className="btn ghost" onClick={reset}>{t('Valeurs par défaut')}</button>
+          <button className="btn ghost" onClick={reset}>{t('dialogs.defaults')}</button>
           <span className="spacer" />
-          <button className="btn" onClick={onClose}>{t('Annuler')}</button>
-          <button className="btn primary" onClick={save}>{t('Enregistrer')}</button>
+          <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
+          <button className="btn primary" onClick={save}>{t('dialogs.save')}</button>
         </>
       }
     >
@@ -301,11 +301,11 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
         <nav className="settings-nav">
           {(
             [
-              ['general', t('Général')],
+              ['general', t('common.general')],
               ['rdp', 'RDP / FreeRDP'],
-              ['ssh', t('SSH / Terminal')],
-              ['db', t('Bases de données')],
-              ['about', t('À propos')],
+              ['ssh', t('dialogs.ssh_terminal')],
+              ['db', t('common.databases')],
+              ['about', t('dialogs.about')],
             ] as [Tab, string][]
           ).map(([k, l]) => (
             <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
@@ -314,76 +314,76 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
         <div className="settings-body">
           {tab === 'general' && (
             <>
-              <h4>{t('Apparence')}</h4>
+              <h4>{t('dialogs.appearance')}</h4>
               <label className="field">
-                <span>{t('Langue')}</span>
+                <span>{t('dialogs.language')}</span>
                 <select value={s.language || ''} onChange={(e) => set('language', e.target.value)}>
-                  <option value="">{t('Langue du système')}</option>
+                  <option value="">{t('dialogs.system_language')}</option>
                   {LANGUAGES.map((l) => (
                     <option key={l.code} value={l.code}>{l.label}</option>
                   ))}
                 </select>
               </label>
               <div className="field">
-                <span>{t('Thème')}</span>
+                <span>{t('dialogs.theme')}</span>
                 <div className="segmented">
-                  <button className={s.theme === 'dark' ? 'on' : ''} onClick={() => set('theme', 'dark')}>{t('Sombre')}</button>
-                  <button className={s.theme === 'light' ? 'on' : ''} onClick={() => set('theme', 'light')}>{t('Clair')}</button>
+                  <button className={s.theme === 'dark' ? 'on' : ''} onClick={() => set('theme', 'dark')}>{t('dialogs.dark')}</button>
+                  <button className={s.theme === 'light' ? 'on' : ''} onClick={() => set('theme', 'light')}>{t('dialogs.light')}</button>
                 </div>
               </div>
               <label className="field">
-                <span>{t('Regrouper les machines PAM par')}</span>
+                <span>{t('dialogs.group_pam_machines_by')}</span>
                 <select value={s.groupBy} onChange={(e) => set('groupBy', e.target.value as Settings['groupBy'])}>
-                  <option value="domain">{t('Domaine')}</option>
-                  <option value="platform">{t('Plateforme / OS')}</option>
-                  <option value="access">{t("Méthode d'accès (vaulté / ZSP)")}</option>
-                  <option value="network">{t('Réseau PAM')}</option>
-                  <option value="none">{t('Aucun regroupement')}</option>
+                  <option value="domain">{t('common.domain')}</option>
+                  <option value="platform">{t('dialogs.platform_os')}</option>
+                  <option value="access">{t("dialogs.access_method_vaulted_zsp")}</option>
+                  <option value="network">{t('dialogs.pam_network')}</option>
+                  <option value="none">{t('dialogs.no_grouping')}</option>
                 </select>
               </label>
-              <h4>{t('Tenant PAM')}</h4>
+              <h4>{t('dialogs.pam_tenant')}</h4>
               <label className="field">
-                <span>{t('Sous-domaine du tenant (optionnel)')}</span>
+                <span>{t('dialogs.tenant_subdomain_optional')}</span>
                 <input value={s.tenantSubdomain} onChange={(e) => set('tenantSubdomain', e.target.value)} spellCheck={false} />
               </label>
               <label className="field">
-                <span>{t("URL du service d'identité (optionnel)")}</span>
+                <span>{t("common.identity_service_url_optional")}</span>
                 <input value={s.identityUrl} onChange={(e) => set('identityUrl', e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
               </label>
 
-              <h4>{t('Diagnostic')}</h4>
+              <h4>{t('dialogs.diagnostics')}</h4>
               <label className="check">
                 <input type="checkbox" checked={!!s.diagnostics} onChange={(e) => set('diagnostics', e.target.checked)} />{' '}
-                {t('Activer les journaux de diagnostic (sessions RDP intégrées, ouvertures SFTP)')}
+                {t('dialogs.enable_diagnostic_logs_embedded')}
               </label>
               <p className="hint">
-                {t('À activer pour reproduire un problème, puis à joindre au rapport. Les journaux ne contiennent ni mot de passe ni clé, mais des noms d’utilisateurs, de machines et de passerelles. Ils grossissent pendant les sessions : désactivez-les ensuite.')}
+                {t('dialogs.enable_to_reproduce_problem')}
               </p>
               <div className="drive-row">
                 <button className="btn small" onClick={() => api.openLogsFolder()}>
-                  <FolderOpen size={14} /> {t('Ouvrir le dossier')}
+                  <FolderOpen size={14} /> {t('dialogs.open_folder')}
                 </button>
                 <button
                   className="btn small"
                   onClick={() =>
                     api
                       .clearLogs()
-                      .then(() => toast('success', t('Journaux effacés')))
-                      .catch((e) => toast('error', t('Diagnostic'), errorMessage(e)))
+                      .then(() => toast('success', t('dialogs.logs_cleared')))
+                      .catch((e) => toast('error', t('dialogs.diagnostics'), errorMessage(e)))
                   }
                 >
-                  <Trash2 size={14} /> {t('Effacer les journaux')}
+                  <Trash2 size={14} /> {t('dialogs.clear_logs')}
                 </button>
                 <button
                   className="btn small"
                   onClick={() =>
                     api
                       .createDiagnosticReport()
-                      .then((path) => path && toast('success', t('Rapport de diagnostic créé'), path))
-                      .catch((e) => toast('error', t('Diagnostic'), errorMessage(e)))
+                      .then((path) => path && toast('success', t('dialogs.diagnostic_report_created'), path))
+                      .catch((e) => toast('error', t('dialogs.diagnostics'), errorMessage(e)))
                   }
                 >
-                  <FileArchive size={14} /> {t('Créer un rapport…')}
+                  <FileArchive size={14} /> {t('dialogs.create_report')}
                 </button>
               </div>
             </>
@@ -391,80 +391,80 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
 
           {tab === 'rdp' && (
             <>
-              <h4>{t('Affichage des sessions')}</h4>
+              <h4>{t('dialogs.session_display')}</h4>
               <div className="segmented">
                 <button className={s.rdpClient !== 'external' && rdpEmbedded ? 'on' : ''} disabled={!rdpEmbedded} onClick={() => set('rdpClient', 'embedded')}>
-                  {t("Dans l'application (FreeRDP intégré)")}
+                  {t("dialogs.in_application_embedded_freerdp")}
                 </button>
                 <button className={s.rdpClient === 'external' || !rdpEmbedded ? 'on' : ''} onClick={() => set('rdpClient', 'external')}>
-                  {t('Fenêtre FreeRDP externe')}
+                  {t('dialogs.external_freerdp_window')}
                 </button>
               </div>
-              {!rdpEmbedded && <p className="hint">{markup(t('Cette version a été compilée sans le moteur FreeRDP intégré (option {option}).'), { option: <code>-tags freerdp</code> })}</p>}
+              {!rdpEmbedded && <p className="hint">{markup(t('dialogs.version_was_built_without'), { option: <code>-tags freerdp</code> })}</p>}
               {rdpEmbedded && s.rdpClient !== 'external' && (
-                <p className="hint">{t("Les sessions s'ouvrent dans un onglet et peuvent être détachées dans une fenêtre séparée sans reconnexion.")}</p>
+                <p className="hint">{t("dialogs.sessions_open_in_tab")}</p>
               )}
 
-              <h4>{t('Client FreeRDP externe')}</h4>
+              <h4>{t('dialogs.external_freerdp_client')}</h4>
               <label className="field">
-                <span>{t('Chemin du client (vide = détection automatique)')}</span>
+                <span>{t('dialogs.client_path_empty_auto')}</span>
                 <div className="copy-field">
                   <input value={s.freerdpPath} onChange={(e) => set('freerdpPath', e.target.value)} placeholder="sdl-freerdp3 / xfreerdp / wfreerdp.exe" spellCheck={false} />
-                  <button type="button" className="icon-btn" onClick={browse} title={t('Parcourir')}><FolderSearch size={16} /></button>
-                  <button type="button" className="icon-btn" onClick={() => runDetect(s.freerdpPath)} title={t('Détecter')}><RefreshCw size={16} /></button>
+                  <button type="button" className="icon-btn" onClick={browse} title={t('dialogs.browse')}><FolderSearch size={16} /></button>
+                  <button type="button" className="icon-btn" onClick={() => runDetect(s.freerdpPath)} title={t('dialogs.detect')}><RefreshCw size={16} /></button>
                 </div>
               </label>
               {detect && <div className={`alert ${detect.ok ? 'success' : 'error'}`}>{detect.text}</div>}
 
-              <h4>{t('Authentification PAM')}</h4>
+              <h4>{t('dialogs.pam_authentication')}</h4>
               <div className="field">
-                <span>{t('Mode de connexion')}</span>
+                <span>{t('dialogs.connection_mode')}</span>
                 <div className="segmented">
-                  <button className={s.rdpMode === 'password' ? 'on' : ''} onClick={() => set('rdpMode', 'password')}>{t('Mot de passe MFA caching')}</button>
-                  <button className={s.rdpMode === 'rdpfile' ? 'on' : ''} onClick={() => set('rdpMode', 'rdpfile')}>{t('Fichier RDP généré par le PAM')}</button>
+                  <button className={s.rdpMode === 'password' ? 'on' : ''} onClick={() => set('rdpMode', 'password')}>{t('dialogs.mfa_caching_password')}</button>
+                  <button className={s.rdpMode === 'rdpfile' ? 'on' : ''} onClick={() => set('rdpMode', 'rdpfile')}>{t('dialogs.rdp_file_generated_by')}</button>
                 </div>
               </div>
               {s.rdpMode === 'password' ? (
                 <div className="form-grid">
                   <label className="field span2">
-                    <span>{t('Passerelle RDP PAM')}</span>
+                    <span>{t('dialogs.pam_rdp_gateway')}</span>
                     <input className="mono" value={s.rdpGatewayHost} onChange={(e) => set('rdpGatewayHost', e.target.value)} spellCheck={false} />
                   </label>
                   <p className="hint span2">
                     {markup(
-                      t("Nom d'utilisateur généré : {format}, mot de passe : jeton MFA caching. La passerelle est authentifiée avec ses identifiants documentés."),
-                      { format: <code>{t('secureaccess /i <vous> /s <tenant> /a <cible> [/u compte /d domaine /n réseau /v id] /m')}</code> },
+                      t("dialogs.generated_username_password_mfa"),
+                      { format: <code>{t('dialogs.secureaccess_i_you_s')}</code> },
                     )}
                   </p>
                   <label className="check span2">
                     <input type="checkbox" checked={s.rdpElevated} onChange={(e) => set('rdpElevated', e.target.checked)} />
-                    {t('Élévation juste-à-temps (/e, comptes vaultés)')}
+                    {t('dialogs.just_in_time_elevation')}
                   </label>
                 </div>
               ) : (
                 <label className="check">
                   <input type="checkbox" checked={s.rdpElevated} onChange={(e) => set('rdpElevated', e.target.checked)} />
-                  {t('Demander des privilèges élevés (ZSP)')}
+                  {t('dialogs.request_elevated_privileges_zsp')}
                 </label>
               )}
 
-              <h4>{t('Codec graphique')}</h4>
+              <h4>{t('dialogs.graphics_codec')}</h4>
               <div className="segmented">
-                <button className={s.rdpCodec !== 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'rfx')}>{t('RemoteFX progressif (recommandé)')}</button>
+                <button className={s.rdpCodec !== 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'rfx')}>{t('dialogs.progressive_remotefx_recommended')}</button>
                 <button className={s.rdpCodec === 'h264' ? 'on' : ''} onClick={() => set('rdpCodec', 'h264')}>H.264 / AVC444</button>
               </div>
               <p className="hint">
-                {t('Pipeline graphique RemoteFX sans H.264, effets visuels de la détection automatique, TLS 1.2. H.264 réduit la bande passante mais charge davantage le proxy PAM et le décodage.')}
+                {t('dialogs.remotefx_graphics_pipeline_without')}
               </p>
               <label className="check">
                 <input type="checkbox" checked={s.rdpLightProfile} onChange={(e) => set('rdpLightProfile', e.target.checked)} />{' '}
-                {t('Profil allégé (sans glissement de fenêtre plein contenu, animations ni composition) pour les liaisons lentes')}
+                {t('dialogs.lightweight_profile_no_full')}
               </label>
               <label className="check">
-                <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> {t('Authentification NLA (CredSSP) — désactivée pour la passerelle PAM')}
+                <input type="checkbox" checked={s.rdpNla} onChange={(e) => set('rdpNla', e.target.checked)} /> {t('dialogs.nla_authentication_credssp_disabled')}
               </label>
               <div className="field">
-                <span>{t('Résolution de la session intégrée')}</span>
+                <span>{t('dialogs.embedded_session_resolution')}</span>
                 <div className="segmented">
                   {(['auto', 'hidpi', 'logical'] as const).map((m) => (
                     <button
@@ -472,66 +472,66 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                       className={resolutionMode(s) === m ? 'on' : ''}
                       onClick={() => setS({ ...s, rdpResolution: m, rdpNoHiDpi: false })}
                     >
-                      {m === 'auto' ? t('Automatique') : m === 'hidpi' ? t('HiDPI (nette)') : t('Logique (fluide)')}
+                      {m === 'auto' ? t('dialogs.automatic') : m === 'hidpi' ? t('dialogs.hidpi_sharp') : t('dialogs.logical_smooth')}
                     </button>
                   ))}
                 </div>
               </div>
               <p className="hint">
-                {t('Automatique : pixels physiques (net sur écran HiDPI), sauf si le serveur n’utilise pas l’accélération graphique ; la session passe alors en résolution logique, quatre fois moins de pixels à encoder pour le serveur, donc bien plus fluide.')}
+                {t('dialogs.automatic_physical_pixels_sharp')}
               </p>
 
-              <h4>{t('Clavier')}</h4>
+              <h4>{t('dialogs.keyboard')}</h4>
               <div className="field">
-                <span>{t('Saisie')}</span>
+                <span>{t('dialogs.input')}</span>
                 <div className="segmented">
-                  <button className={s.rdpKeyboard !== 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'scancode')}>{t('Touches physiques')}</button>
-                  <button className={s.rdpKeyboard === 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'unicode')}>{t('Caractères')}</button>
+                  <button className={s.rdpKeyboard !== 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'scancode')}>{t('dialogs.physical_keys')}</button>
+                  <button className={s.rdpKeyboard === 'unicode' ? 'on' : ''} onClick={() => set('rdpKeyboard', 'unicode')}>{t('dialogs.characters')}</button>
                 </div>
               </div>
               <p className="hint">
-                {t('Touches physiques : la disposition clavier de la session distante s’applique. Caractères : chaque caractère tapé avec la disposition de ce poste est converti en touches de la disposition du serveur (ci-dessous, modifiable par session dans la barre d’outils) ; les raccourcis restent des touches.')}
+                {t('dialogs.physical_keys_keyboard_layout')}
               </p>
               <label className="field">
-                <span>{t('Disposition clavier du serveur')}</span>
+                <span>{t('dialogs.server_keyboard_layout')}</span>
                 <select value={s.rdpKeyboardLayout || ''} onChange={(e) => set('rdpKeyboardLayout', e.target.value)}>
                   <option value="">
-                    {kbd.detected ? t('Celle de ce poste ({name})', { name: layoutName(kbd.detected) }) : t('Celle de ce poste (non détectée)')}
+                    {kbd.detected ? t('dialogs.computers_layout', { name: layoutName(kbd.detected) }) : t('dialogs.computers_layout_not_detected')}
                   </option>
-                  <option value="none">{t('Aucune (disposition par défaut du serveur)')}</option>
+                  <option value="none">{t('dialogs.none_server_default_layout')}</option>
                   {kbd.layouts.map((l) => (
                     <option key={l.id} value={`0x${l.id.toString(16).toUpperCase().padStart(8, '0')}`}>{l.name}</option>
                   ))}
                 </select>
               </label>
-              <p className="hint">{t('Annoncée à Windows, qui l’applique à l’ouverture de la session si elle est installée sur le serveur ; utilisée aussi par le mode caractères.')}</p>
+              <p className="hint">{t('dialogs.announced_to_windows_which')}</p>
 
-              <h4>{t('Lecteurs et fichiers')}</h4>
+              <h4>{t('dialogs.drives_and_files')}</h4>
               <label className="check">
                 <input type="checkbox" checked={s.rdpDropFolder} onChange={(e) => set('rdpDropFolder', e.target.checked)} />{' '}
                 {markup(
-                  t("Dossier d'échange : les fichiers glissés sur une session y sont copiés, visible dans Windows sous {path}"),
+                  t("dialogs.exchange_folder_files_dragged"),
                   { path: <code>\\tsclient\Transferts</code> },
                 )}
               </label>
               {s.rdpDropFolder && (
                 <div className="drive-row">
-                  <input value={s.rdpDropDir} onChange={(e) => set('rdpDropDir', e.target.value)} placeholder={t('~/PAM Transferts (par défaut)')} spellCheck={false} />
-                  <button className="btn small" onClick={async () => { const p = await api.browseFolder(t("Dossier d'échange")); if (p) set('rdpDropDir', p); }}>
-                    <FolderOpen size={14} /> {t('Parcourir')}
+                  <input value={s.rdpDropDir} onChange={(e) => set('rdpDropDir', e.target.value)} placeholder={t('dialogs.pam_transferts_default')} spellCheck={false} />
+                  <button className="btn small" onClick={async () => { const p = await api.browseFolder(t("common.exchange_folder")); if (p) set('rdpDropDir', p); }}>
+                    <FolderOpen size={14} /> {t('dialogs.browse')}
                   </button>
                 </div>
               )}
               <p className="hint">
-                {markup(t('Dossiers locaux partagés avec les sessions (accessibles dans Windows sous {path}) :'), {
-                  path: <code>\\tsclient\&lt;{t('nom')}&gt;</code>,
+                {markup(t('dialogs.local_folders_shared_with'), {
+                  path: <code>\\tsclient\&lt;{t('dialogs.name')}&gt;</code>,
                 })}
               </p>
               {(s.rdpDrives || []).map((d, i) => (
                 <div className="drive-row" key={i}>
-                  <input className="drive-name" value={d.name} placeholder={t('Nom')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} spellCheck={false} />
-                  <input value={d.path} placeholder={t('Chemin du dossier')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} spellCheck={false} />
-                  <button className="icon-btn small" title={t('Retirer')} onClick={() => set('rdpDrives', (s.rdpDrives || []).filter((_, j) => j !== i))}>
+                  <input className="drive-name" value={d.name} placeholder={t('common.name')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} spellCheck={false} />
+                  <input value={d.path} placeholder={t('dialogs.folder_path')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} spellCheck={false} />
+                  <button className="icon-btn small" title={t('dialogs.remove')} onClick={() => set('rdpDrives', (s.rdpDrives || []).filter((_, j) => j !== i))}>
                     <X size={14} />
                   </button>
                 </div>
@@ -539,42 +539,42 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               <button
                 className="btn small"
                 onClick={async () => {
-                  const p = await api.browseFolder(t('Dossier à partager avec les sessions RDP'));
+                  const p = await api.browseFolder(t('dialogs.folder_to_share_with'));
                   if (!p) return;
-                  const name = p.split(/[\\/]/).filter(Boolean).pop() || t('Dossier');
+                  const name = p.split(/[\\/]/).filter(Boolean).pop() || t('dialogs.folder');
                   set('rdpDrives', [...(s.rdpDrives || []), { name, path: p }]);
                 }}
               >
-                <FolderPlus size={14} /> {t('Ajouter un dossier partagé')}
+                <FolderPlus size={14} /> {t('dialogs.add_shared_folder')}
               </button>
 
-              <h4>{t('Affichage')}</h4>
+              <h4>{t('dialogs.display')}</h4>
               <label className="check">
-                <input type="checkbox" checked={s.rdpFullscreen} onChange={(e) => set('rdpFullscreen', e.target.checked)} /> {t('Plein écran')}
+                <input type="checkbox" checked={s.rdpFullscreen} onChange={(e) => set('rdpFullscreen', e.target.checked)} /> {t('common.full_screen')}
               </label>
               {!s.rdpFullscreen && (
                 <div className="form-grid">
                   <label className="field">
-                    <span>{t('Largeur')}</span>
+                    <span>{t('dialogs.width')}</span>
                     <input type="number" value={s.rdpWidth} onChange={(e) => set('rdpWidth', parseInt(e.target.value) || 0)} />
                   </label>
                   <label className="field">
-                    <span>{t('Hauteur')}</span>
+                    <span>{t('dialogs.height')}</span>
                     <input type="number" value={s.rdpHeight} onChange={(e) => set('rdpHeight', parseInt(e.target.value) || 0)} />
                   </label>
                 </div>
               )}
               <label className="check">
-                <input type="checkbox" checked={s.rdpDynamicResolution} onChange={(e) => set('rdpDynamicResolution', e.target.checked)} /> {t('Résolution dynamique')}
+                <input type="checkbox" checked={s.rdpDynamicResolution} onChange={(e) => set('rdpDynamicResolution', e.target.checked)} /> {t('dialogs.dynamic_resolution')}
               </label>
               <label className="check">
-                <input type="checkbox" checked={s.rdpClipboard} onChange={(e) => set('rdpClipboard', e.target.checked)} /> {t('Presse-papiers partagé')}
+                <input type="checkbox" checked={s.rdpClipboard} onChange={(e) => set('rdpClipboard', e.target.checked)} /> {t('dialogs.shared_clipboard')}
               </label>
               <label className="check">
-                <input type="checkbox" checked={s.rdpIgnoreCert} onChange={(e) => set('rdpIgnoreCert', e.target.checked)} /> {t('Ignorer les erreurs de certificat (déconseillé)')}
+                <input type="checkbox" checked={s.rdpIgnoreCert} onChange={(e) => set('rdpIgnoreCert', e.target.checked)} /> {t('dialogs.ignore_certificate_errors_not')}
               </label>
               <label className="field">
-                <span>{t('Arguments FreeRDP supplémentaires')}</span>
+                <span>{t('dialogs.additional_freerdp_arguments')}</span>
                 <input className="mono" value={s.freerdpExtraArgs} onChange={(e) => set('freerdpExtraArgs', e.target.value)} placeholder="/sound /microphone /drive:home,/Users/moi" spellCheck={false} />
               </label>
             </>
@@ -585,60 +585,60 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               <h4>PostgreSQL</h4>
               <div className="form-grid">
                 <label className="field">
-                  <span>{t('Base ouverte par défaut')}</span>
+                  <span>{t('dialogs.database_opened_by_default')}</span>
                   <input value={s.dbDefaultDatabase} onChange={(e) => set('dbDefaultDatabase', e.target.value)} placeholder="postgres" spellCheck={false} />
                 </label>
                 <label className="field">
-                  <span>{t('Lignes conservées par résultat')}</span>
+                  <span>{t('dialogs.rows_kept_per_result')}</span>
                   <input type="number" min={10} value={s.dbMaxRows} onChange={(e) => set('dbMaxRows', parseInt(e.target.value) || 500)} />
                 </label>
               </div>
               <div className="field">
-                <span>{t('Chiffrement de la connexion au proxy')}</span>
+                <span>{t('dialogs.proxy_connection_encryption')}</span>
                 <div className="segmented">
-                  <button className={s.dbSslMode !== 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'verify-full')}>{t('TLS vérifié')}</button>
-                  <button className={s.dbSslMode === 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'require')}>{t('TLS sans vérification')}</button>
+                  <button className={s.dbSslMode !== 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'verify-full')}>{t('dialogs.verified_tls')}</button>
+                  <button className={s.dbSslMode === 'require' ? 'on' : ''} onClick={() => set('dbSslMode', 'require')}>{t('dialogs.tls_without_verification')}</button>
                 </div>
               </div>
-              <p className="hint">{t('Le proxy de base de données PAM présente un certificat public, vérifié avec les autorités du système. « Sans vérification » ne sert qu’en cas de proxy à certificat privé.')}</p>
-              <h4>{t('Ligne de commande')}</h4>
+              <p className="hint">{t('dialogs.pam_database_proxy_presents')}</p>
+              <h4>{t('dialogs.command_line')}</h4>
               <label className="field">
-                <span>{t('Client psql')}</span>
+                <span>{t('dialogs.psql_client')}</span>
                 <input className="mono" value={s.psqlPath} onChange={(e) => set('psqlPath', e.target.value)} placeholder="psql" spellCheck={false} />
               </label>
-              <p className="hint">{t('psql 16 ou plus récent pour le TLS vérifié (macOS : brew install libpq). Le jeton est transmis par la variable PGPASSWORD, jamais sur la ligne de commande.')}</p>
+              <p className="hint">{t('dialogs.psql_16_or_later')}</p>
             </>
           )}
 
           {tab === 'ssh' && (
             <>
-              <h4>{t('Ouverture des sessions SSH')}</h4>
+              <h4>{t('dialogs.opening_ssh_sessions')}</h4>
               <div className="segmented">
-                <button className={s.sshMode === 'embedded' ? 'on' : ''} onClick={() => set('sshMode', 'embedded')}>{t('Onglet intégré')}</button>
-                <button className={s.sshMode === 'external' ? 'on' : ''} onClick={() => set('sshMode', 'external')}>{t('Terminal externe (OpenSSH)')}</button>
+                <button className={s.sshMode === 'embedded' ? 'on' : ''} onClick={() => set('sshMode', 'embedded')}>{t('dialogs.embedded_tab')}</button>
+                <button className={s.sshMode === 'external' ? 'on' : ''} onClick={() => set('sshMode', 'external')}>{t('dialogs.external_terminal_openssh')}</button>
               </div>
               {s.sshMode === 'embedded' ? (
                 <>
                 <div className="field">
-                  <span>{t('Moteur SSH des onglets')}</span>
+                  <span>{t('dialogs.ssh_engine_for_tabs')}</span>
                   <div className="segmented">
-                    <button className={s.sshEngine !== 'native' ? 'on' : ''} onClick={() => set('sshEngine', 'openssh')}>{t('OpenSSH du système (recommandé)')}</button>
-                    <button className={s.sshEngine === 'native' ? 'on' : ''} onClick={() => set('sshEngine', 'native')}>{t('Natif (Go)')}</button>
+                    <button className={s.sshEngine !== 'native' ? 'on' : ''} onClick={() => set('sshEngine', 'openssh')}>{t('dialogs.system_openssh_recommended')}</button>
+                    <button className={s.sshEngine === 'native' ? 'on' : ''} onClick={() => set('sshEngine', 'native')}>{t('dialogs.native_go')}</button>
                   </div>
                 </div>
                 {s.sshEngine !== 'native' && (
                   <label className="field">
-                    <span>{t('Exécutable ssh')}</span>
+                    <span>{t('dialogs.ssh_executable')}</span>
                     <input className="mono" value={s.sshPath} onChange={(e) => set('sshPath', e.target.value)} spellCheck={false} />
                   </label>
                 )}
                 <div className="form-grid">
                   <label className="field">
-                    <span>{t('Taille de police')}</span>
+                    <span>{t('dialogs.font_size')}</span>
                     <input type="number" min={8} max={32} value={s.terminalFontSize} onChange={(e) => set('terminalFontSize', parseInt(e.target.value) || 14)} />
                   </label>
                   <label className="field">
-                    <span>{t('Police')}</span>
+                    <span>{t('dialogs.font')}</span>
                     <input value={s.terminalFont} onChange={(e) => set('terminalFont', e.target.value)} />
                   </label>
                 </div>
@@ -646,15 +646,15 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               ) : (
                 <>
                   <label className="field">
-                    <span>{t('Exécutable ssh')}</span>
+                    <span>{t('dialogs.ssh_executable')}</span>
                     <input className="mono" value={s.sshPath} onChange={(e) => set('sshPath', e.target.value)} spellCheck={false} />
                   </label>
                   <label className="field">
-                    <span>{t('Commande de terminal personnalisée (vide = terminal du système)')}</span>
+                    <span>{t('dialogs.custom_terminal_command_empty')}</span>
                     <input className="mono" value={s.sshTerminal} onChange={(e) => set('sshTerminal', e.target.value)} placeholder="wezterm start -- {ssh}" spellCheck={false} />
                   </label>
                   <p className="hint">
-                    {markup(t('{ssh} est remplacé par la commande ssh complète, {title} par le nom de la connexion.'), {
+                    {markup(t('dialogs.replaced_by_full_ssh'), {
                       ssh: <code>{'{ssh}'}</code>,
                       title: <code>{'{title}'}</code>,
                     })}
@@ -667,14 +667,19 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
           {tab === 'about' && (
             <div className="about">
               <h3>PAM Desktop Manager <span className="muted">{version}</span></h3>
-              <p>{t("Gestionnaire de connexions RDP et SSH s'appuyant sur la passerelle PAM.")}</p>
+              <p>{t("dialogs.rdp_and_ssh_connection")}</p>
               <ul>
-                <li>{t('Authentification MFA (IdP fédéré possible)')}</li>
-                <li>{t('Inventaire des machines via le portail PAM')}</li>
-                <li>{t('Mot de passe et clé SSH MFA caching fournis par le PAM')}</li>
-                <li>{t('Bureau à distance via FreeRDP, terminal via xterm.js')}</li>
+                <li>{t('dialogs.mfa_authentication_federated_idp')}</li>
+                <li>{t('dialogs.machine_inventory_from_pam')}</li>
+                <li>{t('dialogs.mfa_caching_password_and')}</li>
+                <li>{t('dialogs.remote_desktop_via_freerdp')}</li>
               </ul>
-              <p className="muted">{t('Basé sur Wails et FreeRDP.')}</p>
+              <p className="muted">{t('dialogs.built_with_wails_and')}</p>
+              <p className="muted">
+                © 2026 Jérôme Coste (Kalybus)
+                <br />
+                {t('dialogs.license_notice')}
+              </p>
             </div>
           )}
         </div>

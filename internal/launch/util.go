@@ -49,7 +49,7 @@ func SplitArgs(s string) ([]string, error) {
 		}
 	}
 	if quote != 0 {
-		return nil, i18n.Error("guillemet non fermé dans les arguments")
+		return nil, i18n.Error("launch.unclosed_quote_in_arguments")
 	}
 	if inArg {
 		args = append(args, cur.String())

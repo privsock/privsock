@@ -41,10 +41,10 @@ func (m *Manager) DDL(tabID, db, kind, schema, name string) (string, error) {
 	case "role":
 		out, err = roleDDL(ctx, pool, name)
 	default:
-		return "", i18n.Errorf("type d'objet non supporté : %s", kind)
+		return "", i18n.Errorf("pg.unsupported_object_type", kind)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", i18n.Errorf("objet introuvable : %s", name)
+		return "", i18n.Errorf("pg.object_not_found", name)
 	}
 	return out, err
 }
@@ -302,7 +302,7 @@ ORDER BY p.oid LIMIT 1`, schema, fname, hasArgs, args).Scan(&def, &kind, &identi
 		return "", err
 	}
 	if kind == "a" {
-		return "", i18n.Error("la définition des agrégats n'est pas disponible")
+		return "", i18n.Error("pg.definition_aggregates_not_available")
 	}
 	def = strings.TrimRight(def, " \n") + ";\n"
 	word := "FUNCTION"

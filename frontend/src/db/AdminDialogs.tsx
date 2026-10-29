@@ -97,7 +97,7 @@ export function SqlPreview(p: SqlPreviewProps) {
         return;
       }
       const tags = list(r?.sets).map((s) => s.command).filter(Boolean);
-      toast('success', p.title, tags.length ? tags.join(', ') : t('Instruction exécutée'));
+      toast('success', p.title, tags.length ? tags.join(', ') : t('db.statement_executed'));
       p.onDone();
       p.onClose();
     } catch (e) {
@@ -116,12 +116,12 @@ export function SqlPreview(p: SqlPreviewProps) {
       footer={
         <>
           <button className="btn ghost" disabled={!sql} onClick={() => { p.onOpenConsole(p.db, sql); p.onClose(); }}>
-            <SquareTerminal size={14} /> {t('Ouvrir dans une console')}
+            <SquareTerminal size={14} /> {t('db.open_in_console')}
           </button>
           <span className="spacer" />
-          <button className="btn" onClick={p.onClose} disabled={running} autoFocus={p.danger}>{t('Annuler')}</button>
+          <button className="btn" onClick={p.onClose} disabled={running} autoFocus={p.danger}>{t('common.cancel')}</button>
           <button className={`btn ${p.danger ? 'danger' : 'primary'}`} disabled={!sql || building || running} onClick={run} autoFocus={!p.danger}>
-            {running ? <Loader2 size={14} className="spin" /> : <Play size={14} />} {p.confirmLabel || t('Exécuter')}
+            {running ? <Loader2 size={14} className="spin" /> : <Play size={14} />} {p.confirmLabel || t('db.execute')}
           </button>
         </>
       }
@@ -129,21 +129,21 @@ export function SqlPreview(p: SqlPreviewProps) {
       {p.danger && (
         <div className="db-danger-note">
           <AlertTriangle size={16} />
-          <div>{p.message || t('Cette action est irréversible.')}</div>
+          <div>{p.message || t('db.action_cannot_undone')}</div>
         </div>
       )}
       {!p.danger && p.message && <p className="db-preview-message">{p.message}</p>}
       {p.options && <div className="db-preview-options">{p.options}</div>}
-      <div className="db-preview-label">{t('SQL généré')}</div>
+      <div className="db-preview-label">{t('db.generated_sql')}</div>
       {building ? (
-        <div className="db-sql-preview muted"><Loader2 size={14} className="spin" /> {t('Génération du SQL…')}</div>
+        <div className="db-sql-preview muted"><Loader2 size={14} className="spin" /> {t('db.generating_sql')}</div>
       ) : buildError ? (
         <div className="db-error-box">{buildError}</div>
       ) : (
         <pre className="db-sql-preview">{sql}</pre>
       )}
       {execError && <div className="db-error-box">{queryErrorText(execError)}</div>}
-      {p.db && <p className="hint db-preview-db">{t('Exécuté dans la base « {db} »', { db: p.db })}</p>}
+      {p.db && <p className="hint db-preview-db">{t('db.executed_in_database', { db: p.db })}</p>}
     </Modal>
   );
 }
@@ -248,13 +248,13 @@ function DropPreview({ tabId, req, onClose, onDone, onOpenConsole }: AdminDialog
         {req.cascade && (
           <label className="check">
             <input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} />
-            {t('Supprimer aussi les objets dépendants (CASCADE)')}
+            {t('db.also_drop_dependent_objects')}
           </label>
         )}
         {req.force && (
           <label className="check">
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-            {t('Déconnecter les sessions ouvertes (FORCE)')}
+            {t('db.disconnect_open_sessions_force')}
           </label>
         )}
       </>
@@ -268,7 +268,7 @@ function DropPreview({ tabId, req, onClose, onDone, onOpenConsole }: AdminDialog
       danger
       message={req.message}
       options={options}
-      confirmLabel={req.confirmLabel || t('Supprimer')}
+      confirmLabel={req.confirmLabel || t('common.delete')}
       onClose={onClose}
       onDone={onDone}
       onOpenConsole={onOpenConsole}
@@ -289,8 +289,8 @@ function FormModal({ title, onClose, valid, onPreview, children, wide }: { title
       footer={
         <>
           <span className="spacer" />
-          <button className="btn" onClick={onClose}>{t('Annuler')}</button>
-          <button className="btn primary" disabled={!valid} onClick={onPreview}>{t('Aperçu SQL…')}</button>
+          <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
+          <button className="btn primary" disabled={!valid} onClick={onPreview}>{t('db.sql_preview')}</button>
         </>
       }
     >
@@ -323,9 +323,9 @@ function OwnerSelect({ tabId, value, onChange, label }: { tabId: string; value: 
   const roles = useRoleNames(tabId);
   return (
     <label className="field">
-      <span>{label || t('Propriétaire')}</span>
+      <span>{label || t('db.owner')}</span>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{t('(utilisateur courant)')}</option>
+        <option value="">{t('db.current_user_2')}</option>
         {value && !roles.includes(value) && <option value={value}>{value}</option>}
         {roles.map((r) => (
           <option key={r} value={r}>{r}</option>
@@ -343,25 +343,25 @@ function CreateDatabaseForm({ tabId, onClose, onSubmit }: { tabId: string; onClo
   const [template, setTemplate] = useState('');
   const [encoding, setEncoding] = useState('UTF8');
   const valid = !!name.trim();
-  const go = () => onSubmit({ kind: 'create_database', name: name.trim(), owner, template, encoding: encoding.trim() }, t('Nouvelle base de données'));
+  const go = () => onSubmit({ kind: 'create_database', name: name.trim(), owner, template, encoding: encoding.trim() }, t('db.new_database'));
   return (
-    <FormModal title={t('Nouvelle base de données')} onClose={onClose} valid={valid} onPreview={go}>
+    <FormModal title={t('db.new_database')} onClose={onClose} valid={valid} onPreview={go}>
       <label className="field">
-        <span>{t('Nom')}</span>
+        <span>{t('common.name')}</span>
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
       </label>
       <OwnerSelect tabId={tabId} value={owner} onChange={setOwner} />
       <div className="form-grid">
         <label className="field">
-          <span>{t('Modèle')}</span>
+          <span>{t('db.template')}</span>
           <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-            <option value="">{t('(par défaut : template1)')}</option>
+            <option value="">{t('db.default_template1')}</option>
             <option value="template0">template0</option>
             <option value="template1">template1</option>
           </select>
         </label>
         <label className="field">
-          <span>{t('Encodage')}</span>
+          <span>{t('db.encoding')}</span>
           <input list="db-encodings" value={encoding} onChange={(e) => setEncoding(e.target.value)} spellCheck={false} />
           <datalist id="db-encodings">
             {['UTF8', 'LATIN1', 'LATIN9', 'WIN1252', 'SQL_ASCII'].map((x) => (
@@ -370,7 +370,7 @@ function CreateDatabaseForm({ tabId, onClose, onSubmit }: { tabId: string; onClo
           </datalist>
         </label>
       </div>
-      <p className="hint">{t('Un encodage différent de celui du modèle nécessite généralement le modèle template0.')}</p>
+      <p className="hint">{t('db.encoding_different_from_template')}</p>
     </FormModal>
   );
 }
@@ -378,11 +378,11 @@ function CreateDatabaseForm({ tabId, onClose, onSubmit }: { tabId: string; onClo
 function CreateSchemaForm({ tabId, db, onClose, onSubmit }: { tabId: string; db: string; onClose: () => void; onSubmit: Submit }) {
   const [name, setName] = useState('');
   const [owner, setOwner] = useState('');
-  const go = () => onSubmit({ kind: 'create_schema', database: db, name: name.trim(), owner }, t('Nouveau schéma'));
+  const go = () => onSubmit({ kind: 'create_schema', database: db, name: name.trim(), owner }, t('db.new_schema'));
   return (
-    <FormModal title={t('Nouveau schéma dans « {db} »', { db })} onClose={onClose} valid={!!name.trim()} onPreview={go}>
+    <FormModal title={t('db.new_schema_in', { db })} onClose={onClose} valid={!!name.trim()} onPreview={go}>
       <label className="field">
-        <span>{t('Nom')}</span>
+        <span>{t('common.name')}</span>
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
       </label>
       <OwnerSelect tabId={tabId} value={owner} onChange={setOwner} />
@@ -419,47 +419,47 @@ function CreateTableForm({ db, schema, onClose, onSubmit }: { db: string; schema
         comment: comment.trim(),
         columns: filled.map((c) => ({ ...c, name: c.name.trim(), type: c.type.trim(), default: c.default.trim() })),
       },
-      t('Nouvelle table'),
+      t('db.new_table'),
     );
   return (
-    <FormModal title={t('Nouvelle table dans « {schema} »', { schema })} onClose={onClose} valid={valid} onPreview={go} wide>
+    <FormModal title={t('db.new_table_in', { schema })} onClose={onClose} valid={valid} onPreview={go} wide>
       <TypeList />
       <label className="field">
-        <span>{t('Nom')}</span>
+        <span>{t('common.name')}</span>
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
       </label>
       <div className="field">
-        <span>{t('Colonnes')}</span>
+        <span>{t('db.columns')}</span>
         <div className="db-cols-editor">
           <div className="db-cols-row head">
-            <span>{t('Nom')}</span>
-            <span>{t('Type')}</span>
-            <span title={t('Accepte NULL')}>NULL</span>
-            <span>{t('Défaut')}</span>
-            <span title={t('Clé primaire')}>PK</span>
-            <span title={t('Unique')}>UQ</span>
+            <span>{t('common.name')}</span>
+            <span>{t('db.type')}</span>
+            <span title={t('db.nullable')}>NULL</span>
+            <span>{t('db.default')}</span>
+            <span title={t('db.primary_key')}>PK</span>
+            <span title={t('db.unique')}>UQ</span>
             <span />
           </div>
           {cols.map((c, i) => (
             <div className="db-cols-row" key={i}>
-              <input value={c.name} placeholder={t('colonne')} onChange={(e) => setCol(i, { name: e.target.value })} spellCheck={false} />
+              <input value={c.name} placeholder={t('db.column')} onChange={(e) => setCol(i, { name: e.target.value })} spellCheck={false} />
               <input value={c.type} list="db-pg-types" placeholder="text" onChange={(e) => setCol(i, { type: e.target.value })} spellCheck={false} />
               <input type="checkbox" checked={c.nullable} disabled={c.primaryKey} onChange={(e) => setCol(i, { nullable: e.target.checked })} />
-              <input value={c.default} placeholder={t('expression')} onChange={(e) => setCol(i, { default: e.target.value })} spellCheck={false} className="mono" />
+              <input value={c.default} placeholder={t('db.expression')} onChange={(e) => setCol(i, { default: e.target.value })} spellCheck={false} className="mono" />
               <input type="checkbox" checked={c.primaryKey} onChange={(e) => setCol(i, { primaryKey: e.target.checked })} />
               <input type="checkbox" checked={c.unique} onChange={(e) => setCol(i, { unique: e.target.checked })} />
-              <button className="icon-btn small" title={t('Retirer la colonne')} onClick={() => setCols((l) => l.filter((_, j) => j !== i))} disabled={cols.length === 1}>
+              <button className="icon-btn small" title={t('db.remove_column')} onClick={() => setCols((l) => l.filter((_, j) => j !== i))} disabled={cols.length === 1}>
                 <X size={13} />
               </button>
             </div>
           ))}
           <button className="btn small ghost db-cols-add" onClick={() => setCols((l) => [...l, emptyColumn()])}>
-            <Plus size={13} /> {t('Ajouter une colonne')}
+            <Plus size={13} /> {t('db.add_column')}
           </button>
         </div>
       </div>
       <label className="field">
-        <span>{t('Commentaire')}</span>
+        <span>{t('db.comment')}</span>
         <input value={comment} onChange={(e) => setComment(e.target.value)} />
       </label>
     </FormModal>
@@ -477,12 +477,12 @@ function ColumnForm({ db, schema, table, column, onClose, onSubmit }: { db: stri
   const valid = !!c.name.trim() && !!c.type.trim();
   const go = () => {
     const def = { ...c, name: c.name.trim(), type: c.type.trim(), default: c.default.trim() };
-    if (editing) onSubmit({ kind: 'alter_column', database: db, schema, name: table, column: column!.name, columns: [def] }, t('Modifier la colonne'));
-    else onSubmit({ kind: 'add_column', database: db, schema, name: table, columns: [def] }, t('Ajouter une colonne'));
+    if (editing) onSubmit({ kind: 'alter_column', database: db, schema, name: table, column: column!.name, columns: [def] }, t('db.modify_column'));
+    else onSubmit({ kind: 'add_column', database: db, schema, name: table, columns: [def] }, t('db.add_column'));
   };
   return (
     <FormModal
-      title={editing ? t('Modifier la colonne « {name} »', { name: column!.name }) : t('Ajouter une colonne à « {table} »', { table })}
+      title={editing ? t('db.modify_column_2', { name: column!.name }) : t('db.add_column_to', { table })}
       onClose={onClose}
       valid={valid}
       onPreview={go}
@@ -490,35 +490,35 @@ function ColumnForm({ db, schema, table, column, onClose, onSubmit }: { db: stri
       <TypeList />
       <div className="form-grid">
         <label className="field">
-          <span>{t('Nom')}</span>
+          <span>{t('common.name')}</span>
           <input autoFocus={!editing} value={c.name} disabled={editing} onChange={(e) => set({ name: e.target.value })} spellCheck={false} />
         </label>
         <label className="field">
-          <span>{t('Type')}</span>
+          <span>{t('db.type')}</span>
           <input autoFocus={editing} value={c.type} list="db-pg-types" onChange={(e) => set({ type: e.target.value })} spellCheck={false} />
         </label>
       </div>
       <label className="field">
-        <span>{t('Valeur par défaut (expression SQL)')}</span>
-        <input className="mono" value={c.default} onChange={(e) => set({ default: e.target.value })} placeholder={t('aucune')} spellCheck={false} />
+        <span>{t('db.default_value_sql_expression')}</span>
+        <input className="mono" value={c.default} onChange={(e) => set({ default: e.target.value })} placeholder={t('db.none_2')} spellCheck={false} />
       </label>
       <label className="check">
         <input type="checkbox" checked={c.nullable} onChange={(e) => set({ nullable: e.target.checked })} />
-        {t('Accepte NULL')}
+        {t('db.nullable')}
       </label>
       {!editing && (
         <>
           <label className="check">
             <input type="checkbox" checked={c.unique} onChange={(e) => set({ unique: e.target.checked })} />
-            {t('Unique')}
+            {t('db.unique')}
           </label>
           <label className="field">
-            <span>{t('Commentaire')}</span>
+            <span>{t('db.comment')}</span>
             <input value={c.comment} onChange={(e) => set({ comment: e.target.value })} />
           </label>
         </>
       )}
-      {editing && <p className="hint">{t('Le renommage et le commentaire se font depuis le menu contextuel de la colonne.')}</p>}
+      {editing && <p className="hint">{t('db.rename_and_comment_available')}</p>}
     </FormModal>
   );
 }
@@ -536,18 +536,18 @@ function CreateIndexForm({ db, schema, table, columns, onClose, onSubmit }: { db
     onSubmit(
       // Name: the table; NewName: the index name ("" lets PostgreSQL choose).
       { kind: 'create_index', database: db, schema, name: table, newName: name.trim() || suggested, unique, method, indexColumns: chosen },
-      t('Nouvel index'),
+      t('db.new_index'),
     );
   return (
-    <FormModal title={t('Nouvel index sur « {table} »', { table })} onClose={onClose} valid={chosen.length > 0} onPreview={go}>
+    <FormModal title={t('db.new_index_on', { table })} onClose={onClose} valid={chosen.length > 0} onPreview={go}>
       <label className="field">
-        <span>{t('Nom')}</span>
+        <span>{t('common.name')}</span>
         <input autoFocus value={name} placeholder={suggested} onChange={(e) => setName(e.target.value)} spellCheck={false} />
       </label>
       <div className="field">
-        <span>{t('Colonnes (dans l’ordre de sélection)')}</span>
+        <span>{t('db.columns_in_selection_order')}</span>
         <div className="db-multi">
-          {columns.length === 0 && <div className="muted db-multi-empty">{t('Aucune colonne')}</div>}
+          {columns.length === 0 && <div className="muted db-multi-empty">{t('db.no_columns')}</div>}
           {columns.map((c) => {
             const pos = chosen.indexOf(c);
             return (
@@ -562,7 +562,7 @@ function CreateIndexForm({ db, schema, table, columns, onClose, onSubmit }: { db
       </div>
       <div className="form-grid">
         <label className="field">
-          <span>{t('Méthode')}</span>
+          <span>{t('db.method')}</span>
           <select value={method} onChange={(e) => setMethod(e.target.value)}>
             {INDEX_METHODS.map((m) => (
               <option key={m} value={m}>{m}</option>
@@ -573,7 +573,7 @@ function CreateIndexForm({ db, schema, table, columns, onClose, onSubmit }: { db
           <span>&nbsp;</span>
           <label className="check">
             <input type="checkbox" checked={unique} onChange={(e) => setUnique(e.target.checked)} />
-            {t('Index unique')}
+            {t('db.unique_index')}
           </label>
         </div>
       </div>
@@ -585,11 +585,11 @@ function CreateIndexForm({ db, schema, table, columns, onClose, onSubmit }: { db
 
 function CommentForm({ req, onClose, onSubmit }: { req: Extract<AdminRequest, { kind: 'comment' }>; onClose: () => void; onSubmit: Submit }) {
   const [text, setText] = useState(req.current);
-  const go = () => onSubmit({ ...req.op, kind: 'comment', comment: text }, t('Commentaire'));
+  const go = () => onSubmit({ ...req.op, kind: 'comment', comment: text }, t('db.comment'));
   return (
-    <FormModal title={t('Commentaire de {object}', { object: req.objectLabel })} onClose={onClose} valid={text !== req.current} onPreview={go}>
+    <FormModal title={t('db.comment_on', { object: req.objectLabel })} onClose={onClose} valid={text !== req.current} onPreview={go}>
       <label className="field">
-        <span>{t('Commentaire (vide pour le supprimer)')}</span>
+        <span>{t('db.comment_empty_to_remove')}</span>
         <textarea autoFocus rows={4} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
     </FormModal>
@@ -598,10 +598,10 @@ function CommentForm({ req, onClose, onSubmit }: { req: Extract<AdminRequest, { 
 
 function OwnerForm({ tabId, req, onClose, onSubmit }: { tabId: string; req: Extract<AdminRequest, { kind: 'owner' }>; onClose: () => void; onSubmit: Submit }) {
   const [owner, setOwner] = useState(req.current);
-  const go = () => onSubmit({ ...req.op, owner }, t('Changer le propriétaire'));
+  const go = () => onSubmit({ ...req.op, owner }, t('db.change_owner'));
   return (
-    <FormModal title={t('Propriétaire de {object}', { object: req.objectLabel })} onClose={onClose} valid={!!owner && owner !== req.current} onPreview={go}>
-      <OwnerSelect tabId={tabId} value={owner} onChange={setOwner} label={t('Nouveau propriétaire')} />
+    <FormModal title={t('db.owner_3', { object: req.objectLabel })} onClose={onClose} valid={!!owner && owner !== req.current} onPreview={go}>
+      <OwnerSelect tabId={tabId} value={owner} onChange={setOwner} label={t('db.new_owner')} />
     </FormModal>
   );
 }

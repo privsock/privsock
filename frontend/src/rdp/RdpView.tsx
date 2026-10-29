@@ -248,14 +248,14 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
               requestSizeRef.current();
               if (before) {
                 callbacks.current.onInfo?.(
-                  t('Le serveur n’utilise pas l’accélération graphique : session passée en résolution logique pour rester fluide (moins net).'),
+                  t('rdp.server_does_not_use'),
                 );
               }
             }
           }
           if (!m.unicode) {
             callbacks.current.onInfo?.(
-              t('Le serveur ou la passerelle n’accepte pas la saisie Unicode : en mode caractères, ceux absents de la disposition du serveur ne peuvent pas être transmis.'),
+              t('rdp.server_or_gateway_does'),
             );
           }
           break;
@@ -345,10 +345,10 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       {dragOver && (
         <div className="drop-overlay">
           <FolderDown size={30} />
-          <strong>{t('Déposer pour copier dans la session')}</strong>
+          <strong>{t('rdp.drop_to_copy_into')}</strong>
           <span>
             {(() => {
-              const [before, after = ''] = t('Les fichiers seront disponibles dans {dir}').split('{dir}');
+              const [before, after = ''] = t('rdp.files_will_available_in').split('{dir}');
               return (
                 <>
                   {before}
@@ -383,9 +383,9 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
           <div className="overlay-card">
             <Loader2 className="spin" size={26} />
             <div>
-              <strong>{t('Connexion à {title}', { title })}</strong>
+              <strong>{t('rdp.connecting_to', { title })}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> {t('Passerelle PAM, jeton MFA caching…')}
+                <ShieldCheck size={13} /> {t('rdp.pam_gateway_mfa_caching')}
               </p>
             </div>
           </div>
@@ -394,15 +394,15 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       {(state === 'closed' || streamLost) && (
         <div className="terminal-banner rdp-banner error">
           <Unplug size={16} />
-          <span>{state === 'closed' ? message || t('Session terminée') : t('Flux d’affichage interrompu')}</span>
+          <span>{state === 'closed' ? message || t('rdp.session_ended') : t('rdp.display_stream_interrupted')}</span>
           {state === 'closed' && onReconnect ? (
             <button className="btn small" onClick={onReconnect}>
-              <RotateCw size={14} /> {t('Reconnecter')}
+              <RotateCw size={14} /> {t('common.reconnect')}
             </button>
           ) : (
             state !== 'closed' && (
               <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
-                <RotateCw size={14} /> {t('Rétablir l’affichage')}
+                <RotateCw size={14} /> {t('rdp.restore_display')}
               </button>
             )
           )}

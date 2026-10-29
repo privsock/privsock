@@ -92,22 +92,22 @@ func (s *stageTracker) explain(err error) error {
 	// its own message, without the driver's wrapping.
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return i18n.Errorf("connexion PostgreSQL refusée : %s", pgErr.Message)
+		return i18n.Errorf("pg.postgresql_connection_refused", pgErr.Message)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	timeout := strings.Contains(err.Error(), "deadline exceeded") || strings.Contains(err.Error(), "timeout")
 	switch {
 	case s.tcp == 0:
-		return i18n.Errorf("proxy PostgreSQL injoignable (%s:5432) : %w", s.host, err)
+		return i18n.Errorf("pg.postgresql_proxy_unreachable_5432", s.host, err)
 	case s.tls == 0:
-		return i18n.Errorf("échec de la négociation TLS avec le proxy PostgreSQL : %w", err)
+		return i18n.Errorf("pg.tls_negotiation_with_postgresql", err)
 	case s.auth == 0 && timeout && s.received == 0:
-		return i18n.Errorf("le proxy PostgreSQL n’a pas répondu après l’envoi des identifiants (%d s) : il authentifie le compte et se connecte à la base cible ; vérifiez que la base cible est joignable depuis le connecteur, ou réessayez : %w", int(time.Since(s.start).Seconds()), err)
+		return i18n.Errorf("pg.postgresql_proxy_did_not_answer", int(time.Since(s.start).Seconds()), err)
 	case s.auth == 0 && timeout:
-		return i18n.Errorf("le proxy PostgreSQL n’a pas terminé l’authentification (%d octets reçus) : %w", s.received, err)
+		return i18n.Errorf("pg.postgresql_proxy_did_not", s.received, err)
 	}
-	return i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+	return i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 }
 
 // countingConn counts the bytes exchanged during the connection.

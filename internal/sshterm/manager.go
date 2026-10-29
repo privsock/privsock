@@ -129,7 +129,7 @@ func (m *Manager) get(id string) (backend, bool) {
 func (m *Manager) Write(id string, data []byte) error {
 	b, ok := m.get(id)
 	if !ok {
-		return i18n.Error("session fermée")
+		return i18n.Error("ssh.session_closed_2")
 	}
 	return b.write(data)
 }
@@ -162,7 +162,7 @@ func (m *Manager) finished(id, reason string) {
 
 // Close terminates a session.
 func (m *Manager) Close(id string) {
-	m.finished(id, i18n.T("Session fermée"))
+	m.finished(id, i18n.T("ssh.session_closed"))
 }
 
 // Count returns the number of open sessions.

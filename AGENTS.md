@@ -6,10 +6,12 @@ This file describes how the project works internally, for developers and coding 
 ## Conventions
 
 - **Language**: code, comments, identifiers and documentation are in English. User-facing
-  texts (interface and messages) are written **in French** in the code and serve as
-  translation keys (`t('…')` in React, `i18n.T / Tf / Errorf / Error("…")` in Go). After
-  adding or changing a text: `python3 scripts/i18n.py extract`, translate the new entries
-  (en, de, es, it), then `python3 scripts/i18n.py check` (enforced by the CI).
+  texts (interface and messages) go through text keys (`t('db.cancel_query_failed')` in
+  React, `i18n.T / Tf / Errorf / Error("pg.cannot_connect_to_postgresql", …)` in Go), never
+  literal texts. To add a text: use a new `namespace.name` key, run
+  `python3 scripts/i18n.py extract` (adds it, empty, to the 5 catalogs), write the French
+  text in `fr.json` and translate it in en, de, es, it, then `python3 scripts/i18n.py check`
+  (enforced by the CI). See "Languages".
 - **Trademarks**: no vendor product or brand name (third-party PAM products, commercial RDP
   clients…) in the interface, messages, file names or identifiers: say "PAM platform",
   "PAM gateway". Only the SDK import paths and the protocol constants imposed by the gateway
@@ -29,6 +31,12 @@ This file describes how the project works internally, for developers and coding 
   scripts/build.sh                      # full build (embedded RDP)
   ```
 - **Version**: never written by hand, it comes from `git describe` (see "Building").
+- **License**: GPL-3.0-or-later, © 2026 Jérôme Coste (Kalybus) (`LICENSE`). Dependencies
+  must be GPLv3-compatible (MIT, BSD, ISC, Apache 2.0, LGPL…; not GPLv2-only). After adding,
+  removing or upgrading a Go module or an npm production dependency, run
+  `python3 scripts/notices.py` to regenerate `THIRD_PARTY_NOTICES.txt` (checked by the CI).
+  The license texts of the C libraries built by `scripts/build-freerdp.sh` are in
+  `licenses/`: update them when upgrading FreeRDP, OpenH264 or OpenSSL.
 - **Diagnostics**: the logs (`rdp-trace.log`, `sftp.log`, `db-trace.log`) are only written
   when the Diagnostics option is enabled; never write a secret (password, token, key) to
   them.
@@ -347,6 +355,8 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 - **macOS** (self-hosted runner, `macos` tag): `.app` bundle compressed with `ditto`. The
   bundle is neither signed nor notarized: Gatekeeper asks for confirmation on first launch.
   While the Mac is off, the job waits, and so does the release.
+- **Archives**: each one contains `LICENSE` and `THIRD_PARTY_NOTICES.txt` (macOS: in
+  `Contents/Resources` of the bundle).
 - **Release**: the archives are uploaded to the project's generic package registry
   (`pam-desktop-manager/<tag>`), then the GitLab release is created with the links. The
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
@@ -410,19 +420,28 @@ The interface and messages are available in **French**, **English**, **German**,
 preferences, Windows: regional settings, Linux: `LANGUAGE` / `LANG`), English otherwise. It
 can be forced in Settings → General → Language.
 
-French is the source language: texts are written in French in the code, in `t('…')`
-(interface, `frontend/src/i18n`) and `i18n.T / Tf / Errorf / Error("…")` (Go,
-`internal/i18n`), and serve as keys of the JSON catalogs.
+The code only contains text keys, translated by JSON catalogs, one per language:
+`frontend/src/i18n/<lang>.json` for the interface (`t('…')`) and
+`internal/i18n/locales/<lang>.json` for the Go messages (`i18n.T / Tf / Errorf / Error`).
+
+- Keys are `namespace.name`, in English snake case: the namespace is the area (`app`,
+  `login`, `dialogs`, `tree`, `rdp`, `sftp`, `db`, `ssh`, `pg`, `pam`, `files`…, `common`
+  for texts shared by several areas), the name summarizes the English text
+  (`db.cancel_query_failed`).
+- The key must be a string literal in the call, so that `scripts/i18n.py` can find it.
+- French is the reference catalog: the placeholders of every translation (`{name}` in the
+  interface, fmt verbs such as `%s` / `%w` in Go, same order) must match the French text.
+- Missing translation: English, then the key itself.
 
 ```bash
-scripts/i18n.py extract   # adds new texts to the catalogs, removes obsolete ones
-scripts/i18n.py check     # fails when a translation is missing (CI test job)
+scripts/i18n.py extract   # adds the new keys (empty) to every catalog, removes obsolete ones
+scripts/i18n.py check     # fails on an invalid key, a missing translation or different placeholders (CI)
 scripts/i18n.py lint      # French texts left outside t() / i18n
 ```
 
 To add a language: its code in `Supported` (`internal/i18n/i18n.go`), `LANGS`
-(`scripts/i18n.py`) and `LANGUAGES` (`frontend/src/i18n/index.ts`), then `extract` and
-translate.
+(`scripts/i18n.py`) and `LANGUAGES` (`frontend/src/i18n/index.ts`), import its catalog in
+`frontend/src/i18n/index.ts`, then `extract` and translate.
 
 ## PAM connection strings
 

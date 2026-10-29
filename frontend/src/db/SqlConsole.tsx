@@ -90,7 +90,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
         if (completion.current) m.setCompletion(v, completion.current);
         if (activeRef.current) v.focus();
       })
-      .catch((e) => toast('error', t('Chargement de l’éditeur impossible'), errorMessage(e)));
+      .catch((e) => toast('error', t('db.unable_to_load_editor'), errorMessage(e)));
     return () => {
       alive = false;
       v?.destroy();
@@ -142,7 +142,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const m = cm.current;
     if (!v || !m || runningRef.current) return;
     if (!text.trim()) {
-      toast('info', t('Aucune requête à exécuter'));
+      toast('info', t('db.no_query_to_execute'));
       return;
     }
     const prefix = opts.prefix || '';
@@ -183,7 +183,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const entries: Omit<OutputEntry, 'id' | 'time'>[] = [];
     sets.forEach((s, i) => {
       const stmtSql = stmts && stmts.length >= sets.length ? stmts[i]?.text : sets.length === 1 ? prefix + text : undefined;
-      const rows = (s.columns?.length || 0) > 0 ? t('{n} lignes', { n: s.rows?.length || 0 }) + (s.truncated ? '+' : '') : t('{n} lignes affectées', { n: s.rowsAffected });
+      const rows = (s.columns?.length || 0) > 0 ? t('db.rows', { n: s.rows?.length || 0 }) + (s.truncated ? '+' : '') : t('db.rows_affected', { n: s.rowsAffected });
       entries.push({ kind: 'stmt', text: stmtSql ? firstLine(stmtSql) : s.command, sql: stmtSql, summary: `${s.command} · ${rows} · ${fmtMs(s.durationMs)}` });
     });
     for (const n of r.notices || []) entries.push({ kind: 'notice', text: n });
@@ -191,7 +191,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       const failed = stmts && stmts[sets.length] ? stmts[sets.length].text : !stmts ? sqlText : undefined;
       entries.push({ kind: 'error', text: `${r.error.code ? `[${r.error.code}] ` : ''}${r.error.message}`, sql: failed, summary: failed ? firstLine(failed) : undefined });
     }
-    if (sets.length > 1 || (!sets.length && !r.error)) entries.push({ kind: 'info', text: t('Terminé en {d}', { d: fmtMs(ms) }) });
+    if (sets.length > 1 || (!sets.length && !r.error)) entries.push({ kind: 'info', text: t('db.completed_in', { d: fmtMs(ms) }) });
     log(entries);
 
     const hist = (opts.historyText ?? text).trim();
@@ -210,7 +210,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
 
   const runCurrent = () => {
     const c = current();
-    if (!c) return toast('info', t('Aucune requête à exécuter'));
+    if (!c) return toast('info', t('db.no_query_to_execute'));
     const stmts = splitStatements(c.text);
     execute(c.text, c.base, { statements: stmts.length > 1 ? stmts : undefined });
   };
@@ -224,16 +224,16 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
 
   const explain = async () => {
     const c = current();
-    if (!c || !c.text.trim()) return toast('info', t('Aucune requête à exécuter'));
+    if (!c || !c.text.trim()) return toast('info', t('db.no_query_to_execute'));
     // Only the first statement: EXPLAIN takes one.
     const st = splitStatements(c.text)[0];
     const text = st ? st.text : c.text;
     const base = st ? c.base + st.from : c.base;
     if (analyze && /^\s*(insert|update|delete|merge|create|drop|alter|truncate)\b/i.test(text)) {
       const ok = await ask.confirm({
-        title: t('EXPLAIN ANALYZE'),
-        message: t('EXPLAIN ANALYZE exécute réellement l’instruction, qui modifiera les données. Continuer ?'),
-        confirmLabel: t('Exécuter'),
+        title: t('db.explain_analyze'),
+        message: t('db.explain_analyze_actually_executes_statement'),
+        confirmLabel: t('db.execute'),
         danger: true,
       });
       if (!ok) return;
@@ -246,9 +246,9 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   const cancel = async () => {
     try {
       await dbapi.cancel(tabId, consoleId);
-      log([{ kind: 'info', text: t('Annulation demandée') }]);
+      log([{ kind: 'info', text: t('db.cancellation_requested') }]);
     } catch (e) {
-      toast('error', t('Annulation de la requête impossible'), errorMessage(e));
+      toast('error', t('db.cannot_cancel_query'), errorMessage(e));
     }
   };
 
@@ -259,9 +259,9 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       await dbapi.setAutoCommit(tabId, consoleId, auto);
       setAuto(auto);
       setTx(auto ? '' : 'idle');
-      log([{ kind: 'info', text: auto ? t('Mode auto-commit') : t('Mode transaction manuelle') }]);
+      log([{ kind: 'info', text: auto ? t('db.auto_commit_mode') : t('db.manual_transaction_mode') }]);
     } catch (e) {
-      toast('error', t('Changement de mode impossible'), errorMessage(e));
+      toast('error', t('db.unable_to_change_mode'), errorMessage(e));
     }
   };
 
@@ -272,12 +272,12 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       if (r.txStatus) setTx(r.txStatus);
       if (r.error) {
         log([{ kind: 'error', text: r.error.message }]);
-        toast('error', commit ? t('Commit impossible') : t('Rollback impossible'), r.error.message);
+        toast('error', commit ? t('db.commit_failed') : t('db.rollback_failed'), r.error.message);
       } else {
         log([{ kind: 'stmt', text: commit ? 'COMMIT' : 'ROLLBACK', summary: r.sets?.[0] ? setMessage(r.sets[0]) : undefined }]);
       }
     } catch (e) {
-      toast('error', commit ? t('Commit impossible') : t('Rollback impossible'), errorMessage(e));
+      toast('error', commit ? t('db.commit_failed') : t('db.rollback_failed'), errorMessage(e));
     } finally {
       setTxBusy(false);
     }
@@ -322,49 +322,49 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   return (
     <div className="dbc" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
-        <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('Exécuter la sélection ou l’instruction courante') + ' (' + MOD + '↵)'}>
+        <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + MOD + '↵)'}>
           <Play size={13} />
-          {t('Exécuter')}
+          {t('db.execute')}
         </button>
-        <button className="btn small" onClick={runAll} disabled={running} title={t('Exécuter tout le script') + ' (' + SHIFT + MOD + '↵)'}>
+        <button className="btn small" onClick={runAll} disabled={running} title={t('db.execute_entire_script') + ' (' + SHIFT + MOD + '↵)'}>
           <PlayCircle size={13} />
-          {t('Script')}
+          {t('db.script')}
         </button>
-        <button className="btn small" onClick={explain} disabled={running} title={t('Plan d’exécution de l’instruction courante') + ' (Alt+' + SHIFT + 'E)'}>
+        <button className="btn small" onClick={explain} disabled={running} title={t('db.execution_plan_current_statement') + ' (Alt+' + SHIFT + 'E)'}>
           <ListTree size={13} />
-          {t('Expliquer')}
+          {t('db.explain')}
         </button>
-        <label className="dbc-check" title={t('EXPLAIN ANALYZE exécute réellement l’instruction')}>
+        <label className="dbc-check" title={t('db.explain_analyze_actually_executes')}>
           <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
           ANALYZE
         </label>
         {running && (
-          <button className="btn small dbc-cancel" onClick={cancel} title={t('Annuler la requête')}>
+          <button className="btn small dbc-cancel" onClick={cancel} title={t('db.cancel_query')}>
             <Square size={11} />
-            {t('Annuler')}
+            {t('common.cancel')}
           </button>
         )}
         <span className="dbc-sep" />
         <div className="segmented dbc-seg">
-          <button className={autoCommit ? 'on' : ''} onClick={() => changeMode(true)} disabled={inTx || running} title={inTx ? t('Validez ou annulez d’abord la transaction en cours') : undefined}>
-            {t('Auto-commit')}
+          <button className={autoCommit ? 'on' : ''} onClick={() => changeMode(true)} disabled={inTx || running} title={inTx ? t('db.commit_or_roll_back') : undefined}>
+            {t('db.auto_commit')}
           </button>
           <button className={!autoCommit ? 'on' : ''} onClick={() => changeMode(false)} disabled={running}>
-            {t('Manuel')}
+            {t('db.manual')}
           </button>
         </div>
         {!autoCommit && (
           <>
             <button className="btn small" onClick={() => endTx(true)} disabled={txBusy || running || !inTx} title="COMMIT">
               <Check size={13} />
-              {t('Commit')}
+              {t('db.commit')}
             </button>
             <button className="btn small" onClick={() => endTx(false)} disabled={txBusy || running || !inTx} title="ROLLBACK">
               <Undo2 size={13} />
-              {t('Rollback')}
+              {t('db.rollback')}
             </button>
-            {txStatus === 'transaction' && <span className="dbc-badge warn">{t('Transaction ouverte')}</span>}
-            {txStatus === 'failed' && <span className="dbc-badge danger">{t('Transaction en échec')}</span>}
+            {txStatus === 'transaction' && <span className="dbc-badge warn">{t('db.transaction_open')}</span>}
+            {txStatus === 'failed' && <span className="dbc-badge danger">{t('db.transaction_failed')}</span>}
           </>
         )}
         <span className="spacer" />
@@ -379,7 +379,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
           ) : null}
         </span>
         <HistoryButton entries={history} onPick={insertSql} />
-        <label className="dbc-db" title={t('Base de données')}>
+        <label className="dbc-db" title={t('common.database')}>
           <Database size={13} />
           <select value={db} onChange={(e) => onDbChange(e.target.value)} disabled={running || inTx}>
             {dbs.map((d) => (
@@ -404,7 +404,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
             onGotoError={gotoError}
             onClearOutput={() => setOutput([])}
             onOpenSql={insertSql}
-            emptyHint={t('{run} exécute l’instruction courante, {all} tout le script', { run: `${MOD}↵`, all: `${SHIFT}${MOD}↵` })}
+            emptyHint={t('db.executes_current_statement_entire', { run: `${MOD}↵`, all: `${SHIFT}${MOD}↵` })}
           />
         </div>
       </div>

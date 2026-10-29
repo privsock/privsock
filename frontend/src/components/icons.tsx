@@ -24,19 +24,19 @@ export function ProtocolIcon({ protocol, size = 16 }: { protocol: Protocol; size
 export function accessLabel(c: Connection): string {
   switch (c.accessMethod) {
     case 'vaulted':
-      return t('Compte vaulté');
+      return t('icons.vaulted_account');
     case 'zsp':
       return 'Zero Standing Privileges';
     case 'local':
-      return t('Entrée locale');
+      return t('common.local_entry');
     default:
       return c.accessMethod || '—';
   }
 }
 
 export function protocolLabel(p: Protocol): string {
-  if (p === 'postgres') return t('PostgreSQL (Base de données)');
-  return p === 'rdp' ? t('RDP (Bureau à distance)') : t('SSH (Terminal)');
+  if (p === 'postgres') return t('icons.postgresql_database');
+  return p === 'rdp' ? t('icons.rdp_remote_desktop') : t('icons.ssh_terminal');
 }
 
 /** Default port of the target for a protocol. */

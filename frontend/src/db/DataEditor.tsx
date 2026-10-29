@@ -100,9 +100,9 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const guard = async (f: () => void) => {
     if (dirty) {
       const ok = await ask.confirm({
-        title: t('Modifications non validées'),
-        message: t('Les modifications en attente seront perdues. Continuer ?'),
-        confirmLabel: t('Abandonner les modifications'),
+        title: t('db.uncommitted_changes'),
+        message: t('db.pending_changes_will_lost'),
+        confirmLabel: t('db.discard_changes'),
         danger: true,
       });
       if (!ok) return;
@@ -278,7 +278,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     setPreview({ ...preview, applying: true, error: '' });
     try {
       await dbapi.applyChanges(tabId, db, schema, table, buildChanges(data, pending), false);
-      toast('success', t('Modifications enregistrées'), t('{n} modifications', { n: changeCount(pending) }));
+      toast('success', t('db.changes_saved'), t('db.changes', { n: changeCount(pending) }));
       setPreview(null);
       setPending(noChanges());
       setReload((n) => n + 1);
@@ -324,12 +324,12 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     const rs = selectedRows(sel);
     const f = sel.focus;
     return [
-      { label: t('Modifier'), icon: <Pencil size={14} />, shortcut: 'F2', disabled: !f, onClick: () => f && startEdit(f.row, f.col) },
-      { label: t('Mettre à NULL'), icon: <Eraser size={14} />, disabled: !rs.length, onClick: () => setNull(sel) },
-      { label: t('Ajouter une ligne'), icon: <Plus size={14} />, onClick: addRow },
-      { label: t('Dupliquer la ligne'), icon: <CopyPlus size={14} />, disabled: !rs.length, onClick: () => duplicate(rs) },
-      { label: t('Supprimer les lignes'), icon: <Trash2 size={14} />, danger: true, disabled: !rs.length, onClick: () => toggleDelete(rs) },
-      { label: t('Rétablir les lignes'), icon: <RotateCcw size={14} />, disabled: !rs.length, onClick: () => revertRows(rs) },
+      { label: t('common.edit'), icon: <Pencil size={14} />, shortcut: 'F2', disabled: !f, onClick: () => f && startEdit(f.row, f.col) },
+      { label: t('db.set_null'), icon: <Eraser size={14} />, disabled: !rs.length, onClick: () => setNull(sel) },
+      { label: t('db.add_row'), icon: <Plus size={14} />, onClick: addRow },
+      { label: t('db.duplicate_row'), icon: <CopyPlus size={14} />, disabled: !rs.length, onClick: () => duplicate(rs) },
+      { label: t('db.delete_rows'), icon: <Trash2 size={14} />, danger: true, disabled: !rs.length, onClick: () => toggleDelete(rs) },
+      { label: t('db.revert_rows'), icon: <RotateCcw size={14} />, disabled: !rs.length, onClick: () => revertRows(rs) },
     ];
   };
 
@@ -342,10 +342,10 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const rangeLabel = !data
     ? ''
     : count === 0
-      ? t('Aucune ligne')
+      ? t('db.no_rows')
       : total >= 0
-        ? t('{from}–{to} sur {total}', { from: nf(query.offset + 1), to: nf(query.offset + count), total: nf(total) })
-        : t('{from}–{to}', { from: nf(query.offset + 1), to: nf(query.offset + count) });
+        ? t('db.of', { from: nf(query.offset + 1), to: nf(query.offset + count), total: nf(total) })
+        : t('db.range', { from: nf(query.offset + 1), to: nf(query.offset + count) });
 
   const filterKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') applyFilter();
@@ -361,20 +361,20 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     <div className="dbe" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
         <div className="dbe-paging">
-          <button className="icon-btn small" title={t('Première page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: 0 })}>
+          <button className="icon-btn small" title={t('db.first_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: 0 })}>
             <ChevronFirst size={14} />
           </button>
-          <button className="icon-btn small" title={t('Page précédente')} disabled={loading || query.offset === 0} onClick={() => go({ offset: Math.max(0, query.offset - query.limit) })}>
+          <button className="icon-btn small" title={t('db.previous_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: Math.max(0, query.offset - query.limit) })}>
             <ChevronLeft size={14} />
           </button>
           <span className="dbe-range">{rangeLabel}</span>
-          <button className="icon-btn small" title={t('Page suivante')} disabled={loading || !hasNext} onClick={() => go({ offset: query.offset + query.limit })}>
+          <button className="icon-btn small" title={t('db.next_page')} disabled={loading || !hasNext} onClick={() => go({ offset: query.offset + query.limit })}>
             <ChevronRight size={14} />
           </button>
-          <button className="icon-btn small" title={t('Dernière page')} disabled={loading || total < 0 || query.offset >= lastOffset} onClick={() => go({ offset: lastOffset })}>
+          <button className="icon-btn small" title={t('db.last_page')} disabled={loading || total < 0 || query.offset >= lastOffset} onClick={() => go({ offset: lastOffset })}>
             <ChevronLast size={14} />
           </button>
-          <select className="dbe-select" value={query.limit} title={t('Lignes par page')} onChange={(e) => go({ limit: Number(e.target.value), offset: 0 })}>
+          <select className="dbe-select" value={query.limit} title={t('db.rows_per_page')} onChange={(e) => go({ limit: Number(e.target.value), offset: 0 })}>
             {PAGE_SIZES.map((n) => (
               <option key={n} value={n}>
                 {n}
@@ -382,54 +382,54 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             ))}
           </select>
         </div>
-        <button className="icon-btn small" title={t('Actualiser (F5)')} disabled={loading} onClick={refresh}>
+        <button className="icon-btn small" title={t('common.refresh_f5')} disabled={loading} onClick={refresh}>
           <RefreshCw size={14} className={loading ? 'spin' : ''} />
         </button>
         <span className="dbc-sep" />
         {editable ? (
           <>
-            <button className="icon-btn small" title={t('Ajouter une ligne')} onClick={addRow} disabled={loading}>
+            <button className="icon-btn small" title={t('db.add_row')} onClick={addRow} disabled={loading}>
               <Plus size={15} />
             </button>
-            <button className="icon-btn small" title={t('Dupliquer la ligne')} onClick={() => duplicate(selRows)} disabled={loading || !selRows.length}>
+            <button className="icon-btn small" title={t('db.duplicate_row')} onClick={() => duplicate(selRows)} disabled={loading || !selRows.length}>
               <CopyPlus size={14} />
             </button>
-            <button className="icon-btn small" title={t('Supprimer les lignes')} onClick={() => toggleDelete(selRows)} disabled={loading || !selRows.length}>
+            <button className="icon-btn small" title={t('db.delete_rows')} onClick={() => toggleDelete(selRows)} disabled={loading || !selRows.length}>
               <Trash2 size={14} />
             </button>
             <span className="dbc-sep" />
-            <button className="btn small primary" onClick={submit} disabled={!dirty || loading} title={t('Valider les modifications')}>
+            <button className="btn small primary" onClick={submit} disabled={!dirty || loading} title={t('db.submit_changes')}>
               <Upload size={13} />
-              {t('Valider')}
+              {t('common.submit')}
               {nChanges > 0 && <span className="dbe-count">{nChanges}</span>}
             </button>
             <button className="btn small" onClick={revertAll} disabled={!dirty}>
               <RotateCcw size={13} />
-              {t('Annuler les modifications')}
+              {t('db.revert_changes')}
             </button>
           </>
         ) : (
           data && (
-            <span className="dbc-badge" title={t('Les vues et objets sans clé ne sont pas modifiables')}>
+            <span className="dbc-badge" title={t('db.views_and_objects_without')}>
               <Lock size={11} />
-              {t('Lecture seule')}
+              {t('db.read_only')}
             </span>
           )
         )}
         <span className="spacer" />
         <button className="btn small ghost" onClick={() => data && onOpenConsole(data.sql)} disabled={!data}>
           <SquareTerminal size={13} />
-          {t('Ouvrir dans une console')}
+          {t('db.open_in_console')}
         </button>
       </div>
       <div className="dbe-filter">
         <label>
           <span>WHERE</span>
-          <input className="mono" value={whereInput} placeholder={t('condition, ex. id > 10')} spellCheck={false} onChange={(e) => setWhereInput(e.target.value)} onKeyDown={filterKey} />
+          <input className="mono" value={whereInput} placeholder={t('db.condition_e_g_id')} spellCheck={false} onChange={(e) => setWhereInput(e.target.value)} onKeyDown={filterKey} />
         </label>
         <label>
           <span>ORDER BY</span>
-          <input className="mono" value={orderInput} placeholder={t('colonnes, ex. name DESC')} spellCheck={false} onChange={(e) => setOrderInput(e.target.value)} onKeyDown={filterKey} />
+          <input className="mono" value={orderInput} placeholder={t('db.columns_e_g_name')} spellCheck={false} onChange={(e) => setOrderInput(e.target.value)} onKeyDown={filterKey} />
         </label>
       </div>
       <div className="dbe-grid">
@@ -437,18 +437,18 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
           <div className="dbe-error">
             <XCircle size={16} />
             <div>
-              <div className="dbe-error-title">{t('Lecture des données impossible')}</div>
+              <div className="dbe-error-title">{t('db.unable_to_read_data')}</div>
               <div className="dbe-error-msg">{error}</div>
               <button className="btn small" onClick={() => setReload((n) => n + 1)}>
                 <RefreshCw size={13} />
-                {t('Réessayer')}
+                {t('common.retry')}
               </button>
             </div>
           </div>
         ) : !data ? (
           <div className="dbc-empty">
             <Loader2 size={18} className="spin" />
-            <span>{t('Chargement…')}</span>
+            <span>{t('db.loading')}</span>
           </div>
         ) : (
           <ResultGrid
@@ -475,11 +475,11 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             menuItems={menuItems}
             onKey={onKey}
             onSelectionChange={(s) => setSelRows(selectedRows(s))}
-            emptyText={query.where ? t('Aucune ligne ne correspond au filtre') : t('Table vide')}
+            emptyText={query.where ? t('db.no_rows_match_filter') : t('db.empty_table')}
             footer={
               <>
                 {loading && <Loader2 size={12} className="spin" />}
-                {data.keyColumns?.length ? <span className="muted">{t('Clé : {k}', { k: data.hiddenCtid ? 'ctid' : data.keyColumns.join(', ') })}</span> : null}
+                {data.keyColumns?.length ? <span className="muted">{t('db.key', { k: data.hiddenCtid ? 'ctid' : data.keyColumns.join(', ') })}</span> : null}
               </>
             }
           />

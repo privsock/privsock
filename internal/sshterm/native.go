@@ -49,7 +49,7 @@ func gatewayAuth(signer ssh.Signer) []ssh.AuthMethod {
 		ssh.PublicKeys(signer),
 		ssh.KeyboardInteractive(func(_, instruction string, questions []string, _ []bool) ([]string, error) {
 			if len(questions) > 0 {
-				return nil, i18n.Errorf("la passerelle demande une saisie : %s %s", instruction, strings.Join(questions, " "))
+				return nil, i18n.Errorf("ssh.gateway_requesting_input", instruction, strings.Join(questions, " "))
 			}
 			return []string{}, nil
 		}),
@@ -81,7 +81,7 @@ func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
 			return ferr
 		}
 		if errors.As(err, &keyErr) {
-			return i18n.Errorf("la clé d'hôte de %s a changé ! Connexion refusée (vérifiez %s)", hostname, m.knownHosts)
+			return i18n.Errorf("ssh.host_key_has_changed", hostname, m.knownHosts)
 		}
 		return err
 	}, nil
@@ -90,7 +90,7 @@ func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
 func (m *Manager) openNative(id string, p Params) (backend, error) {
 	signer, err := ssh.ParsePrivateKey(p.PrivateKey)
 	if err != nil {
-		return nil, i18n.Errorf("clé SSH MFA caching invalide : %w", err)
+		return nil, i18n.Errorf("ssh.invalid_mfa_caching_ssh", err)
 	}
 	hostKeys, err := m.hostKeyCallback()
 	if err != nil {
@@ -106,9 +106,9 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 	client, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
 		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, i18n.Errorf("connexion à %s refusée (clé %s) : %w — essayez le moteur OpenSSH dans les paramètres SSH", addr, signer.PublicKey().Type(), err)
+			return nil, i18n.Errorf("ssh.connection_to_refused_key", addr, signer.PublicKey().Type(), err)
 		}
-		return nil, i18n.Errorf("connexion à %s impossible : %w", addr, err)
+		return nil, i18n.Errorf("ssh.unable_to_connect_to", addr, err)
 	}
 	sess, err := client.NewSession()
 	if err != nil {
@@ -122,7 +122,7 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 	}
 	modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 115200, ssh.TTY_OP_OSPEED: 115200}
 	if err := sess.RequestPty("xterm-256color", p.Rows, p.Cols, modes); err != nil {
-		return fail(i18n.Errorf("allocation du terminal refusée : %w", err))
+		return fail(i18n.Errorf("ssh.terminal_allocation_refused", err))
 	}
 	stdin, err := sess.StdinPipe()
 	if err != nil {
@@ -137,7 +137,7 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 		return fail(err)
 	}
 	if err := sess.Shell(); err != nil {
-		return fail(i18n.Errorf("ouverture du shell refusée : %w", err))
+		return fail(i18n.Errorf("ssh.shell_request_refused", err))
 	}
 
 	s := &nativeSession{client: client, session: sess, stdin: stdin, done: make(chan struct{})}
@@ -162,12 +162,12 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 
 	go func() {
 		err := sess.Wait()
-		reason := i18n.T("Session terminée")
+		reason := i18n.T("ssh.session_ended")
 		var exitErr *ssh.ExitError
 		if errors.As(err, &exitErr) {
-			reason = i18n.Tf("Session terminée (code %d)", exitErr.ExitStatus())
+			reason = i18n.Tf("ssh.session_ended_code", exitErr.ExitStatus())
 		} else if err != nil {
-			reason = i18n.Tf("Connexion perdue : %s", err.Error())
+			reason = i18n.Tf("ssh.connection_lost", err.Error())
 		}
 		m.finished(id, reason)
 	}()

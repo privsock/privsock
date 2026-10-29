@@ -137,7 +137,7 @@ func (c *console) ensureConn(t *tab, db string) error {
 	}
 	cfg, err := pgx.ParseConfig(cs)
 	if err != nil {
-		return i18n.Errorf("paramètres de connexion invalides : %w", err)
+		return i18n.Errorf("pg.invalid_connection_parameters", err)
 	}
 	configureConn(cfg)
 	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { c.addNotice(n) }
@@ -145,7 +145,7 @@ func (c *console) ensureConn(t *tab, db string) error {
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+		return i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	c.conn = conn
 	c.db = db
@@ -240,7 +240,7 @@ func (c *console) lost(err error) (QueryResult, error) {
 	if c.conn != nil && c.conn.IsClosed() {
 		c.dropConn()
 	}
-	return QueryResult{}, i18n.Errorf("connexion PostgreSQL interrompue : %w", err)
+	return QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
 }
 
 // runSQL runs SQL (normally one statement) with the simple protocol and
@@ -563,7 +563,7 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	conn, err := pool.Acquire(acq)
 	cancel()
 	if err != nil {
-		return QueryResult{}, i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+		return QueryResult{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	defer conn.Release()
 	res := QueryResult{Sets: []ResultSet{}}
@@ -573,7 +573,7 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	for _, st := range splitStatements(sql) {
 		sets, qerr, err := runSQL(ctx, pc, st.SQL, defaultPageSize)
 		if err != nil {
-			return QueryResult{}, i18n.Errorf("connexion PostgreSQL interrompue : %w", err)
+			return QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
 		}
 		res.Sets = append(res.Sets, sets...)
 		if qerr != nil {

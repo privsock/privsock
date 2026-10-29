@@ -206,7 +206,7 @@ export default function ResultGrid(p: ResultGridProps) {
     try {
       await api.copy(text);
     } catch (e) {
-      toast('error', t('Copie impossible'), errorMessage(e));
+      toast('error', t('db.copy_failed'), errorMessage(e));
     }
   };
 
@@ -307,17 +307,17 @@ export default function ResultGrid(p: ResultGridProps) {
     const extra = p.menuItems?.(s) || [];
     if (extra.length) items.push(...extra, { label: '', separator: true });
     items.push(
-      { label: t('Copier'), icon: <Copy size={14} />, shortcut: '⌘C', disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
-      { label: t('Copier avec les en-têtes'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows, true)) },
-      { label: t('Copier comme INSERT'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows)) },
-      { label: t('Copier comme CSV'), icon: <FileSpreadsheet size={14} />, disabled: !has, onClick: () => copyText(toCSV(data.cols, data.rows)) },
-      { label: t('Copier comme JSON'), icon: <FileJson size={14} />, disabled: !has, onClick: () => copyText(toJSON(data.cols, data.rows)) },
-      { label: t('Copier le nom de la colonne'), icon: <Tag size={14} />, disabled: col === undefined, onClick: () => col !== undefined && copyText(columns[col].name) },
+      { label: t('common.copy'), icon: <Copy size={14} />, shortcut: '⌘C', disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
+      { label: t('db.copy_with_headers'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows, true)) },
+      { label: t('db.copy_as_insert'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows)) },
+      { label: t('db.copy_as_csv'), icon: <FileSpreadsheet size={14} />, disabled: !has, onClick: () => copyText(toCSV(data.cols, data.rows)) },
+      { label: t('db.copy_as_json'), icon: <FileJson size={14} />, disabled: !has, onClick: () => copyText(toJSON(data.cols, data.rows)) },
+      { label: t('db.copy_column_name'), icon: <Tag size={14} />, disabled: col === undefined, onClick: () => col !== undefined && copyText(columns[col].name) },
       { label: '', separator: true },
-      { label: t('Afficher la valeur'), icon: <Eye size={14} />, disabled: !s.focus || !rows.length, onClick: () => s.focus && setViewer(s.focus) },
+      { label: t('db.view_value'), icon: <Eye size={14} />, disabled: !s.focus || !rows.length, onClick: () => s.focus && setViewer(s.focus) },
       { label: '', separator: true },
-      { label: t('Exporter en CSV'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('csv') },
-      { label: t('Exporter en JSON'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('json') },
+      { label: t('db.export_to_csv'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('csv') },
+      { label: t('db.export_to_json'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('json') },
     );
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
@@ -438,7 +438,7 @@ export default function ResultGrid(p: ResultGridProps) {
           <div
             className="rg-corner"
             style={{ width: gutter }}
-            title={t('Tout sélectionner')}
+            title={t('db.select_all')}
             onMouseDown={() => rows.length && columns.length && setSel({ ranges: [{ r1: 0, c1: 0, r2: rows.length - 1, c2: columns.length - 1 }], focus: { row: 0, col: 0 } })}
           />
           {columns.map((c, ci) => (
@@ -462,18 +462,18 @@ export default function ResultGrid(p: ResultGridProps) {
         <div className="rg-body" style={{ width: totalW, height: rows.length * ROW_H }}>
           {body}
         </div>
-        {!rows.length && <div className="rg-empty">{p.emptyText || t('Aucune ligne')}</div>}
+        {!rows.length && <div className="rg-empty">{p.emptyText || t('db.no_rows')}</div>}
       </div>
       <div className="rg-foot">
-        <span>{t('{n} lignes', { n: nf(rows.length) })}</span>
-        {p.truncated && <span className="rg-trunc">{t('{n} premières lignes', { n: nf(rows.length) })}</span>}
-        {selCount > 1 && <span className="muted">{t('{n} sélectionnées', { n: nf(selCount) })}</span>}
+        <span>{t('db.rows', { n: nf(rows.length) })}</span>
+        {p.truncated && <span className="rg-trunc">{t('db.first_rows', { n: nf(rows.length) })}</span>}
+        {selCount > 1 && <span className="muted">{t('db.selected', { n: nf(selCount) })}</span>}
         {p.footer}
         <span className="spacer" />
-        <button className="icon-btn small" title={t('Exporter en CSV')} disabled={!rows.length} onClick={() => exportAs('csv')}>
+        <button className="icon-btn small" title={t('db.export_to_csv')} disabled={!rows.length} onClick={() => exportAs('csv')}>
           <FileSpreadsheet size={13} />
         </button>
-        <button className="icon-btn small" title={t('Exporter en JSON')} disabled={!rows.length} onClick={() => exportAs('json')}>
+        <button className="icon-btn small" title={t('db.export_to_json')} disabled={!rows.length} onClick={() => exportAs('json')}>
           <FileJson size={13} />
         </button>
       </div>

@@ -14,17 +14,24 @@ func TestMatchAndResolve(t *testing.T) {
 }
 
 func TestTranslate(t *testing.T) {
-	saved := catalogs["en"]
-	catalogs["en"] = map[string]string{"connexion à %s impossible : %w": "cannot connect to %s: %w"}
-	defer func() { catalogs["en"] = saved }()
-	defer Set(Source)
+	savedEN, savedDE := catalogs["en"], catalogs["de"]
+	catalogs["en"] = map[string]string{"test.connect": "cannot connect to %s: %w", "test.only_en": "English only"}
+	catalogs["de"] = map[string]string{"test.connect": "Verbindung zu %s nicht möglich: %w"}
+	defer func() { catalogs["en"], catalogs["de"] = savedEN, savedDE }()
+	defer Set("fr")
 	Set("en")
-	err := Errorf("connexion à %s impossible : %w", "srv", errTest)
-	if err.Error() != "cannot connect to srv: boom" {
+	if err := Errorf("test.connect", "srv", errTest); err.Error() != "cannot connect to srv: boom" {
 		t.Fatal(err)
 	}
-	if T("absent du catalogue") != "absent du catalogue" {
-		t.Fatal("missing translations must fall back to the source")
+	Set("de")
+	if err := Errorf("test.connect", "srv", errTest); err.Error() != "Verbindung zu srv nicht möglich: boom" {
+		t.Fatal(err)
+	}
+	if got := T("test.only_en"); got != "English only" {
+		t.Fatalf("missing translation must fall back to English, got %q", got)
+	}
+	if got := T("test.absent"); got != "test.absent" {
+		t.Fatalf("unknown key must fall back to itself, got %q", got)
 	}
 }
 

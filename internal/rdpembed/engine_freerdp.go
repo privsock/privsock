@@ -64,7 +64,7 @@ func (e *freerdpEngine) resize(w, h, scale int) error {
 	var rc C.int = -1
 	e.with(func(ctx unsafe.Pointer) { rc = C.srdp_resize(ctx, C.uint32_t(w), C.uint32_t(h), C.uint16_t(scale)) })
 	if rc != 0 {
-		return i18n.Errorf("redimensionnement refusé")
+		return i18n.Errorf("rdp.resize_refused")
 	}
 	return nil
 }
@@ -95,7 +95,7 @@ func startEngine(s *Session, args []string) error {
 	ctx := C.srdp_new(C.uintptr_t(h), C.int(len(cargs)), &cargs[0], &status)
 	if ctx == nil {
 		h.Delete()
-		return i18n.Errorf("paramètres FreeRDP invalides (code %d)", int(status))
+		return i18n.Errorf("rdp.invalid_freerdp_settings_code", int(status))
 	}
 	e := &freerdpEngine{ctx: ctx}
 	s.mu.Lock()

@@ -5,7 +5,7 @@ import type { Column, Constraint, Database, Index, QueryError, QueryResult, Rela
 /** Size in bytes with French units (o, Ko, Mo…); '' when unknown. */
 export function formatSize(bytes: number): string {
   if (bytes == null || bytes < 0) return '';
-  const units = [t('o'), t('Ko'), t('Mo'), t('Go'), t('To')];
+  const units = [t('common.b'), t('common.kb'), t('common.mb'), t('common.gb'), t('common.tb')];
   let v = bytes;
   let i = 0;
   while (v >= 1024 && i < units.length - 1) {
@@ -19,14 +19,14 @@ export function formatSize(bytes: number): string {
 /** Row estimate ("~1 200 lignes"); '' when unknown. */
 export function formatRows(n: number): string {
   if (n == null || n < 0) return '';
-  return t('~{count} lignes', { count: Math.round(n).toLocaleString(locale()) });
+  return t('db.rows_2', { count: Math.round(n).toLocaleString(locale()) });
 }
 
 /** Text of a PostgreSQL error with its detail and hint. */
 export function queryErrorText(e: QueryError): string {
   const parts = [e.message];
-  if (e.detail) parts.push(t('Détail : {text}', { text: e.detail }));
-  if (e.hint) parts.push(t('Conseil : {text}', { text: e.hint }));
+  if (e.detail) parts.push(t('db.detail_2', { text: e.detail }));
+  if (e.hint) parts.push(t('db.hint_2', { text: e.hint }));
   return parts.join('\n');
 }
 
@@ -128,59 +128,59 @@ export function groupOf(k: RelationKind): GroupKind {
 export function groupLabel(g: GroupKind): string {
   switch (g) {
     case 'tables':
-      return t('Tables');
+      return t('db.tables');
     case 'views':
-      return t('Vues');
+      return t('db.views');
     case 'matviews':
-      return t('Vues matérialisées');
+      return t('db.materialized_views');
     case 'sequences':
-      return t('Séquences');
+      return t('db.sequences');
     case 'functions':
-      return t('Fonctions');
+      return t('db.functions');
     case 'types':
-      return t('Types');
+      return t('db.types');
     case 'columns':
-      return t('Colonnes');
+      return t('db.columns');
     case 'keys':
-      return t('Clés');
+      return t('db.keys');
     case 'indexes':
-      return t('Index');
+      return t('db.index');
     case 'fks':
-      return t('Clés étrangères');
+      return t('db.foreign_keys');
     case 'triggers':
-      return t('Déclencheurs');
+      return t('db.triggers');
   }
 }
 
 export function relationKindLabel(k: RelationKind): string {
   switch (k) {
     case 'table':
-      return t('Table');
+      return t('db.table');
     case 'partitioned':
-      return t('Table partitionnée');
+      return t('db.partitioned_table');
     case 'foreign':
-      return t('Table étrangère');
+      return t('db.foreign_table');
     case 'view':
-      return t('Vue');
+      return t('db.view');
     case 'matview':
-      return t('Vue matérialisée');
+      return t('db.materialized_view');
     case 'sequence':
-      return t('Séquence');
+      return t('db.sequence');
   }
 }
 
 export function constraintKindLabel(k: Constraint['kind']): string {
   switch (k) {
     case 'primary':
-      return t('Clé primaire');
+      return t('db.primary_key');
     case 'foreign':
-      return t('Clé étrangère');
+      return t('db.foreign_key');
     case 'unique':
-      return t('Unicité');
+      return t('db.unique_2');
     case 'check':
-      return t('Vérification');
+      return t('common.verification');
     case 'exclusion':
-      return t('Exclusion');
+      return t('db.exclusion');
   }
 }
 

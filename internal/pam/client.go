@@ -93,17 +93,17 @@ func NewClient(res *Result) (*Client, error) {
 
 	assetsService, err := assets.NewIdsecAccessAssetsService(ispAuth)
 	if err != nil {
-		return nil, i18n.Errorf("service Access : %w", err)
+		return nil, i18n.Errorf("pam.access_service", err)
 	}
 	siaBase, err := services.NewIdsecISPBaseService(ispAuth, "dpa", ".", "", func(c *common.IdsecClient) error {
 		return isp.RefreshClient(c, ispAuth)
 	})
 	if err != nil {
-		return nil, i18n.Errorf("service PAM : %w", err)
+		return nil, i18n.Errorf("pam.pam_service", err)
 	}
 	ssoService, err := sso.NewIdsecSIASSOService(siaBase)
 	if err != nil {
-		return nil, i18n.Errorf("service PAM SSO : %w", err)
+		return nil, i18n.Errorf("pam.pam_sso_service", err)
 	}
 	return &Client{isp: ispAuth, assets: assetsService, sso: ssoService, username: res.Username}, nil
 }
@@ -115,7 +115,7 @@ func parseClaims(token string) (*Claims, error) {
 	}
 	mc, ok := parsed.Claims.(jwt.MapClaims)
 	if !ok {
-		return nil, i18n.Error("jeton invalide")
+		return nil, i18n.Error("pam.invalid_token")
 	}
 	str := func(k string) string {
 		v, _ := mc[k].(string)
@@ -133,10 +133,10 @@ func parseClaims(token string) (*Claims, error) {
 func (c *Client) currentToken() (string, error) {
 	tok, err := c.isp.LoadAuthentication(nil, true)
 	if err != nil {
-		return "", i18n.Errorf("session expirée, reconnectez-vous : %w", err)
+		return "", i18n.Errorf("pam.session_expired_please_sign_in", err)
 	}
 	if tok == nil {
-		return "", i18n.Error("session expirée, reconnectez-vous")
+		return "", i18n.Error("pam.session_expired_please_sign")
 	}
 	return tok.Token, nil
 }
@@ -344,7 +344,7 @@ func (c *Client) RDPFile(req RDPFileRequest) (string, error) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.rdp"))
 	if len(matches) == 0 {
 		_ = os.RemoveAll(dir)
-		return "", i18n.Error("le PAM n'a retourné aucun fichier RDP")
+		return "", i18n.Error("pam.pam_returned_no_rdp")
 	}
 	return matches[0], nil
 }

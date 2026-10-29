@@ -110,12 +110,12 @@ export default function NavTree(props: Props) {
             <ProtocolIcon protocol={c.protocol} size={14} />
             <span className="tree-label">{c.name}</span>
             {c.targetUser && <span className="tree-sub">{c.targetUser}</span>}
-            {activeSessions.has(c.id) && <span className="live-dot" title={t('Session ouverte')} />}
+            {activeSessions.has(c.id) && <span className="live-dot" title={t('tree.session_opened')} />}
             {c.favorite && <Star size={12} className="fav-star" />}
           </div>
         );
       })}
-      {rows.length === 0 && <div className="tree-empty">{t('Aucune entrée')}</div>}
+      {rows.length === 0 && <div className="tree-empty">{t('tree.no_entries')}</div>}
     </div>
   );
 }

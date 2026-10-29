@@ -128,7 +128,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
       },
     });
     update('connecting');
-    if (attempt > 0) xt.write(`\r\n\x1b[36m${t('Reconnexion…')}\x1b[0m\r\n`);
+    if (attempt > 0) xt.write(`\r\n\x1b[36m${t('terminal.reconnecting')}\x1b[0m\r\n`);
     fit.current?.fit();
     (start ? start(xt.cols, xt.rows) : api.sshStart(tabId, connectionId, xt.cols, xt.rows))
       .then(() => {
@@ -155,9 +155,9 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
           <div className="overlay-card">
             <Loader2 className="spin" size={26} />
             <div>
-              <strong>{t('Connexion à {name}', { name: title })}</strong>
+              <strong>{t('terminal.connecting_to', { name: title })}</strong>
               <p className="muted">
-                <ShieldCheck size={13} /> {connectingText || t('Récupération de la clé SSH MFA caching PAM…')}
+                <ShieldCheck size={13} /> {connectingText || t('terminal.retrieving_pam_mfa_caching')}
               </p>
             </div>
           </div>
@@ -166,9 +166,9 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
       {(status === 'error' || status === 'closed') && (
         <div className={`terminal-banner ${status}`}>
           <Unplug size={16} />
-          <span>{status === 'error' ? t('Échec de la connexion : {message}', { message }) : message}</span>
+          <span>{status === 'error' ? t('terminal.connection_failed', { message }) : message}</span>
           <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
-            <RotateCw size={14} /> {t('Reconnecter')}
+            <RotateCw size={14} /> {t('common.reconnect')}
           </button>
         </div>
       )}

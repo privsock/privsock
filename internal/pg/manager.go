@@ -56,7 +56,7 @@ type tab struct {
 // NewManager creates the manager.
 func NewManager() *Manager { return &Manager{tabs: map[string]*tab{}} }
 
-func errNotConnected() error { return i18n.Error("onglet de base de données non connecté") }
+func errNotConnected() error { return i18n.Error("pg.database_tab_not_connected") }
 
 // Open connects a tab (to p.Database) and keeps p to open the other databases.
 func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
@@ -174,7 +174,7 @@ func (t *tab) pool(db string) (*pgxpool.Pool, error) {
 	}
 	cfg, err := pgxpool.ParseConfig(cs)
 	if err != nil {
-		return nil, i18n.Errorf("paramètres de connexion invalides : %w", err)
+		return nil, i18n.Errorf("pg.invalid_connection_parameters", err)
 	}
 	cfg.MaxConns = poolMaxConns
 	cfg.MinConns = 0
@@ -188,7 +188,7 @@ func (t *tab) pool(db string) (*pgxpool.Pool, error) {
 	cfg.ConnConfig.OnNotice = t.poolNotice
 	p, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
-		return nil, i18n.Errorf("connexion à PostgreSQL impossible : %w", err)
+		return nil, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	t.pools[db] = p
 	return p, nil
@@ -229,10 +229,10 @@ func connString(p ConnParams, db string) (string, error) {
 	switch mode {
 	case "verify-full", "require", "disable":
 	default:
-		return "", i18n.Errorf("mode SSL non supporté : %s", mode)
+		return "", i18n.Errorf("pg.unsupported_ssl_mode", mode)
 	}
 	if p.Host == "" {
-		return "", i18n.Error("hôte PostgreSQL manquant")
+		return "", i18n.Error("pg.missing_postgresql_host")
 	}
 	port := p.Port
 	if port == 0 {

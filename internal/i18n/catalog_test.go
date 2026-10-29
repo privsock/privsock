@@ -43,18 +43,14 @@ func TestCatalogsMatchSupportedLanguages(t *testing.T) {
 	for lang := range locales {
 		got = append(got, lang)
 	}
-	for _, lang := range Supported {
-		if lang != Source {
-			want = append(want, lang)
-		}
-	}
+	want = append(want, Supported...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !slices.Equal(got, want) {
-		t.Fatalf("catalogs %v, want one per supported language except the source: %v", got, want)
+		t.Fatalf("catalogs %v, want one per supported language: %v", got, want)
 	}
-	if !slices.Contains(Supported, Source) || !slices.Contains(Supported, Fallback) {
-		t.Fatalf("Source %q and Fallback %q must be supported: %v", Source, Fallback, Supported)
+	if !slices.Contains(Supported, Fallback) {
+		t.Fatalf("Fallback %q must be supported: %v", Fallback, Supported)
 	}
 }
 
@@ -89,15 +85,28 @@ func verbs(s string) []string { return verbRE.FindAllString(s, -1) }
 
 func TestCatalogsPreservePlaceholders(t *testing.T) {
 	t.Parallel()
-	for lang, m := range loadLocales(t) {
+	locales := loadLocales(t)
+	ref := locales["fr"] // reference language
+	for lang, m := range locales {
 		for k, v := range m {
 			// Arguments are positional: same verbs, same order.
-			if src, tr := verbs(k), verbs(v); !slices.Equal(src, tr) {
-				t.Errorf("%s: placeholders of %q are %v, translation %q has %v", lang, k, src, v, tr)
+			if src, tr := verbs(ref[k]), verbs(v); !slices.Equal(src, tr) {
+				t.Errorf("%s: placeholders of %q are %v in fr, translation %q has %v", lang, k, src, v, tr)
 			}
-			if strings.Count(k, "\n") != strings.Count(v, "\n") {
+			if strings.Count(ref[k], "\n") != strings.Count(v, "\n") {
 				t.Errorf("%s: line breaks differ for %q", lang, k)
 			}
+		}
+	}
+}
+
+// Keys are "namespace.name" identifiers, never texts.
+func TestCatalogKeys(t *testing.T) {
+	t.Parallel()
+	key := regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$`)
+	for k := range loadLocales(t)["fr"] {
+		if !key.MatchString(k) {
+			t.Errorf("invalid key %q", k)
 		}
 	}
 }
@@ -172,7 +181,7 @@ func TestResolveFromEnvironment(t *testing.T) {
 
 // Not parallel: switches the global language.
 func TestTfErrorfWithRealCatalog(t *testing.T) {
-	defer Set(Source)
+	defer Set("fr")
 	locales := loadLocales(t)
 	saved := catalogs
 	catalogs = map[string]map[string]string{}
@@ -181,19 +190,16 @@ func TestTfErrorfWithRealCatalog(t *testing.T) {
 	}
 	defer func() { catalogs = saved }()
 
-	const key = "connexion à %s impossible : %w"
+	const key = "ssh.unable_to_connect_to" // "connexion à %s impossible : %w"
 	base := errors.New("timeout")
 	for _, lang := range Supported {
 		Set(lang)
 		if Lang() != lang {
 			t.Fatalf("Set(%q) ignored: %q", lang, Lang())
 		}
-		format := key
-		if lang != Source {
-			format = locales[lang][key]
-			if format == "" {
-				t.Fatalf("%s: %q not translated", lang, key)
-			}
+		format := locales[lang][key]
+		if format == "" {
+			t.Fatalf("%s: %q not translated", lang, key)
 		}
 		err := Errorf(key, "srv01", base)
 		if !errors.Is(err, base) {
@@ -209,13 +215,13 @@ func TestTfErrorfWithRealCatalog(t *testing.T) {
 	}
 
 	Set("de")
-	if got := Tf("%d lignes concernées au lieu d'une, modifications annulées :\n%s", 3, "UPDATE t"); got != "3 Zeilen statt einer betroffen, Änderungen zurückgesetzt:\nUPDATE t" {
+	if got := Tf("pg.rows_affected_instead_one", 3, "UPDATE t"); got != "3 Zeilen statt einer betroffen, Änderungen zurückgesetzt:\nUPDATE t" {
 		t.Errorf("Tf = %q", got)
 	}
-	if got := Error("absent du catalogue").Error(); got != "absent du catalogue" {
+	if got := Error("test.absent").Error(); got != "test.absent" {
 		t.Errorf("Error fallback = %q", got)
 	}
-	if got := Tf("non traduit %d", 7); got != "non traduit 7" {
+	if got := Tf("test.absent %d", 7); got != "test.absent 7" {
 		t.Errorf("Tf fallback = %q", got)
 	}
 

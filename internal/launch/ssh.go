@@ -68,7 +68,7 @@ func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway strin
 			}
 		}
 		if len(argv) == 0 {
-			return i18n.Error("commande de terminal vide")
+			return i18n.Error("launch.empty_terminal_command")
 		}
 		return exec.Command(argv[0], argv[1:]...).Start()
 	}
@@ -113,7 +113,7 @@ end tell`, strings.ReplaceAll(strings.ReplaceAll(line, `\`, `\\`), `"`, `\"`))
 				return exec.Command(p, append(t.args, sshArgv...)...).Start()
 			}
 		}
-		return i18n.Error("aucun émulateur de terminal trouvé : configurez une commande de terminal dans les paramètres")
+		return i18n.Error("launch.no_terminal_emulator_found")
 	}
 }
 

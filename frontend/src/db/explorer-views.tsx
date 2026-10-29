@@ -62,24 +62,24 @@ export function DdlView({ tabId, db, kind, schema, name, active, onOpenConsole }
       <div className="db-view-toolbar">
         <FileCode size={15} className="db-ico-ddl" />
         <strong className="db-view-title">{schema && schema !== name ? `${schema}.${name}` : name}</strong>
-        <span className="muted db-view-sub">{t('DDL')} · {db}</span>
+        <span className="muted db-view-sub">{t('db.ddl')} · {db}</span>
         <span className="spacer" />
-        <button className="icon-btn small" title={t('Recharger')} onClick={() => setReload((n) => n + 1)}>
+        <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={14} />
         </button>
         <button className="btn small" disabled={!text} onClick={() => copy(text)}>
-          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('Copier')}
+          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('common.copy')}
         </button>
         <button className="btn small" disabled={!text} onClick={() => onOpenConsole(db, text)}>
-          <SquareTerminal size={13} /> {t('Ouvrir dans une console')}
+          <SquareTerminal size={13} /> {t('db.open_in_console')}
         </button>
       </div>
       {loading ? (
-        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('Chargement…')}</div>
+        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('db.loading')}</div>
       ) : error ? (
         <div className="db-view-body"><div className="db-error-box">{error}</div></div>
       ) : (
-        <pre className="db-ddl">{text || t('-- DDL vide')}</pre>
+        <pre className="db-ddl">{text || t('db.empty_ddl')}</pre>
       )}
     </div>
   );
@@ -103,7 +103,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
       <h4>
         {title} <span className="db-count">{count}</span>
       </h4>
-      {count === 0 ? <div className="muted db-props-empty">{t('Aucun élément')}</div> : <div className="db-props-table-wrap">{children}</div>}
+      {count === 0 ? <div className="muted db-props-empty">{t('db.no_items')}</div> : <div className="db-props-table-wrap">{children}</div>}
     </section>
   );
 }
@@ -150,36 +150,36 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
         <strong className="db-view-title">{schema}.{table}</strong>
         <span className="muted db-view-sub">{d ? relationKindLabel(d.kind) : ''} · {db}</span>
         <span className="spacer" />
-        <button className="icon-btn small" title={t('Recharger')} onClick={() => setReload((n) => n + 1)}>
+        <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={14} />
         </button>
         <button className="btn small" onClick={() => copy(qualified(schema, table))}>
-          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('Copier le nom')}
+          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('db.copy_name')}
         </button>
         <button className="btn small" disabled={!d} onClick={() => d && onOpenDdl(d.kind)}>
-          <FileCode size={13} /> {t('DDL')}
+          <FileCode size={13} /> {t('db.ddl')}
         </button>
         <button className="btn small" disabled={!d || d.kind === 'sequence'} onClick={() => d && onOpenData(d)}>
-          <Table2 size={13} /> {t('Données')}
+          <Table2 size={13} /> {t('db.data')}
         </button>
       </div>
       {loading && !d ? (
-        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('Chargement…')}</div>
+        <div className="db-view-empty"><Loader2 size={18} className="spin" /> {t('db.loading')}</div>
       ) : error ? (
         <div className="db-view-body"><div className="db-error-box">{error}</div></div>
       ) : d ? (
         <div className="db-view-body db-props">
           {d.comment && <p className="db-props-comment">{d.comment}</p>}
-          <Section title={t('Colonnes')} count={list(d.columns).length}>
+          <Section title={t('db.columns')} count={list(d.columns).length}>
             <table className="db-props-table">
               <thead>
                 <tr>
                   <th className="num">#</th>
-                  <th>{t('Nom')}</th>
-                  <th>{t('Type')}</th>
-                  <th>{t('NULL')}</th>
-                  <th>{t('Défaut')}</th>
-                  <th>{t('Commentaire')}</th>
+                  <th>{t('common.name')}</th>
+                  <th>{t('db.type')}</th>
+                  <th>{t('db.null')}</th>
+                  <th>{t('db.default')}</th>
+                  <th>{t('db.comment')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -196,7 +196,7 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
                     <td className="mono db-type">{c.type}</td>
                     <td>{yes(c.nullable)}</td>
                     <td className="mono">
-                      {c.identity ? t('identité ({mode})', { mode: c.identity }) : c.generated ? t('générée : {expr}', { expr: c.default }) : c.default}
+                      {c.identity ? t('db.identity_3', { mode: c.identity }) : c.generated ? t('db.generated', { expr: c.default }) : c.default}
                     </td>
                     <td className="muted">{c.comment}</td>
                   </tr>
@@ -204,14 +204,14 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
               </tbody>
             </table>
           </Section>
-          <Section title={t('Clés et contraintes')} count={keys.length}>
+          <Section title={t('db.keys_and_constraints')} count={keys.length}>
             <table className="db-props-table">
               <thead>
                 <tr>
-                  <th>{t('Nom')}</th>
-                  <th>{t('Type')}</th>
-                  <th>{t('Colonnes')}</th>
-                  <th>{t('Définition')}</th>
+                  <th>{t('common.name')}</th>
+                  <th>{t('db.type')}</th>
+                  <th>{t('db.columns')}</th>
+                  <th>{t('db.definition')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -226,15 +226,15 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
               </tbody>
             </table>
           </Section>
-          <Section title={t('Index')} count={list(d.indexes).length}>
+          <Section title={t('db.index')} count={list(d.indexes).length}>
             <table className="db-props-table">
               <thead>
                 <tr>
-                  <th>{t('Nom')}</th>
-                  <th>{t('Colonnes')}</th>
-                  <th>{t('Unique')}</th>
-                  <th>{t('Méthode')}</th>
-                  <th>{t('Définition')}</th>
+                  <th>{t('common.name')}</th>
+                  <th>{t('db.columns')}</th>
+                  <th>{t('db.unique')}</th>
+                  <th>{t('db.method')}</th>
+                  <th>{t('db.definition')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -250,14 +250,14 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
               </tbody>
             </table>
           </Section>
-          <Section title={t('Clés étrangères')} count={fks.length}>
+          <Section title={t('db.foreign_keys')} count={fks.length}>
             <table className="db-props-table">
               <thead>
                 <tr>
-                  <th>{t('Nom')}</th>
-                  <th>{t('Colonnes')}</th>
-                  <th>{t('Référence')}</th>
-                  <th>{t('Définition')}</th>
+                  <th>{t('common.name')}</th>
+                  <th>{t('db.columns')}</th>
+                  <th>{t('db.references')}</th>
+                  <th>{t('db.definition')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -274,13 +274,13 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
               </tbody>
             </table>
           </Section>
-          <Section title={t('Déclencheurs')} count={list(d.triggers).length}>
+          <Section title={t('db.triggers')} count={list(d.triggers).length}>
             <table className="db-props-table">
               <thead>
                 <tr>
-                  <th>{t('Nom')}</th>
-                  <th>{t('Actif')}</th>
-                  <th>{t('Définition')}</th>
+                  <th>{t('common.name')}</th>
+                  <th>{t('db.enabled')}</th>
+                  <th>{t('db.definition')}</th>
                 </tr>
               </thead>
               <tbody>

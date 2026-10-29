@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Translation catalogs of PAM Desktop Manager.
 
-French is the source language: texts are written in French in the code, in
-t('...') calls (frontend) and i18n.T / Tf / Errorf / Error("...") calls (Go).
-They are the keys of the catalogs:
+The code uses text keys ("namespace.name", e.g. "db.cancel_query_failed") in
+t('...') calls (frontend) and i18n.T / Tf / Errorf / Error("...") calls (Go),
+translated by the catalogs (French is the reference language):
 
   frontend/src/i18n/<lang>.json   interface
   internal/i18n/locales/<lang>.json   messages from the Go side
 
-  scripts/i18n.py extract   add the new texts (empty) and drop the obsolete ones
-  scripts/i18n.py check     fail if a translation is missing (used by the CI)
+  scripts/i18n.py extract   add the new keys (empty) to every catalog, drop the obsolete ones
+  scripts/i18n.py check     fail on a missing or invalid key / translation (used by the CI)
   scripts/i18n.py lint      list French-looking literals not passed to t() / i18n
 """
 import json
@@ -18,7 +18,9 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LANGS = ["en", "de", "es", "it"]
+LANGS = ["fr", "en", "de", "es", "it"]
+REFERENCE = "fr"  # placeholders of the other languages must match it
+KEY = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
 
 FRONT_DIR = ROOT / "frontend" / "src"
 FRONT_CATALOGS = FRONT_DIR / "i18n"
@@ -38,7 +40,7 @@ def unescape(s):
 
 def front_files():
     for p in sorted(FRONT_DIR.rglob("*")):
-        if p.suffix in (".ts", ".tsx") and "i18n" not in p.parts:
+        if p.suffix in (".ts", ".tsx") and "i18n" not in p.parts and ".test." not in p.name:
             yield p
 
 
@@ -81,6 +83,9 @@ def sets():
 
 def extract():
     for name, folder, found in sets():
+        for k, where in found.items():
+            if not KEY.match(k):
+                print(f"{name}: clé invalide ({where}) : {k!r}")
         for lang in LANGS:
             path = folder / f"{lang}.json"
             cat = load(path)
@@ -88,7 +93,7 @@ def extract():
             new = {k: cat.get(k, "") for k in found}
             save(path, new)
             missing = sum(1 for v in new.values() if not v)
-            print(f"{name} {lang}: {len(new)} textes, {missing} à traduire, {len(obsolete)} supprimés")
+            print(f"{name} {lang}: {len(new)} clés, {missing} à traduire, {len(obsolete)} supprimées")
 
 
 def placeholders(s):
@@ -98,6 +103,11 @@ def placeholders(s):
 def check():
     errors = 0
     for name, folder, found in sets():
+        for k, where in found.items():
+            if not KEY.match(k):
+                print(f"{name}: clé invalide ({where}) : {k!r}")
+                errors += 1
+        ref = load(folder / f"{REFERENCE}.json")
         for lang in LANGS:
             cat = load(folder / f"{lang}.json")
             for k, where in found.items():
@@ -105,12 +115,12 @@ def check():
                 if not v:
                     print(f"{name} {lang}: traduction manquante ({where}) : {k!r}")
                     errors += 1
-                elif placeholders(v) != placeholders(k):
-                    print(f"{name} {lang}: paramètres différents ({where}) : {k!r} → {v!r}")
+                elif ref.get(k) and placeholders(v) != placeholders(ref[k]):
+                    print(f"{name} {lang}: paramètres différents de {REFERENCE} ({where}) : {k!r} → {v!r}")
                     errors += 1
             for k in cat:
                 if k not in found:
-                    print(f"{name} {lang}: texte obsolète : {k!r}")
+                    print(f"{name} {lang}: clé obsolète : {k!r}")
                     errors += 1
     if errors:
         print(f"{errors} problème(s) — lancez scripts/i18n.py extract puis traduisez")

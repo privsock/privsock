@@ -91,7 +91,7 @@ LIMIT 1`, op.Schema, fname, hasArgs, args).Scan(&kind) != nil {
 
 func required(v, field string) error {
 	if strings.TrimSpace(v) == "" {
-		return i18n.Errorf("champ obligatoire manquant : %s", field)
+		return i18n.Errorf("pg.missing_required_field", field)
 	}
 	return nil
 }
@@ -221,7 +221,7 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		if len(op.Columns) == 0 {
-			return "", i18n.Error("définition de colonne manquante")
+			return "", i18n.Error("pg.missing_column_definition")
 		}
 		c := op.Columns[0]
 		def, err := columnSQL(c, true)
@@ -246,7 +246,7 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		if len(op.IndexColumns) == 0 {
-			return "", i18n.Error("colonnes de l'index manquantes")
+			return "", i18n.Error("pg.missing_index_columns")
 		}
 		s := "CREATE "
 		if op.Unique {
@@ -292,7 +292,7 @@ func buildSQL(op Operation) (string, error) {
 	case "comment":
 		return commentOpSQL(op)
 	}
-	return "", i18n.Errorf("opération inconnue : %s", op.Kind)
+	return "", i18n.Errorf("pg.unknown_operation", op.Kind)
 }
 
 // indexColumn quotes a column name of an index; expressions (with
@@ -340,7 +340,7 @@ func createTableSQL(op Operation) (string, error) {
 		return "", err
 	}
 	if len(op.Columns) == 0 {
-		return "", i18n.Error("une table doit avoir au moins une colonne")
+		return "", i18n.Error("pg.table_must_have_at")
 	}
 	qname := qualify(op.Schema, op.Name)
 	var lines, pk []string
@@ -395,7 +395,7 @@ func commentOpSQL(op Operation) (string, error) {
 		}
 		kind, object = strings.ToUpper(op.Target), routineName(op.Schema, op.Name)
 	default:
-		return "", i18n.Errorf("cible de commentaire non supportée : %s", op.Target)
+		return "", i18n.Errorf("pg.unsupported_comment_target", op.Target)
 	}
 	value := "NULL"
 	if op.Comment != "" {
@@ -445,7 +445,7 @@ func normType(t string) string {
 
 func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string, error) {
 	if len(op.Columns) == 0 {
-		return "", i18n.Error("définition de colonne manquante")
+		return "", i18n.Error("pg.missing_column_definition")
 	}
 	if op.Column == "" {
 		op.Column = op.Columns[0].Name
@@ -464,7 +464,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 		}
 	}
 	if cur == nil {
-		return "", i18n.Errorf("colonne introuvable : %s", op.Column)
+		return "", i18n.Errorf("pg.column_not_found", op.Column)
 	}
 	nc := op.Columns[0]
 	qname := qualify(op.Schema, op.Name)
@@ -496,7 +496,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 		fmt.Fprintf(&b, "COMMENT ON COLUMN %s.%s IS %s;\n", qname, col, value)
 	}
 	if b.Len() == 0 {
-		return "-- " + i18n.T("aucune modification") + "\n", nil
+		return "-- " + i18n.T("pg.no_changes") + "\n", nil
 	}
 	return b.String(), nil
 }
@@ -506,7 +506,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 func createRoleSQL(op Operation) (string, error) {
 	r := op.Role
 	if r == nil {
-		return "", i18n.Error("définition du rôle manquante")
+		return "", i18n.Error("pg.missing_role_definition")
 	}
 	if err := required(r.Name, "nom"); err != nil {
 		return "", err
@@ -575,7 +575,7 @@ func parseTime(s string) (time.Time, bool) {
 func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string, error) {
 	r := op.Role
 	if r == nil {
-		return "", i18n.Error("définition du rôle manquante")
+		return "", i18n.Error("pg.missing_role_definition")
 	}
 	target := op.Name
 	if target == "" {
@@ -589,7 +589,7 @@ func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string
 		return "", err
 	}
 	if cur == nil {
-		return "", i18n.Errorf("rôle introuvable : %s", target)
+		return "", i18n.Errorf("pg.role_not_found", target)
 	}
 	name := quoteIdent(target)
 	var b strings.Builder
@@ -653,7 +653,7 @@ func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string
 		fmt.Fprintf(&b, "COMMENT ON ROLE %s IS %s;\n", name, value)
 	}
 	if b.Len() == 0 {
-		return "-- " + i18n.T("aucune modification") + "\n", nil
+		return "-- " + i18n.T("pg.no_changes") + "\n", nil
 	}
 	return b.String(), nil
 }

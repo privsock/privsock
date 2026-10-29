@@ -71,19 +71,19 @@ type Result struct {
 func mechanismLabel(name string) string {
 	switch name {
 	case "up":
-		return i18n.T("Mot de passe")
+		return i18n.T("pam.password")
 	case "otp":
-		return i18n.T("Notification mobile")
+		return i18n.T("pam.mobile_notification")
 	case "oath":
-		return i18n.T("Code OATH / TOTP")
+		return i18n.T("pam.oath_totp_code")
 	case "sms":
-		return i18n.T("SMS")
+		return i18n.T("pam.sms")
 	case "email":
-		return i18n.T("E-mail")
+		return i18n.T("pam.email")
 	case "pf":
-		return i18n.T("Appel téléphonique")
+		return i18n.T("pam.phone_call")
 	case "sq":
-		return i18n.T("Question de sécurité")
+		return i18n.T("pam.security_question")
 	}
 	return ""
 }
@@ -148,7 +148,7 @@ func ResolveIdentityURL(username, tenantSubdomain, identityURL string) (string, 
 	}
 	at := strings.Index(username, "@")
 	if at < 0 {
-		return "", i18n.Error("le nom d'utilisateur doit contenir un suffixe (ex : prenom.nom@domaine.12345), ou renseignez le sous-domaine du tenant dans les options avancées")
+		return "", i18n.Error("pam.username_must_include_suffix")
 	}
 	return sdkidentity.ResolveTenantFqdnFromTenantSuffix(username[at:], "")
 }
@@ -160,7 +160,7 @@ func (f *Flow) Start(username, password, tenantSubdomain, identityURL string) (S
 
 	url, err := ResolveIdentityURL(username, tenantSubdomain, identityURL)
 	if err != nil {
-		return Step{}, i18n.Errorf("impossible de trouver le tenant : %w", err)
+		return Step{}, i18n.Errorf("pam.unable_to_find_tenant", err)
 	}
 	f.username = username
 	f.password = password
@@ -179,14 +179,14 @@ func (f *Flow) Start(username, password, tenantSubdomain, identityURL string) (S
 		return Step{}, err
 	}
 	if !start.Success {
-		return Step{}, i18n.Errorf("échec du démarrage de l'authentification : %s", start.Message)
+		return Step{}, i18n.Errorf("pam.failed_to_start_authentication", start.Message)
 	}
 
 	if start.Result.IdpRedirectURL != "" {
 		return f.startIdpLocked(&start.Result)
 	}
 	if len(start.Result.Challenges) == 0 {
-		return Step{}, i18n.Error("aucun challenge d'authentification retourné par le service d'identité")
+		return Step{}, i18n.Error("pam.no_authentication_challenge_returned")
 	}
 	f.sessionID = start.Result.SessionID
 	f.challenges = start.Result.Challenges
@@ -199,7 +199,7 @@ func (f *Flow) Select(mechanismID string) (Step, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.idx >= len(f.challenges) {
-		return Step{}, i18n.Error("aucun challenge en cours")
+		return Step{}, i18n.Error("pam.no_challenge_in_progress")
 	}
 	for _, m := range f.challenges[f.idx].Mechanisms {
 		if m.MechanismID == mechanismID {
@@ -207,7 +207,7 @@ func (f *Flow) Select(mechanismID string) (Step, error) {
 			return f.selectLocked(&mech)
 		}
 	}
-	return Step{}, i18n.Error("méthode MFA inconnue")
+	return Step{}, i18n.Error("pam.unknown_mfa_method")
 }
 
 // Answer submits a password, a code or an IdP PIN for the current mechanism.
@@ -216,13 +216,13 @@ func (f *Flow) Answer(answer string) (Step, error) {
 	defer f.mu.Unlock()
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
-		return Step{}, i18n.Error("la réponse ne peut pas être vide")
+		return Step{}, i18n.Error("pam.answer_cannot_empty")
 	}
 	if f.idpPin {
 		return f.answerIdpPinLocked(answer)
 	}
 	if f.mech == nil {
-		return Step{}, i18n.Error("aucune méthode MFA sélectionnée")
+		return Step{}, i18n.Error("pam.no_mfa_method_selected")
 	}
 	if strings.EqualFold(f.mech.Name, "up") {
 		f.password = answer
@@ -255,7 +255,7 @@ func (f *Flow) post(route string, body interface{}, out interface{}) error {
 		return err
 	}
 	if resp.StatusCode >= 400 {
-		return i18n.Errorf("le service d'identité a répondu %d sur %s", resp.StatusCode, route)
+		return i18n.Errorf("pam.identity_service_returned_for", resp.StatusCode, route)
 	}
 	return json.Unmarshal(raw, out)
 }
@@ -297,11 +297,11 @@ func toUIMechanism(m *identitymodels.Mechanism) Mechanism {
 
 func (f *Flow) nextChallengeLocked() (Step, error) {
 	if f.idx >= len(f.challenges) {
-		return Step{}, i18n.Error("authentification incomplète : plus aucun challenge disponible")
+		return Step{}, i18n.Error("pam.incomplete_authentication_no_more")
 	}
 	mechs := usableMechanisms(f.challenges[f.idx])
 	if len(mechs) == 0 {
-		return Step{}, i18n.Error("aucune méthode MFA compatible (FIDO/U2F ne sont pas supportés)")
+		return Step{}, i18n.Error("pam.no_compatible_mfa_method")
 	}
 	if len(mechs) == 1 {
 		return f.selectLocked(&mechs[0])
@@ -314,7 +314,7 @@ func (f *Flow) nextChallengeLocked() (Step, error) {
 			}
 		}
 	}
-	step := Step{Kind: StepMechanisms, Prompt: i18n.T("Choisissez une méthode d'authentification")}
+	step := Step{Kind: StepMechanisms, Prompt: i18n.T("pam.choose_authentication_method")}
 	for i := range mechs {
 		step.Mechanisms = append(step.Mechanisms, toUIMechanism(&mechs[i]))
 	}
@@ -329,7 +329,7 @@ func (f *Flow) selectLocked(m *identitymodels.Mechanism) (Step, error) {
 
 	if name == "up" {
 		if f.password == "" {
-			return Step{Kind: StepPassword, Prompt: i18n.T("Mot de passe"), Mechanism: &ui}, nil
+			return Step{Kind: StepPassword, Prompt: i18n.T("pam.password"), Mechanism: &ui}, nil
 		}
 		resp, err := f.advance("Answer", m.MechanismID, f.password)
 		if err != nil {
@@ -347,7 +347,7 @@ func (f *Flow) selectLocked(m *identitymodels.Mechanism) (Step, error) {
 		return Step{}, err
 	}
 	if !resp.Success {
-		return Step{}, i18n.Errorf("impossible de démarrer la méthode %s : %s", ui.Label, resp.Message)
+		return Step{}, i18n.Errorf("pam.unable_to_start_method", ui.Label, resp.Message)
 	}
 	f.startPollLocked()
 	return Step{
@@ -364,9 +364,9 @@ func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
 		f.stopPollLocked()
 		msg := resp.Message
 		if msg == "" {
-			msg = i18n.T("réponse refusée")
+			msg = i18n.T("pam.answer_rejected")
 		}
-		return Step{}, i18n.Errorf("authentification refusée : %s", msg)
+		return Step{}, i18n.Errorf("pam.authentication_denied", msg)
 	}
 	switch resp.Result.Summary {
 	case "LoginSuccess":
@@ -380,7 +380,7 @@ func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
 		return f.nextChallengeLocked()
 	case "NewPackage":
 		if len(resp.Result.Challenges) == 0 {
-			return Step{}, i18n.Error("la politique d'authentification a changé, veuillez recommencer")
+			return Step{}, i18n.Error("pam.authentication_policy_has_changed")
 		}
 		f.challenges = resp.Result.Challenges
 		f.idx = 0
@@ -389,14 +389,14 @@ func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
 		ui := toUIMechanism(f.mech)
 		return Step{Kind: StepWaiting, Prompt: f.mech.PromptMechChosen, Mechanism: &ui, CanAnswer: true}, nil
 	default:
-		return Step{}, i18n.Errorf("réponse inattendue du service d'identité : %s", resp.Result.Summary)
+		return Step{}, i18n.Errorf("pam.unexpected_response_from_identity", resp.Result.Summary)
 	}
 }
 
 func (f *Flow) finishLocked(token, refresh string, lifetime int) (Step, error) {
 	f.stopPollLocked()
 	if token == "" {
-		return Step{}, i18n.Error("authentification réussie mais aucun jeton reçu")
+		return Step{}, i18n.Error("pam.authentication_succeeded_but_no")
 	}
 	cookies, err := common.MarshalCookies(f.client.GetCookieJar())
 	if err != nil {
@@ -438,7 +438,7 @@ func (f *Flow) startPollLocked() {
 			select {
 			case <-ctx.Done():
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					f.emit(Step{Kind: StepError, Message: i18n.T("délai dépassé en attente de la validation MFA")})
+					f.emit(Step{Kind: StepError, Message: i18n.T("pam.timed_out_waiting_for")})
 				}
 				return
 			case <-ticker.C:
@@ -477,7 +477,7 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 	f.openURL(url)
 	if start.IdpOobAuthPinRequired {
 		f.idpPin = true
-		return Step{Kind: StepAnswer, URL: url, Prompt: i18n.T("Saisissez le code PIN affiché après la connexion à votre fournisseur d'identité")}, nil
+		return Step{Kind: StepAnswer, URL: url, Prompt: i18n.T("pam.enter_pin_code_displayed")}, nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), pollTimeout)
@@ -489,7 +489,7 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 			select {
 			case <-ctx.Done():
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					f.emit(Step{Kind: StepError, Message: i18n.T("délai dépassé en attente de l'authentification auprès du fournisseur d'identité")})
+					f.emit(Step{Kind: StepError, Message: i18n.T("pam.timed_out_waiting_for_authentication")})
 				}
 				return
 			case <-ticker.C:
@@ -502,10 +502,10 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 			var status identitymodels.IdpAuthStatusResponse
 			err := f.post("Security/OobAuthStatus", map[string]interface{}{"SessionId": f.idpSessionID}, &status)
 			if err == nil && !status.Success {
-				err = i18n.Errorf("échec de l'authentification IdP : %s", status.Message)
+				err = i18n.Errorf("pam.idp_authentication_failed", status.Message)
 			}
 			if err == nil && status.Result.State == "NotFound" {
-				err = i18n.Error("la session IdP a expiré ou n'a pas été trouvée")
+				err = i18n.Error("pam.idp_session_has_expired")
 			}
 			if err != nil {
 				f.mu.Unlock()
@@ -529,7 +529,7 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 			f.mu.Unlock()
 		}
 	}()
-	return Step{Kind: StepIdp, URL: url, Prompt: i18n.T("Terminez l'authentification dans votre navigateur")}, nil
+	return Step{Kind: StepIdp, URL: url, Prompt: i18n.T("pam.complete_authentication_in_browser")}, nil
 }
 
 func (f *Flow) answerIdpPinLocked(pin string) (Step, error) {
@@ -543,7 +543,7 @@ func (f *Flow) answerIdpPinLocked(pin string) (Step, error) {
 		return Step{}, err
 	}
 	if !status.Success || status.Result.Summary != "LoginSuccess" || status.Result.Token == "" {
-		return Step{}, i18n.Errorf("code PIN refusé : %s", status.Message)
+		return Step{}, i18n.Errorf("pam.pin_code_rejected", status.Message)
 	}
 	return f.finishLocked(status.Result.Token, status.Result.RefreshToken, status.Result.TokenLifetime)
 }

@@ -147,7 +147,7 @@ export default function App() {
         }
       } catch (e) {
         // Local entries are still returned alongside the error.
-        toast('error', t('Inventaire PAM'), errorMessage(e));
+        toast('error', t('app.pam_inventory'), errorMessage(e));
         setConnections(await api.connections(false).catch(() => []));
       } finally {
         setLoading(false);
@@ -169,7 +169,7 @@ export default function App() {
       }),
       api.on('rdp:exit', (info: RdpExit) => {
         if (info.exitCode !== 0) {
-          toast('error', t('Session RDP « {name} » terminée (code {code})', { name: info.name, code: info.exitCode }), info.output || undefined);
+          toast('error', t('app.rdp_session_ended_code', { name: info.name, code: info.exitCode }), info.output || undefined);
         }
       }),
     ];
@@ -185,7 +185,7 @@ export default function App() {
 
   const onLoggedIn = async () => {
     setState(await api.state());
-    toast('success', t('Connecté au PAM'), t('Synchronisation des machines…'));
+    toast('success', t('app.connected_to_pam'), t('app.synchronising_machines'));
   };
 
   const logout = async () => {
@@ -242,14 +242,14 @@ export default function App() {
           setTabs((t) => [...t, { kind: 'db', tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting' }]);
           setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
-          toast('success', t('Session RDP « {name} »', { name: c.name }), t('FreeRDP démarre avec le mot de passe MFA caching PAM.'));
+          toast('success', t('app.rdp_session', { name: c.name }), t('app.freerdp_starts_with_pam'));
         } else {
-          toast('success', t('Session SSH « {name} »', { name: c.name }), t('Ouverture du terminal externe…'));
+          toast('success', t('app.ssh_session', { name: c.name }), t('app.opening_external_terminal'));
         }
         const now = new Date().toISOString();
         setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, lastUsed: now } : x)));
       } catch (e) {
-        toast('error', t('Connexion à « {name} » impossible', { name: c.name }), errorMessage(e));
+        toast('error', t('app.unable_to_connect_to', { name: c.name }), errorMessage(e));
       } finally {
         setConnecting((s) => {
           const n = new Set(s);
@@ -287,7 +287,7 @@ export default function App() {
 
   const deleteEntry = async (c: Connection) => {
     if (c.source !== 'local') return;
-    if (!(await ask.confirm({ title: t('Supprimer l’entrée'), message: t("Supprimer l'entrée « {name} » ?", { name: c.name }), confirmLabel: t('Supprimer'), danger: true }))) return;
+    if (!(await ask.confirm({ title: t('app.delete_entry'), message: t("app.delete_entry_2", { name: c.name }), confirmLabel: t('common.delete'), danger: true }))) return;
     await api.deleteEntry(c.id);
     setConnections((list) => list.filter((x) => x.id !== c.id));
     if (selectedId === c.id) setSelectedId(null);
@@ -352,15 +352,15 @@ export default function App() {
         x: e.clientX,
         y: e.clientY,
         items: [
-          { label: expanded.has(node.id) ? t('Réduire') : t('Développer'), icon: <ListTree size={15} />, onClick: () => toggleFolder(node.id) },
+          { label: expanded.has(node.id) ? t('app.collapse') : t('app.expand'), icon: <ListTree size={15} />, onClick: () => toggleFolder(node.id) },
           { separator: true, label: '' },
           {
-            label: t('Nouvelle entrée ici'),
+            label: t('app.new_entry_here'),
             icon: <Plus size={15} />,
             disabled: !local,
             onClick: () => setDialog({ kind: 'entry', entry: emptyEntry(node.id.startsWith(ROOT_LOCAL + '/') ? node.id.slice(ROOT_LOCAL.length + 1) : '') }),
           },
-          { label: t('Actualiser'), icon: <RefreshCw size={15} />, onClick: () => loadConnections(true) },
+          { label: t('common.refresh'), icon: <RefreshCw size={15} />, onClick: () => loadConnections(true) },
         ],
       });
       return;
@@ -370,18 +370,18 @@ export default function App() {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: t('Ouvrir la session'), icon: <Play size={15} />, onClick: () => connect(c), shortcut: '↵' },
-        ...(c.protocol === 'ssh' ? [{ label: t('Transfert de fichiers (SFTP)'), icon: <FolderSync size={15} />, onClick: () => openSftp(c) }] : []),
+        { label: t('common.open_session'), icon: <Play size={15} />, onClick: () => connect(c), shortcut: '↵' },
+        ...(c.protocol === 'ssh' ? [{ label: t('app.file_transfer_sftp'), icon: <FolderSync size={15} />, onClick: () => openSftp(c) }] : []),
         ...(c.protocol === 'postgres'
-          ? [{ label: t('Console psql'), icon: <SquareTerminal size={15} />, onClick: () => openPsql(c.id, settings?.dbDefaultDatabase || 'postgres', c.name) }]
+          ? [{ label: t('app.psql_console'), icon: <SquareTerminal size={15} />, onClick: () => openPsql(c.id, settings?.dbDefaultDatabase || 'postgres', c.name) }]
           : []),
         { separator: true, label: '' },
-        { label: c.favorite ? t('Retirer des favoris') : t('Ajouter aux favoris'), icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
-        { label: t("Copier l'adresse"), icon: <Copy size={15} />, onClick: () => api.copy(c.address) },
-        { label: t('Chaîne de connexion PAM…'), icon: <Link2 size={15} />, onClick: () => setDialog({ kind: 'info', conn: c }) },
+        { label: c.favorite ? t('app.remove_from_favourites') : t('app.add_to_favourites'), icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
+        { label: t("common.copy_address"), icon: <Copy size={15} />, onClick: () => api.copy(c.address) },
+        { label: t('app.pam_connection_string'), icon: <Link2 size={15} />, onClick: () => setDialog({ kind: 'info', conn: c }) },
         { separator: true, label: '' },
-        { label: t('Modifier…'), icon: <Pencil size={15} />, disabled: c.source !== 'local', onClick: () => editEntry(c) },
-        { label: t('Supprimer'), icon: <Trash2 size={15} />, danger: true, disabled: c.source !== 'local', onClick: () => deleteEntry(c) },
+        { label: t('common.edit_2'), icon: <Pencil size={15} />, disabled: c.source !== 'local', onClick: () => editEntry(c) },
+        { label: t('common.delete'), icon: <Trash2 size={15} />, danger: true, disabled: c.source !== 'local', onClick: () => deleteEntry(c) },
       ],
     });
   };
@@ -451,7 +451,7 @@ export default function App() {
   }
 
   if (state.benchUrl) {
-    return <ViewerRoot bench info={{ sessionId: 'bench', url: state.benchUrl, title: t("Banc d'essai"), width: 1344, height: 800 }} />;
+    return <ViewerRoot bench info={{ sessionId: 'bench', url: state.benchUrl, title: t("app.test_bench"), width: 1344, height: 800 }} />;
   }
 
   if (!state.loggedIn) {
@@ -473,22 +473,22 @@ export default function App() {
         </div>
         <div className="ribbon-groups">
           <div className="ribbon-group">
-            <RibbonButton icon={<Play size={20} />} label={t('Ouvrir')} primary disabled={!selectedConn || connecting.has(selectedConn.id)} onClick={() => selectedConn && connect(selectedConn)} />
+            <RibbonButton icon={<Play size={20} />} label={t('common.open')} primary disabled={!selectedConn || connecting.has(selectedConn.id)} onClick={() => selectedConn && connect(selectedConn)} />
             <RibbonButton icon={<FolderSync size={20} />} label="SFTP" disabled={selectedConn?.protocol !== 'ssh'} onClick={() => selectedConn && openSftp(selectedConn)} />
-            <RibbonButton icon={<RefreshCw size={20} className={loading ? 'spin' : ''} />} label={t('Actualiser')} onClick={() => loadConnections(true)} />
+            <RibbonButton icon={<RefreshCw size={20} className={loading ? 'spin' : ''} />} label={t('common.refresh')} onClick={() => loadConnections(true)} />
           </div>
           <div className="ribbon-group">
-            <RibbonButton icon={<Plus size={20} />} label={t('Nouvelle')} onClick={() => setDialog({ kind: 'entry', entry: emptyEntry(newEntryFolder()) })} />
-            <RibbonButton icon={<Pencil size={20} />} label={t('Modifier')} disabled={selectedConn?.source !== 'local'} onClick={() => selectedConn && editEntry(selectedConn)} />
-            <RibbonButton icon={<Trash2 size={20} />} label={t('Supprimer')} disabled={selectedConn?.source !== 'local'} onClick={() => selectedConn && deleteEntry(selectedConn)} />
+            <RibbonButton icon={<Plus size={20} />} label={t('app.new')} onClick={() => setDialog({ kind: 'entry', entry: emptyEntry(newEntryFolder()) })} />
+            <RibbonButton icon={<Pencil size={20} />} label={t('common.edit')} disabled={selectedConn?.source !== 'local'} onClick={() => selectedConn && editEntry(selectedConn)} />
+            <RibbonButton icon={<Trash2 size={20} />} label={t('common.delete')} disabled={selectedConn?.source !== 'local'} onClick={() => selectedConn && deleteEntry(selectedConn)} />
           </div>
           <div className="ribbon-group">
-            <RibbonButton icon={<Star size={20} className={selectedConn?.favorite ? 'fav-fill' : ''} />} label={t('Favori')} disabled={!selectedConn} onClick={() => selectedConn && toggleFavorite(selectedConn)} />
-            <RibbonButton icon={<Link2 size={20} />} label={t('Chaîne PAM')} disabled={!selectedConn} onClick={() => selectedConn && setDialog({ kind: 'info', conn: selectedConn })} />
+            <RibbonButton icon={<Star size={20} className={selectedConn?.favorite ? 'fav-fill' : ''} />} label={t('common.favourite')} disabled={!selectedConn} onClick={() => selectedConn && toggleFavorite(selectedConn)} />
+            <RibbonButton icon={<Link2 size={20} />} label={t('app.pam_string')} disabled={!selectedConn} onClick={() => selectedConn && setDialog({ kind: 'info', conn: selectedConn })} />
             <RibbonButton icon={<KeyRound size={20} />} label="MFA caching" onClick={() => setDialog({ kind: 'mfa' })} />
           </div>
           <div className="ribbon-group">
-            <RibbonButton icon={<SettingsIcon size={20} />} label={t('Paramètres')} onClick={() => setDialog({ kind: 'settings' })} />
+            <RibbonButton icon={<SettingsIcon size={20} />} label={t('common.settings')} onClick={() => setDialog({ kind: 'settings' })} />
           </div>
         </div>
         <div className="ribbon-user">
@@ -497,7 +497,7 @@ export default function App() {
             <span className="user-name">{state.username}</span>
             <span className="user-tenant">{state.subdomain}.{state.platformDomain}</span>
           </div>
-          <button className="icon-btn" title={t('Se déconnecter')} onClick={logout}><LogOut size={17} /></button>
+          <button className="icon-btn" title={t('app.sign_out')} onClick={logout}><LogOut size={17} /></button>
         </div>
       </header>
 
@@ -506,18 +506,18 @@ export default function App() {
         <aside className="sidebar" style={{ width: sidebar }}>
           <div className="search-box">
             <Search size={15} />
-            <input ref={searchRef} placeholder={t('Rechercher (⌘F)')} value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
+            <input ref={searchRef} placeholder={t('app.search_f')} value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
             {query && (
               <button className="icon-btn small" onClick={() => setQuery('')}><X size={13} /></button>
             )}
           </div>
           <div className="view-switch">
-            <button className={view === 'all' ? 'on' : ''} onClick={() => setView('all')}><ListTree size={14} /> {t('Tout')}</button>
-            <button className={view === 'favorites' ? 'on' : ''} onClick={() => setView('favorites')}><Star size={14} /> {t('Favoris')}</button>
-            <button className={view === 'recent' ? 'on' : ''} onClick={() => setView('recent')}><Clock size={14} /> {t('Récents')}</button>
+            <button className={view === 'all' ? 'on' : ''} onClick={() => setView('all')}><ListTree size={14} /> {t('app.all')}</button>
+            <button className={view === 'favorites' ? 'on' : ''} onClick={() => setView('favorites')}><Star size={14} /> {t('common.favourites')}</button>
+            <button className={view === 'recent' ? 'on' : ''} onClick={() => setView('recent')}><Clock size={14} /> {t('common.recent')}</button>
           </div>
           {loading && connections.length === 0 ? (
-            <div className="tree-loading"><Loader2 className="spin" size={20} /> {t('Chargement des machines…')}</div>
+            <div className="tree-loading"><Loader2 className="spin" size={20} /> {t('app.loading_machines')}</div>
           ) : (
             <NavTree
               nodes={tree}
@@ -538,7 +538,7 @@ export default function App() {
         <main className="content">
           <div className="tabbar">
             <button className={`tab ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>
-              <LayoutDashboard size={14} /> {t('Tableau de bord')}
+              <LayoutDashboard size={14} /> {t('app.dashboard')}
             </button>
             {tabs.map((t) => (
               <div
@@ -596,7 +596,7 @@ export default function App() {
                 onToggleFavorite={toggleFavorite}
                 onEdit={editEntry}
                 onInfo={(c) => setDialog({ kind: 'info', conn: c })}
-                onKill={(id) => api.killSession(id).catch((e) => toast('error', t('Session'), errorMessage(e)))}
+                onKill={(id) => api.killSession(id).catch((e) => toast('error', t('app.session'), errorMessage(e)))}
                 onFocusTab={setActiveTab}
                 onCloseTab={closeTab}
               />
@@ -618,7 +618,7 @@ export default function App() {
                 onStatus={(id: string, s: RdpState, msg: string) => {
                   setTabStatus(id, s);
                   // A normal end has no message; anything else is an error to report.
-                  if (s === 'closed' && msg) toast('error', t('Session RDP « {name} »', { name: tab.title }), msg);
+                  if (s === 'closed' && msg) toast('error', t('app.rdp_session', { name: tab.title }), msg);
                 }}
                 onInfo={(msg) => toast('info', tab.title, msg)}
                 onDetach={() => {
@@ -626,7 +626,7 @@ export default function App() {
                   api
                     .rdpDetach(tab.tabId, tab.title, Math.floor(area?.width || 1280), Math.floor(area?.height || 800))
                     .then(() => setTabs((x) => x.map((y) => (y.tabId === tab.tabId ? { ...y, detached: true } : y))))
-                    .catch((e) => toast('error', t('Détacher'), errorMessage(e)));
+                    .catch((e) => toast('error', t('common.detach'), errorMessage(e)));
                 }}
                 onAttach={() => api.rdpAttach(tab.tabId)}
                 onClose={() => closeTab(tab.tabId)}
@@ -659,7 +659,7 @@ export default function App() {
                 settings={settings}
                 onStatus={setTabStatus}
                 start={(cols, rows) => dbapi.psqlStart(tab.tabId, tab.connectionId, tab.db || '', cols, rows)}
-                connectingText={t('Jeton MFA caching de base de données, lancement de psql…')}
+                connectingText={t('app.database_mfa_caching_token')}
               />
             ))}
             {tabs.filter((t) => t.kind === 'sftp').map((t) => (
@@ -682,18 +682,18 @@ export default function App() {
 
       {/* ---------------------------------------------------- status bar */}
       <footer className="statusbar">
-        <span className="status-item ok"><span className="dot" /> {t('Connecté · {tenant}', { tenant: state.subdomain })}</span>
-        <span className="status-item">{t('{n} entrées', { n: connections.length })}</span>
-        <span className="status-item">{t('{n} session(s) active(s)', { n: activeCount })}</span>
+        <span className="status-item ok"><span className="dot" /> {t('app.connected', { tenant: state.subdomain })}</span>
+        <span className="status-item">{t('common.entries', { n: connections.length })}</span>
+        <span className="status-item">{t('app.active_session_s', { n: activeCount })}</span>
         <span className="spacer" />
         {/* The external FreeRDP client only matters when it is used instead of the embedded engine. */}
         {(!state.rdpEmbedded || settings.rdpClient === 'external') && (
           <span className={`status-item ${state.freerdp ? '' : 'warn'}`} title={state.freerdp || state.freerdpError}>
-            {state.freerdp ? t('FreeRDP : {name}', { name: state.freerdp.split(/[\\/]/).pop() || '' }) : t('FreeRDP introuvable')}
+            {state.freerdp ? t('app.freerdp', { name: state.freerdp.split(/[\\/]/).pop() || '' }) : t('app.freerdp_not_found')}
           </span>
         )}
-        {expires && <span className="status-item">{t("Jeton valide jusqu'à {time}", { time: expires.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}</span>}
-        <span className="status-item muted" title={t('Version (commit git)')}>{state.version}</span>
+        {expires && <span className="status-item">{t("app.token_valid_until", { time: expires.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}</span>}
+        <span className="status-item muted" title={t('app.version_git_commit')}>{state.version}</span>
       </footer>
 
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
@@ -708,7 +708,7 @@ export default function App() {
             setSettings(s);
             setDialog(null);
             setState(await api.state());
-            toast('success', t('Paramètres enregistrés'));
+            toast('success', t('app.settings_saved'));
           }}
         />
       )}
@@ -724,7 +724,7 @@ export default function App() {
             await loadConnections(false);
             setSelectedId(e.id);
             setExpanded((s) => new Set(s).add(ROOT_LOCAL));
-            toast('success', t('Entrée enregistrée'), e.name);
+            toast('success', t('app.entry_saved'), e.name);
           }}
         />
       )}

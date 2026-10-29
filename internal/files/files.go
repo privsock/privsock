@@ -152,7 +152,7 @@ func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
 		}
 		if info.IsDir() {
 			if depth >= maxDepth {
-				return i18n.Errorf("%s : trop de niveaux de dossiers (lien symbolique en boucle ?)", s)
+				return i18n.Errorf("files.too_many_folder_levels", s)
 			}
 			items = append(items, item{src: s, dst: d, dir: true})
 			children, err := src.ReadDir(s)
@@ -212,7 +212,7 @@ func CopyPairs(ctx context.Context, src FS, pairs []Pair, dst FS, progress Progr
 		}
 		if it.dir {
 			if err := dst.MkdirAll(it.dst); err != nil {
-				return i18n.Errorf("%s : %w", it.dst, err)
+				return i18n.Errorf("files.path_error", it.dst, err)
 			}
 			continue
 		}
@@ -222,7 +222,7 @@ func CopyPairs(ctx context.Context, src FS, pairs []Pair, dst FS, progress Progr
 			report(name, false)
 		})
 		if err != nil {
-			return i18n.Errorf("%s : %w", it.src, err)
+			return i18n.Errorf("files.path_error", it.src, err)
 		}
 		report(name, true)
 	}

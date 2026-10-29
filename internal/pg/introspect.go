@@ -166,7 +166,7 @@ SELECT c.oid::int8, c.relkind::text, coalesce(obj_description(c.oid, 'pg_class')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relname = $2`, schema, table).Scan(&oid, &kind, &r.Comment, &r.PrimaryKey, &r.Columns)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return r, i18n.Errorf("relation introuvable : %s.%s", schema, table)
+		return r, i18n.Errorf("pg.relation_not_found", schema, table)
 	}
 	r.OID = uint32(oid)
 	r.Kind = relKinds[kind]

@@ -65,6 +65,8 @@ test:
     # Every text of the interface and of the Go messages must be translated.
     - python3 scripts/i18n.py check
     - (cd frontend && npm ci --no-audit --no-fund && npx tsc --noEmit && npm test)
+    # License texts of the bundled components, regenerated when a dependency changes.
+    - python3 scripts/notices.py --check
     # The Go code embeds frontend/dist: build it before vet / tests.
     - (cd frontend && npx vite build --logLevel warn)
     - go vet ./internal/...
@@ -98,7 +100,7 @@ build:linux:
     - VERSION=${CI_COMMIT_TAG:-$(git describe --tags --always)}
     - scripts/build.sh -platform linux/amd64
     - mkdir -p dist
-    - tar -czf "dist/pam-desktop-manager-${VERSION}-linux-amd64.tar.gz" -C build/bin pam-desktop-manager
+    - tar -czf "dist/pam-desktop-manager-${VERSION}-linux-amd64.tar.gz" -C build/bin pam-desktop-manager -C "$CI_PROJECT_DIR" LICENSE THIRD_PARTY_NOTICES.txt
   artifacts:
     paths: [dist/]
     expire_in: 30 days
@@ -123,6 +125,7 @@ build:macos:
     - VERSION=${CI_COMMIT_TAG:-$(git describe --tags --always)}
     - scripts/build.sh -platform darwin/arm64
     - mkdir -p dist
+    - cp LICENSE THIRD_PARTY_NOTICES.txt "build/bin/PAM Desktop Manager.app/Contents/Resources/"
     # ditto keeps the bundle's symbolic links and extended attributes.
     - ditto -c -k --keepParent "build/bin/PAM Desktop Manager.app" "dist/pam-desktop-manager-${VERSION}-macos-arm64.zip"
   artifacts:
@@ -151,6 +154,7 @@ build:windows:
     - scripts/build.sh -platform windows/amd64
     - mkdir -p dist
     - (cd build/bin && zip -q "../../dist/pam-desktop-manager-${VERSION}-windows-amd64.zip" pam-desktop-manager.exe)
+    - zip -qj "dist/pam-desktop-manager-${VERSION}-windows-amd64.zip" LICENSE THIRD_PARTY_NOTICES.txt
   artifacts:
     paths: [dist/]
     expire_in: 30 days

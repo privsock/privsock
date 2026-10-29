@@ -140,15 +140,15 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const tabLabel = (x: InnerTab): { label: string; hint?: string } => {
     switch (x.kind) {
       case 'console':
-        return { label: t('Console {n} — {db}', { n: x.n, db: x.db }) };
+        return { label: t('db.console_2', { n: x.n, db: x.db }) };
       case 'data':
         return { label: x.table, hint: x.schema === 'public' ? x.db : `${x.db}.${x.schema}` };
       case 'ddl':
-        return { label: x.target.kind === 'database' || x.target.kind === 'role' || x.target.kind === 'schema' ? x.target.name : x.target.name.replace(/\(.*$/, '()'), hint: t('DDL') };
+        return { label: x.target.kind === 'database' || x.target.kind === 'role' || x.target.kind === 'schema' ? x.target.name : x.target.name.replace(/\(.*$/, '()'), hint: t('db.ddl') };
       case 'props':
-        return { label: x.table, hint: t('Propriétés') };
+        return { label: x.table, hint: t('db.properties') };
       case 'role':
-        return { label: x.role === null ? t('Nouveau rôle') : x.role, hint: t('Rôle') };
+        return { label: x.role === null ? t('db.new_role') : x.role, hint: t('db.role') };
     }
   };
 
@@ -189,30 +189,30 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
       <div className="rdp-toolbar db-toolbar">
         <span className={`tab-dot status-${status}`} />
         <span className="rdp-title">{title}</span>
-        {server && <span className="db-chip" title={t('Version du serveur')}>PostgreSQL {server.version}</span>}
+        {server && <span className="db-chip" title={t('db.server_version')}>PostgreSQL {server.version}</span>}
         {server && (
-          <span className="db-chip" title={t('Utilisateur courant')}>
+          <span className="db-chip" title={t('db.current_user')}>
             <User size={11} /> {server.currentUser}
           </span>
         )}
         <span className="db-toolbar-sep" />
-        <button className="icon-btn small" title={t('Actualiser l’explorateur (Maj+F5)')} disabled={!connected} onClick={() => explorer.current?.refreshAll()}>
+        <button className="icon-btn small" title={t('db.refresh_explorer_shift_f5')} disabled={!connected} onClick={() => explorer.current?.refreshAll()}>
           <RefreshCw size={14} />
         </button>
-        <button className="btn small ghost" disabled={!connected} onClick={() => openConsole(currentDb)} title={t('Nouvelle console SQL dans « {db} »', { db: currentDb })}>
-          <SquareTerminal size={14} /> {t('Console')}
+        <button className="btn small ghost" disabled={!connected} onClick={() => openConsole(currentDb)} title={t('db.new_sql_console_in', { db: currentDb })}>
+          <SquareTerminal size={14} /> {t('db.console')}
         </button>
-        <button className="btn small ghost" disabled={!connected} onClick={() => onOpenPsql(currentDb)} title={t('Ouvrir psql sur « {db} »', { db: currentDb })}>
+        <button className="btn small ghost" disabled={!connected} onClick={() => onOpenPsql(currentDb)} title={t('db.open_psql_on', { db: currentDb })}>
           <Terminal size={14} /> psql
         </button>
         <span className="spacer" />
-        <span className="muted db-current-db" title={t('Base de données sélectionnée')}>{connected ? currentDb : ''}</span>
-        <button className="icon-btn small" title={t('Informations sur le serveur')} disabled={!server} onClick={() => setShowInfo(true)}>
+        <span className="muted db-current-db" title={t('db.selected_database')}>{connected ? currentDb : ''}</span>
+        <button className="icon-btn small" title={t('db.server_information')} disabled={!server} onClick={() => setShowInfo(true)}>
           <Info size={14} />
         </button>
         {status === 'closed' && (
           <button className="btn small ghost" onClick={retry}>
-            <RotateCw size={14} /> {t('Reconnecter')}
+            <RotateCw size={14} /> {t('common.reconnect')}
           </button>
         )}
       </div>
@@ -220,9 +220,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
       {status === 'closed' && (
         <div className="terminal-banner sftp-banner error">
           <Unplug size={16} />
-          <span>{error || t('Connexion à la base de données fermée')}</span>
+          <span>{error || t('db.database_connection_closed')}</span>
           <button className="btn small" onClick={retry}>
-            <RotateCw size={14} /> {t('Réessayer')}
+            <RotateCw size={14} /> {t('common.retry')}
           </button>
         </div>
       )}
@@ -245,8 +245,8 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
           {status === 'connecting' && (
             <div className="db-connecting">
               <Loader2 size={20} className="spin" />
-              <strong>{t('Connexion à PostgreSQL…')}</strong>
-              <span className="muted">{t('Jeton MFA caching, proxy de bases de données PAM')}</span>
+              <strong>{t('db.connecting_to_postgresql')}</strong>
+              <span className="muted">{t('db.mfa_caching_token_pam')}</span>
             </div>
           )}
         </div>
@@ -280,7 +280,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                     {hint && <span className="db-itab-hint">{hint}</span>}
                     <button
                       className="db-itab-close"
-                      title={t('Fermer')}
+                      title={t('common.close')}
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => closeTab(x.id)}
                     >
@@ -289,7 +289,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                   </div>
                 );
               })}
-              <button className="icon-btn small db-tabbar-add" title={t('Nouvelle console')} disabled={!connected} onClick={() => openConsole(currentDb)}>
+              <button className="icon-btn small db-tabbar-add" title={t('db.new_console')} disabled={!connected} onClick={() => openConsole(currentDb)}>
                 <Plus size={14} />
               </button>
             </div>
@@ -298,17 +298,17 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
             {tabs.length === 0 && (
               <div className="db-welcome">
                 <SquareTerminal size={30} />
-                <strong>{t('Aucun onglet ouvert')}</strong>
-                <span className="muted">{t('Double-cliquez sur une table pour afficher ses données, ou ouvrez une console SQL.')}</span>
+                <strong>{t('db.no_open_tabs')}</strong>
+                <span className="muted">{t('db.double_click_table_to')}</span>
                 <button className="btn small primary" disabled={!connected} onClick={() => openConsole(currentDb)}>
-                  <SquareTerminal size={14} /> {t('Nouvelle console dans « {db} »', { db: currentDb })}
+                  <SquareTerminal size={14} /> {t('db.new_console_in', { db: currentDb })}
                 </button>
                 <ul className="db-shortcuts muted">
-                  <li><kbd>↵</kbd> {t('ouvrir l’élément sélectionné')}</li>
-                  <li><kbd>F4</kbd> {t('données ou DDL')}</li>
-                  <li><kbd>⌘↵</kbd> {t('nouvelle console')}</li>
-                  <li><kbd>F5</kbd> {t('actualiser le nœud')}</li>
-                  <li><kbd>F2</kbd> {t('renommer')}</li>
+                  <li><kbd>↵</kbd> {t('db.open_selected_item')}</li>
+                  <li><kbd>F4</kbd> {t('db.data_or_ddl')}</li>
+                  <li><kbd>⌘↵</kbd> {t('db.new_console_2')}</li>
+                  <li><kbd>F5</kbd> {t('db.refresh_node')}</li>
+                  <li><kbd>F2</kbd> {t('db.rename')}</li>
                 </ul>
               </div>
             )}
@@ -371,26 +371,26 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
 
       {showInfo && server && (
         <Modal
-          title={t('Serveur PostgreSQL')}
+          title={t('db.postgresql_server')}
           onClose={() => setShowInfo(false)}
           footer={
             <>
               <span className="spacer" />
-              <button className="btn primary" onClick={() => setShowInfo(false)}>{t('Fermer')}</button>
+              <button className="btn primary" onClick={() => setShowInfo(false)}>{t('common.close')}</button>
             </>
           }
         >
           <dl className="db-info">
-            <dt>{t('Version')}</dt>
+            <dt>{t('db.version')}</dt>
             <dd>{server.version}</dd>
-            <dt>{t('Utilisateur courant')}</dt>
+            <dt>{t('db.current_user')}</dt>
             <dd>
               {server.currentUser}
-              {server.superuser && <span className="db-chip warn">{t('superutilisateur')}</span>}
+              {server.superuser && <span className="db-chip warn">{t('db.superuser')}</span>}
             </dd>
-            <dt>{t('Base par défaut')}</dt>
+            <dt>{t('db.default_database')}</dt>
             <dd>{server.defaultDatabase}</dd>
-            <dt>{t('Bases de données')}</dt>
+            <dt>{t('common.databases')}</dt>
             <dd>
               {databases.length
                 ? databases.map((d) => `${d.name}${d.sizeBytes >= 0 ? ` (${formatSize(d.sizeBytes)})` : ''}`).join(', ')

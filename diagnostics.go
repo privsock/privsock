@@ -83,7 +83,7 @@ func (a *App) ClearLogs() error {
 func (a *App) CreateDiagnosticReport() (string, error) {
 	home, _ := os.UserHomeDir()
 	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title:            i18n.T("Enregistrer le rapport de diagnostic"),
+		Title:            i18n.T("diagnostics.save_diagnostic_report"),
 		DefaultDirectory: filepath.Join(home, "Downloads"),
 		DefaultFilename:  "pam-desktop-manager-diagnostic-" + time.Now().Format("20060102-150405") + ".zip",
 		Filters:          []wruntime.FileFilter{{DisplayName: "Zip", Pattern: "*.zip"}},

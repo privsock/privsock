@@ -62,8 +62,8 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
 
   const toolbar = (
     <RdpToolbar title={info.title} status={status} view={view} keyboard={keyboard} onKeyboard={setKeyboard} serverLayout={serverLayout} onServerLayout={setServerLayout}>
-      <button className="btn small ghost" title={t('Plein écran (Ctrl+Alt+Entrée)')} onClick={toggleFullscreen}>
-        {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {fullscreen ? t('Quitter le plein écran') : t('Plein écran')}
+      <button className="btn small ghost" title={t('rdp.full_screen_ctrl_alt')} onClick={toggleFullscreen}>
+        {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {fullscreen ? t('rdp.exit_full_screen') : t('common.full_screen')}
       </button>
     </RdpToolbar>
   );

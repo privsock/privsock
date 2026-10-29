@@ -43,12 +43,12 @@ const isPlan = (s: ResultSet) => s.columns?.length === 1 && s.columns[0].name ==
 export function resultTabs(r: RunResult | null): { key: string; label: string; count?: number }[] {
   const tabs: { key: string; label: string; count?: number }[] = [];
   if (!r) return tabs;
-  if (r.error) tabs.push({ key: 'error', label: t('Erreur') });
+  if (r.error) tabs.push({ key: 'error', label: t('common.error') });
   let n = 0;
   r.sets.forEach((s, i) => {
-    if (hasGrid(s)) tabs.push({ key: `set-${i}`, label: isPlan(s) ? t('Plan') : t('Résultat {n}', { n: ++n }), count: s.rows?.length || 0 });
+    if (hasGrid(s)) tabs.push({ key: `set-${i}`, label: isPlan(s) ? t('db.plan') : t('db.result', { n: ++n }), count: s.rows?.length || 0 });
   });
-  if (r.sets.some((s) => !hasGrid(s))) tabs.push({ key: 'messages', label: t('Messages') });
+  if (r.sets.some((s) => !hasGrid(s))) tabs.push({ key: 'messages', label: t('db.messages') });
   return tabs;
 }
 
@@ -92,26 +92,26 @@ export default function ConsoleResults({ result, output, tab, onTab, running, el
         </div>
         {e.detail && (
           <div className="dbc-error-row">
-            <b>{t('Détail')}</b>
+            <b>{t('db.detail')}</b>
             <span>{e.detail}</span>
           </div>
         )}
         {e.hint && (
           <div className="dbc-error-row">
-            <b>{t('Conseil')}</b>
+            <b>{t('db.hint')}</b>
             <span>{e.hint}</span>
           </div>
         )}
         <div className="dbc-error-meta">
           {e.code && <span>SQLSTATE {e.code}</span>}
-          {e.position > 0 && <span>{t('Position {n}', { n: e.position })}</span>}
+          {e.position > 0 && <span>{t('db.position', { n: e.position })}</span>}
           {result.errorOffset >= 0 && (
             <button className="link-btn" onClick={onGotoError}>
-              {t("Aller à l'erreur")}
+              {t("db.go_to_error")}
             </button>
           )}
         </div>
-        {result.sets.length > 0 && <div className="hint">{t('{n} instructions exécutées avant l’erreur', { n: result.sets.length })}</div>}
+        {result.sets.length > 0 && <div className="hint">{t('db.statements_executed_before_error', { n: result.sets.length })}</div>}
       </div>
     );
   } else if (current === 'messages' && result) {
@@ -155,12 +155,12 @@ export default function ConsoleResults({ result, output, tab, onTab, running, el
           </button>
         ))}
         <button className={`dbc-rtab ${current === 'output' ? 'on' : ''}`} onClick={() => onTab('output')}>
-          {t('Sortie')}
+          {t('db.output')}
           {output.length > 0 && <span className="dbc-rcount">{nf(output.length)}</span>}
         </button>
         <span className="spacer" />
         {current === 'output' && output.length > 0 && (
-          <button className="icon-btn small" title={t('Effacer la sortie')} onClick={onClearOutput}>
+          <button className="icon-btn small" title={t('db.clear_output')} onClick={onClearOutput}>
             <Trash2 size={13} />
           </button>
         )}
@@ -176,12 +176,12 @@ export default function ConsoleResults({ result, output, tab, onTab, running, el
           (running ? (
             <div className="dbc-empty">
               <Loader2 size={18} className="spin" />
-              <span>{t('Exécution…')}</span>
+              <span>{t('db.executing')}</span>
             </div>
           ) : (
             <div className="dbc-empty">
               <Play size={18} />
-              <span>{t('Exécutez une requête pour afficher ses résultats')}</span>
+              <span>{t('db.execute_query_to_see')}</span>
               {emptyHint && <span className="dbc-empty-hint">{emptyHint}</span>}
             </div>
           ))}
@@ -193,7 +193,7 @@ export default function ConsoleResults({ result, output, tab, onTab, running, el
 function OutputLog({ entries, onOpenSql }: { entries: OutputEntry[]; onOpenSql: (sql: string) => void }) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [entries.length]);
-  if (!entries.length) return <div className="dbc-empty"><span>{t('Aucune sortie')}</span></div>;
+  if (!entries.length) return <div className="dbc-empty"><span>{t('db.no_output')}</span></div>;
   return (
     <div className="dbc-output mono">
       {entries.map((e) => (

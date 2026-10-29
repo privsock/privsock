@@ -31,7 +31,7 @@ export default function HistoryButton({ entries, onPick }: { entries: HistoryEnt
 
   return (
     <div className="dbc-history" ref={box}>
-      <button className={`icon-btn small ${open ? 'on' : ''}`} title={t('Historique')} onClick={() => setOpen(!open)} disabled={!entries.length}>
+      <button className={`icon-btn small ${open ? 'on' : ''}`} title={t('db.history')} onClick={() => setOpen(!open)} disabled={!entries.length}>
         <History size={14} />
       </button>
       {open && (
@@ -44,7 +44,7 @@ export default function HistoryButton({ entries, onPick }: { entries: HistoryEnt
         >
           <div className="dbc-pop-search">
             <Search size={13} />
-            <input autoFocus placeholder={t('Filtrer l’historique')} value={filter} onChange={(e) => setFilter(e.target.value)} spellCheck={false} />
+            <input autoFocus placeholder={t('db.filter_history')} value={filter} onChange={(e) => setFilter(e.target.value)} spellCheck={false} />
           </div>
           <div className="dbc-pop-list">
             {shown.map((e, i) => (
@@ -64,7 +64,7 @@ export default function HistoryButton({ entries, onPick }: { entries: HistoryEnt
                 <span className="dbc-hist-sql mono">{e.sql.length > 400 ? e.sql.slice(0, 400) + '…' : e.sql}</span>
               </button>
             ))}
-            {!shown.length && <div className="dbc-pop-empty">{t('Aucun résultat')}</div>}
+            {!shown.length && <div className="dbc-pop-empty">{t('db.no_results')}</div>}
           </div>
         </div>
       )}

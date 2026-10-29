@@ -39,13 +39,13 @@ export function matches(c: Connection, q: string): boolean {
 function groupKey(c: Connection, groupBy: Settings['groupBy']): string {
   switch (groupBy) {
     case 'domain':
-      return c.domain || t('Sans domaine');
+      return c.domain || t('tree.no_domain');
     case 'platform':
       return c.platformType || c.osType || (c.protocol === 'rdp' ? 'Windows' : 'Linux / Unix');
     case 'access':
       return accessLabel(c);
     case 'network':
-      return c.networkName || t('Réseau par défaut');
+      return c.networkName || t('tree.default_network');
     default:
       return '';
   }
@@ -78,13 +78,13 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
   const list = conns.filter((c) => matches(c, query));
 
   if (view === 'favorites') {
-    const root = folder('folder:favorites', t('Favoris'), 'star');
+    const root = folder('folder:favorites', t('common.favourites'), 'star');
     root.children = list.filter((c) => c.favorite).map((c) => ({ kind: 'conn', id: c.id, conn: c }));
     return [finalize(root)];
   }
   if (view === 'recent') {
     // Most recent first: built without finalize() which would sort by name.
-    const root = folder('folder:recent', t('Récents'), 'clock');
+    const root = folder('folder:recent', t('common.recent'), 'clock');
     root.children = list
       .filter((c) => c.lastUsed)
       .sort((a, b) => b.lastUsed.localeCompare(a.lastUsed))
@@ -111,7 +111,7 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     g.children.push({ kind: 'conn', id: c.id, conn: c });
   }
 
-  const local = folder(ROOT_LOCAL, t('Entrées locales'), 'local');
+  const local = folder(ROOT_LOCAL, t('tree.local_entries'), 'local');
   const localFolders = new Map<string, FolderNode>();
   for (const c of list.filter((x) => x.source === 'local')) {
     let parent = local;

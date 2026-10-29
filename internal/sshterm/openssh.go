@@ -81,18 +81,18 @@ func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
 func (m *Manager) openCommand(id string, p Params) (backend, error) {
 	resolved, err := exec.LookPath(p.Command.Path)
 	if err != nil {
-		return nil, i18n.Errorf("programme introuvable (%s) : installez-le ou indiquez son chemin dans les paramètres", p.Command.Path)
+		return nil, i18n.Errorf("ssh.program_not_found_install", p.Command.Path)
 	}
 	pt, err := pty.New()
 	if err != nil {
-		return nil, i18n.Errorf("création du pseudo-terminal impossible : %w", err)
+		return nil, i18n.Errorf("ssh.unable_to_create_pseudo", err)
 	}
 	_ = pt.Resize(p.Cols, p.Rows)
 	cmd := pt.Command(resolved, p.Command.Args...)
 	cmd.Env = append(append(os.Environ(), "TERM=xterm-256color"), p.Command.Env...)
 	if err := cmd.Start(); err != nil {
 		pt.Close()
-		return nil, i18n.Errorf("lancement de %s impossible : %w", p.Command.Path, err)
+		return nil, i18n.Errorf("ssh.cannot_start", p.Command.Path, err)
 	}
 	s := &opensshSession{pty: pt, cmd: cmd}
 	m.watch(id, pt, cmd, "")
@@ -115,16 +115,16 @@ func (m *Manager) watch(id string, pt pty.Pty, cmd *pty.Cmd, sshExit string) {
 		case <-pumped:
 		case <-time.After(500 * time.Millisecond):
 		}
-		reason := i18n.T("Session terminée")
+		reason := i18n.T("ssh.session_ended")
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			if exitErr.ExitCode() == 255 && sshExit != "" {
-				reason = i18n.T("Échec de la connexion SSH (code 255) : voir le message de ssh ci-dessus")
+				reason = i18n.T("ssh.ssh_connection_failed_code")
 			} else {
-				reason = i18n.Tf("Session terminée (code %d)", exitErr.ExitCode())
+				reason = i18n.Tf("ssh.session_ended_code", exitErr.ExitCode())
 			}
 		} else if err != nil {
-			reason = i18n.Tf("Session interrompue : %s", err.Error())
+			reason = i18n.Tf("ssh.session_interrupted", err.Error())
 		}
 		m.finished(id, reason)
 	}()
@@ -137,7 +137,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	}
 	resolved, err := exec.LookPath(sshPath)
 	if err != nil {
-		return nil, i18n.Errorf("client OpenSSH introuvable (%s) : installez-le ou choisissez le moteur natif dans les paramètres SSH", sshPath)
+		return nil, i18n.Errorf("ssh.openssh_client_not_found", sshPath)
 	}
 	keyPath, err := writeKey(p.PrivateKey)
 	if err != nil {
@@ -146,7 +146,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	pt, err := pty.New()
 	if err != nil {
 		os.Remove(keyPath)
-		return nil, i18n.Errorf("création du pseudo-terminal impossible : %w", err)
+		return nil, i18n.Errorf("ssh.unable_to_create_pseudo", err)
 	}
 	_ = pt.Resize(p.Cols, p.Rows)
 	cmd := pt.Command(resolved, OpenSSHArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
@@ -154,7 +154,7 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	if err := cmd.Start(); err != nil {
 		pt.Close()
 		os.Remove(keyPath)
-		return nil, i18n.Errorf("lancement de ssh impossible : %w", err)
+		return nil, i18n.Errorf("ssh.unable_to_launch_ssh", err)
 	}
 	s := &opensshSession{pty: pt, cmd: cmd, keyPath: keyPath}
 	m.watch(id, pt, cmd, "ssh")

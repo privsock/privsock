@@ -10,6 +10,9 @@ import "runtime/debug"
 // "v1.0.5-2-g1bd5186" two commits later, with "-dirty" for uncommitted changes.
 var Version = ""
 
+// Copyright is the copyright notice shown in the About boxes.
+const Copyright = "© 2026 Jérôme Coste (Kalybus)"
+
 func init() {
 	if Version != "" {
 		return

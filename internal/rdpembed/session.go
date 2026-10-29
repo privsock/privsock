@@ -729,7 +729,7 @@ func randomToken() string {
 // hiDPI tells viewers the desktop is in physical pixels (drawn 1:1 on HiDPI screens).
 func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, error) {
 	if !Available() {
-		return nil, i18n.Error("moteur RDP intégré non disponible dans cette version")
+		return nil, i18n.Error("rdp.embedded_rdp_engine_not")
 	}
 	if err := m.ensureServer(); err != nil {
 		return nil, err
@@ -756,7 +756,7 @@ func (m *Manager) URL(id string) (string, error) {
 	defer m.mu.Unlock()
 	s, ok := m.sessions[id]
 	if !ok {
-		return "", i18n.Errorf("session RDP %s introuvable", id)
+		return "", i18n.Errorf("rdp.rdp_session_not_found", id)
 	}
 	return fmt.Sprintf("ws://%s/rdp/%s?token=%s", m.addr, id, s.token), nil
 }

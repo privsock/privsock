@@ -2,41 +2,50 @@ import { afterEach, describe, expect, it } from 'vitest';
 import de from './de.json';
 import en from './en.json';
 import es from './es.json';
+import fr from './fr.json';
 import it_ from './it.json';
 import { language, LANGUAGES, locale, setLanguage, t } from './index';
 
-const catalogs: Record<string, Record<string, string>> = { en, de, es, it: it_ };
+const catalogs: Record<string, Record<string, string>> = { fr, en, de, es, it: it_ };
 
 afterEach(() => setLanguage('fr'));
 
 describe('t', () => {
-  it('returns the French source text by default', () => {
+  it('translates a key into French by default', () => {
     expect(language()).toBe('fr');
-    expect(t('Actualiser')).toBe('Actualiser');
+    expect(t('common.refresh')).toBe('Actualiser');
   });
 
   it('translates into the selected language', () => {
     setLanguage('en');
-    expect(t('Actualiser')).toBe('Refresh');
+    expect(t('common.refresh')).toBe('Refresh');
     setLanguage('de');
-    expect(t('Actualiser')).toBe(de['Actualiser']);
+    expect(t('common.refresh')).toBe(de['common.refresh']);
   });
 
-  it('falls back to the French key for texts missing from the catalog', () => {
-    setLanguage('en');
-    expect(t('Texte absent du catalogue')).toBe('Texte absent du catalogue');
-    expect(t('Texte {n} absent', { n: 3 })).toBe('Texte 3 absent');
+  it('falls back to English, then to the key itself', () => {
+    const saved = { ...de };
+    try {
+      delete (de as Record<string, string>)['common.refresh'];
+      setLanguage('de');
+      expect(t('common.refresh')).toBe('Refresh');
+    } finally {
+      Object.assign(de, saved);
+    }
+    expect(t('test.absent')).toBe('test.absent');
+    expect(t('test.absent {n}', { n: 3 })).toBe('test.absent 3');
   });
 
-  it('replaces {params} in the source and in translations, numbers included', () => {
-    expect(t('~{count} lignes', { count: 12 })).toBe('~12 lignes');
+  it('replaces {params} in translations, numbers included', () => {
+    expect(t('db.rows_2', { count: 12 })).toBe('~12 lignes');
     setLanguage('en');
-    expect(t('~{count} lignes', { count: '1,200' })).toBe('~1,200 rows');
+    expect(t('db.rows_2', { count: '1,200' })).toBe('~1,200 rows');
   });
 
   it('replaces every occurrence and leaves unknown placeholders as they are', () => {
     expect(t('{a} et {a} mais pas {b}', { a: 'x' })).toBe('x et x mais pas {b}');
     expect(t('{a} reste', {})).toBe('{a} reste');
+    expect(t('{toString} reste', {})).toBe('{toString} reste');
     expect(t('sans paramètres {a}')).toBe('sans paramètres {a}');
   });
 
@@ -71,14 +80,18 @@ describe('catalogs', () => {
   const langs = Object.keys(catalogs);
 
   it('offer every language listed in the settings', () => {
-    expect(LANGUAGES.map((l) => l.code).sort()).toEqual(['fr', ...langs].sort());
+    expect(LANGUAGES.map((l) => l.code).sort()).toEqual([...langs].sort());
+  });
+
+  it('use "namespace.name" keys', () => {
+    expect(Object.keys(fr).filter((k) => !/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(k))).toEqual([]);
   });
 
   it('all have the same keys', () => {
-    const ref = Object.keys(en).sort();
+    const ref = Object.keys(fr).sort();
     for (const lang of langs) {
       const keys = Object.keys(catalogs[lang]).sort();
-      expect(keys.filter((k) => !(k in en)), `${lang}: keys not in en`).toEqual([]);
+      expect(keys.filter((k) => !(k in fr)), `${lang}: keys not in fr`).toEqual([]);
       expect(ref.filter((k) => !(k in catalogs[lang])), `${lang}: keys missing`).toEqual([]);
     }
   });
@@ -90,10 +103,10 @@ describe('catalogs', () => {
     }
   });
 
-  it('keep exactly the {param} placeholders of each key', () => {
+  it('keep exactly the {param} placeholders of the French text', () => {
     for (const lang of langs) {
       const bad = Object.entries(catalogs[lang])
-        .filter(([k, v]) => placeholders(k).join() !== placeholders(v).join())
+        .filter(([k, v]) => placeholders(fr[k as keyof typeof fr] ?? '').join() !== placeholders(v).join())
         .map(([k, v]) => `${k} => ${v}`);
       expect(bad, lang).toEqual([]);
     }

@@ -139,7 +139,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
           const side: FileSide = tr.direction === 'upload' ? 'remote' : 'local';
           if (panesRef.current[side].listing?.path === tr.destDir) refresh(side);
         }
-        if (tr.state === 'error') toast('error', t('Transfert « {label} »', { label: tr.label }), tr.error);
+        if (tr.state === 'error') toast('error', t('sftp.transfer', { label: tr.label }), tr.error);
       }),
     [tabId, refresh, toast],
   );
@@ -159,18 +159,18 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       const clashes = paths.map(baseName).filter((n) => existing.has(n));
       if (clashes.length) {
         const ok = await ask.confirm({
-          title: t('Remplacer des fichiers ?'),
+          title: t('sftp.replace_files'),
           message: (
             <>
               {withCode(
                 clashes.length === 1
-                  ? t('« {name} » existe déjà dans {dir}. Les remplacer ?', { name: clashes[0] })
-                  : t('{count} éléments existent déjà dans {dir}. Les remplacer ?', { count: clashes.length }),
+                  ? t('sftp.already_exists_in_replace', { name: clashes[0] })
+                  : t('sftp.items_already_exist_in', { count: clashes.length }),
                 dest,
               )}
             </>
           ),
-          confirmLabel: t('Remplacer'),
+          confirmLabel: t('sftp.replace'),
           danger: true,
         });
         if (!ok) return;
@@ -179,45 +179,45 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     try {
       await api.filesTransfer(tabId, from === 'local' ? 'upload' : 'download', paths, dest);
     } catch (e) {
-      toast('error', t('Transfert impossible'), errorMessage(e));
+      toast('error', t('sftp.transfer_failed'), errorMessage(e));
     }
   };
 
   const remove = async (side: FileSide, paths: string[]) => {
     if (!paths.length) return;
     const ok = await ask.confirm({
-      title: t('Supprimer'),
+      title: t('common.delete'),
       message: (
         <>
           {paths.length === 1
             ? side === 'remote'
-              ? t('Supprimer définitivement « {name} » sur le serveur ?', { name: baseName(paths[0]) })
-              : t('Supprimer définitivement « {name} » de cet ordinateur ?', { name: baseName(paths[0]) })
+              ? t('sftp.permanently_delete_from_server', { name: baseName(paths[0]) })
+              : t('sftp.permanently_delete_from_computer', { name: baseName(paths[0]) })
             : side === 'remote'
-              ? t('Supprimer définitivement {count} éléments sur le serveur ?', { count: paths.length })
-              : t('Supprimer définitivement {count} éléments de cet ordinateur ?', { count: paths.length })}{' '}
-          {t('Les dossiers sont supprimés avec leur contenu.')}
+              ? t('sftp.permanently_delete_items_from', { count: paths.length })
+              : t('sftp.permanently_delete_items_from_computer', { count: paths.length })}{' '}
+          {t('sftp.folders_deleted_along_with')}
         </>
       ),
-      confirmLabel: t('Supprimer'),
+      confirmLabel: t('common.delete'),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.filesDelete(tabId, side, paths);
     } catch (e) {
-      toast('error', t('Suppression'), errorMessage(e));
+      toast('error', t('sftp.deletion'), errorMessage(e));
     }
     refresh(side);
   };
 
   const rename = async (side: FileSide, entry: FileEntry) => {
-    const name = await ask.prompt({ title: t('Renommer'), label: t('Nouveau nom'), initial: entry.name, confirmLabel: t('Renommer') });
+    const name = await ask.prompt({ title: t('sftp.rename'), label: t('common.new_name'), initial: entry.name, confirmLabel: t('sftp.rename') });
     if (!name || name === entry.name) return;
     try {
       await api.filesRename(tabId, side, entry.path, name);
     } catch (e) {
-      toast('error', t('Renommer'), errorMessage(e));
+      toast('error', t('sftp.rename'), errorMessage(e));
     }
     refresh(side);
   };
@@ -225,12 +225,12 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
   const mkdir = async (side: FileSide) => {
     const dir = panesRef.current[side].listing?.path;
     if (!dir) return;
-    const name = await ask.prompt({ title: t('Nouveau dossier'), label: t('Nom du dossier'), confirmLabel: t('Créer') });
+    const name = await ask.prompt({ title: t('sftp.new_folder'), label: t('sftp.folder_name'), confirmLabel: t('sftp.create') });
     if (!name) return;
     try {
       await api.filesMkdir(tabId, side, dir, name);
     } catch (e) {
-      toast('error', t('Nouveau dossier'), errorMessage(e));
+      toast('error', t('sftp.new_folder'), errorMessage(e));
     }
     refresh(side);
   };
@@ -253,10 +253,10 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       setPane(side, (p) => ({ ...p, selected: new Set([entry.path]), anchor: entry.path }));
     }
     const paths = selectedPaths(side, entry);
-    const toLabel = side === 'local' ? t('Envoyer vers le serveur') : t('Télécharger ici');
+    const toLabel = side === 'local' ? t('sftp.upload_to_server') : t('sftp.download_here');
     const items: MenuItem[] = [];
     if (entry) {
-      if (entry.dir) items.push({ label: t('Ouvrir'), icon: <FolderOpen size={15} />, onClick: () => load(side, entry.path), shortcut: '↵' });
+      if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={15} />, onClick: () => load(side, entry.path), shortcut: '↵' });
       items.push({
         label: paths.length > 1 ? `${toLabel} (${paths.length})` : toLabel,
         icon: side === 'local' ? <ArrowRight size={15} /> : <ArrowLeft size={15} />,
@@ -264,20 +264,20 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
         onClick: () => transfer(side, paths),
       });
       if (side === 'local' && !entry.dir) {
-        items.push({ label: t("Ouvrir avec l'application par défaut"), icon: <ExternalLink size={15} />, onClick: () => api.filesOpenLocal(entry.path) });
+        items.push({ label: t("sftp.open_with_default_application"), icon: <ExternalLink size={15} />, onClick: () => api.filesOpenLocal(entry.path) });
       }
       items.push(
         { separator: true, label: '' },
-        { label: t('Renommer…'), icon: <Pencil size={15} />, disabled: paths.length > 1, onClick: () => rename(side, entry), shortcut: 'F2' },
-        { label: t('Supprimer…'), icon: <Trash2 size={15} />, danger: true, onClick: () => remove(side, paths), shortcut: '⌦' },
+        { label: t('common.rename'), icon: <Pencil size={15} />, disabled: paths.length > 1, onClick: () => rename(side, entry), shortcut: 'F2' },
+        { label: t('common.delete_2'), icon: <Trash2 size={15} />, danger: true, onClick: () => remove(side, paths), shortcut: '⌦' },
         { separator: true, label: '' },
-        { label: t('Copier le chemin'), icon: <Copy size={15} />, onClick: () => api.copy(paths.join('\n')) },
+        { label: t('sftp.copy_path'), icon: <Copy size={15} />, onClick: () => api.copy(paths.join('\n')) },
       );
     }
     items.push(
       ...(entry ? [{ separator: true, label: '' } as MenuItem] : []),
-      { label: t('Nouveau dossier…'), icon: <FolderPlus size={15} />, onClick: () => mkdir(side) },
-      { label: t('Actualiser'), icon: <RefreshCw size={15} />, onClick: () => refresh(side), shortcut: 'F5' },
+      { label: t('sftp.new_folder_2'), icon: <FolderPlus size={15} />, onClick: () => mkdir(side) },
+      { label: t('common.refresh'), icon: <RefreshCw size={15} />, onClick: () => refresh(side), shortcut: 'F5' },
     );
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
@@ -288,7 +288,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     transfer('local', paths, row?.dataset.path || panesRef.current.remote.listing?.path);
   };
   useFileDrop(`sftp:${tabId}:remote`, status === 'connected' ? dropUpload : undefined);
-  useFileDrop(`sftp:${tabId}:local`, () => toast('info', t('Glisser-déposer'), t('Déposez les fichiers dans le volet distant pour les envoyer sur le serveur.')));
+  useFileDrop(`sftp:${tabId}:local`, () => toast('info', t('sftp.drag_and_drop'), t('sftp.drop_files_onto_remote')));
 
   // ------------------------------------------------------------ split
   const startSplit = (e: ReactMouseEvent) => {
@@ -311,16 +311,16 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     <div className="sftp-tab" style={{ display: active ? 'flex' : 'none' }}>
       <div className="rdp-toolbar">
         <span className={`tab-dot status-${status}`} />
-        <span className="rdp-title">{t('{title} — transfert de fichiers', { title })}</span>
+        <span className="rdp-title">{t('sftp.file_transfer', { title })}</span>
         <span className="spacer" />
         {running > 0 && (
           <span className="muted small-text">
-            <Loader2 size={13} className="spin" /> {t('{count} transfert(s) en cours', { count: running })}
+            <Loader2 size={13} className="spin" /> {t('sftp.transfer_s_in_progress', { count: running })}
           </span>
         )}
         {status === 'closed' && (
           <button className="btn small ghost" onClick={() => setAttempt((a) => a + 1)}>
-            <RotateCw size={14} /> {t('Reconnecter')}
+            <RotateCw size={14} /> {t('common.reconnect')}
           </button>
         )}
       </div>
@@ -328,9 +328,9 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       {status === 'closed' && (
         <div className="terminal-banner sftp-banner error">
           <Unplug size={16} />
-          <span>{error || t('Session SFTP fermée')}</span>
+          <span>{error || t('sftp.sftp_session_closed')}</span>
           <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
-            <RotateCw size={14} /> {t('Réessayer')}
+            <RotateCw size={14} /> {t('common.retry')}
           </button>
         </div>
       )}
@@ -375,8 +375,8 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
           {status === 'closed' && (
             <div className="sftp-offline">
               <Unplug size={26} />
-              <strong>{t('Serveur non connecté')}</strong>
-              <span>{error || t('Session SFTP fermée')}</span>
+              <strong>{t('sftp.server_not_connected')}</strong>
+              <span>{error || t('sftp.sftp_session_closed')}</span>
             </div>
           )}
           {status === 'connecting' && (
@@ -384,8 +384,8 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
               <div className="overlay-card">
                 <Loader2 className="spin" size={22} />
                 <div>
-                  <strong>{t('Connexion SFTP…')}</strong>
-                  <p className="muted">{t('Clé SSH MFA caching, passerelle PAM')}</p>
+                  <strong>{t('sftp.connecting_via_sftp')}</strong>
+                  <p className="muted">{t('sftp.mfa_caching_ssh_key')}</p>
                 </div>
               </div>
             </div>
@@ -538,24 +538,24 @@ function FilePane(p: PaneProps) {
       <div className="pane-header">
         <span className={`pane-title ${p.side}`}>
           {p.side === 'local' ? <HardDrive size={14} /> : <Server size={14} />}
-          {p.side === 'local' ? t('Cet ordinateur') : t('Serveur')}
+          {p.side === 'local' ? t('sftp.computer') : t('sftp.server')}
         </span>
         <div className="pane-tools">
-          <button className="icon-btn small" title={t('Dossier parent')} disabled={!listing?.parent || !p.enabled} onClick={() => listing && p.onLoad(listing.parent)}>
+          <button className="icon-btn small" title={t('sftp.parent_folder')} disabled={!listing?.parent || !p.enabled} onClick={() => listing && p.onLoad(listing.parent)}>
             <ArrowUp size={15} />
           </button>
-          <button className="icon-btn small" title={t('Dossier de départ')} disabled={!home || !p.enabled} onClick={() => p.onLoad(home)}>
+          <button className="icon-btn small" title={t('sftp.start_folder')} disabled={!home || !p.enabled} onClick={() => p.onLoad(home)}>
             <Home size={15} />
           </button>
-          <button className="icon-btn small" title={t('Actualiser (F5)')} disabled={!p.enabled} onClick={p.onRefresh}>
+          <button className="icon-btn small" title={t('common.refresh_f5')} disabled={!p.enabled} onClick={p.onRefresh}>
             <RefreshCw size={15} className={loading ? 'spin' : ''} />
           </button>
-          <button className="icon-btn small" title={t('Nouveau dossier')} disabled={!listing || !p.enabled} onClick={p.onMkdir}>
+          <button className="icon-btn small" title={t('sftp.new_folder')} disabled={!listing || !p.enabled} onClick={p.onMkdir}>
             <FolderPlus size={15} />
           </button>
           <button
             className="icon-btn small"
-            title={p.side === 'local' ? t('Envoyer la sélection vers le serveur') : t('Télécharger la sélection')}
+            title={p.side === 'local' ? t('sftp.upload_selection_to_server') : t('sftp.download_selection')}
             disabled={!selected.size || !p.enabled}
             onClick={() => p.onTransfer([...selected])}
           >
@@ -575,10 +575,10 @@ function FilePane(p: PaneProps) {
         spellCheck={false}
       />
       <div className="file-head">
-        <button onClick={() => sortBy('name')}>{t('Nom')} {arrow('name')}</button>
-        <button onClick={() => sortBy('size')}>{t('Taille')} {arrow('size')}</button>
-        <button onClick={() => sortBy('modTime')}>{t('Modifié')} {arrow('modTime')}</button>
-        {p.side === 'remote' && <span>{t('Droits')}</span>}
+        <button onClick={() => sortBy('name')}>{t('common.name')} {arrow('name')}</button>
+        <button onClick={() => sortBy('size')}>{t('sftp.size')} {arrow('size')}</button>
+        <button onClick={() => sortBy('modTime')}>{t('sftp.modified')} {arrow('modTime')}</button>
+        {p.side === 'remote' && <span>{t('sftp.permissions')}</span>}
       </div>
       <div className={`file-list ${p.side}`} onMouseDown={(e) => e.target === e.currentTarget && p.onSelect((s) => ({ ...s, selected: new Set() }))}>
         {error && <div className="pane-error"><XCircle size={14} /> {error}</div>}
@@ -611,12 +611,12 @@ function FilePane(p: PaneProps) {
             {p.side === 'remote' && <span className="file-mode">{e.mode}</span>}
           </div>
         ))}
-        {listing && !entries.length && !error && <div className="pane-empty muted">{t('Dossier vide')}</div>}
+        {listing && !entries.length && !error && <div className="pane-empty muted">{t('sftp.empty_folder')}</div>}
       </div>
       <div className="pane-footer muted">
         {selected.size
-          ? t('{selected} sélectionné(s) · {count} élément(s)', { selected: selected.size, count: entries.length })
-          : t('{count} élément(s)', { count: entries.length })}
+          ? t('sftp.selected_item_s', { selected: selected.size, count: entries.length })
+          : t('sftp.item_s', { count: entries.length })}
       </div>
     </div>
   );
@@ -630,11 +630,11 @@ function TransferQueue({ transfers, onCancel, onClear }: { transfers: Transfer[]
   return (
     <div className="transfer-queue">
       <div className="queue-header">
-        <span>{t('Transferts')}</span>
+        <span>{t('sftp.transfers')}</span>
         <span className="spacer" />
         {finished && (
           <button className="btn small ghost" onClick={onClear}>
-            {t('Effacer les terminés')}
+            {t('sftp.clear_completed')}
           </button>
         )}
       </div>
@@ -643,7 +643,7 @@ function TransferQueue({ transfers, onCancel, onClear }: { transfers: Transfer[]
           const pct = tr.total ? Math.min(100, (tr.done / tr.total) * 100) : tr.state === 'done' ? 100 : 0;
           return (
             <div key={tr.id} className={`queue-row ${tr.state}`}>
-              <span className="queue-dir" title={tr.direction === 'upload' ? t('Envoi') : t('Téléchargement')}>
+              <span className="queue-dir" title={tr.direction === 'upload' ? t('sftp.upload') : t('sftp.download')}>
                 {tr.direction === 'upload' ? <ArrowRight size={14} /> : <ArrowLeft size={14} />}
               </span>
               <span className="queue-name" title={`${tr.label} → ${tr.destDir}`}>
@@ -653,18 +653,18 @@ function TransferQueue({ transfers, onCancel, onClear }: { transfers: Transfer[]
                 <span style={{ width: `${pct}%` }} />
               </span>
               <span className="queue-info">
-                {tr.state === 'queued' && t('En attente')}
+                {tr.state === 'queued' && t('common.pending')}
                 {tr.state === 'running' && `${formatSize(tr.done)} / ${formatSize(tr.total)}`}
                 {tr.state === 'done' && (
                   <>
                     <CheckCircle2 size={13} /> {formatSize(tr.total)}
                   </>
                 )}
-                {tr.state === 'error' && <span title={tr.error}>{t('Échec')}</span>}
-                {tr.state === 'canceled' && t('Annulé')}
+                {tr.state === 'error' && <span title={tr.error}>{t('sftp.failed')}</span>}
+                {tr.state === 'canceled' && t('sftp.cancelled')}
               </span>
               {(tr.state === 'running' || tr.state === 'queued') && (
-                <button className="icon-btn small" title={t('Annuler')} onClick={() => onCancel(tr.id)}>
+                <button className="icon-btn small" title={t('common.cancel')} onClick={() => onCancel(tr.id)}>
                   <X size={13} />
                 </button>
               )}
@@ -696,8 +696,8 @@ function withCode(text: string, dir: string) {
 }
 
 export function formatSize(n: number): string {
-  if (n < 1024) return `${n.toLocaleString(locale())} ${t('o')}`;
-  const units = [t('Ko'), t('Mo'), t('Go'), t('To')];
+  if (n < 1024) return `${n.toLocaleString(locale())} ${t('common.b')}`;
+  const units = [t('common.kb'), t('common.mb'), t('common.gb'), t('common.tb')];
   let v = n / 1024;
   let i = 0;
   while (v >= 1024 && i < units.length - 1) {

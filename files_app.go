@@ -74,7 +74,7 @@ func (a *App) sftpTab(tabID string) (*sftpTab, error) {
 	defer a.fx.mu.Unlock()
 	t, ok := a.fx.tabs[tabID]
 	if !ok {
-		return nil, i18n.Error("session SFTP fermée")
+		return nil, i18n.Error("files.sftp_session_closed")
 	}
 	return t, nil
 }
@@ -107,7 +107,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 	}
 	key, err := client.MFACachingSSHKey()
 	if err != nil {
-		return SFTPInfo{}, i18n.Errorf("clé SSH MFA caching indisponible : %w", err)
+		return SFTPInfo{}, i18n.Errorf("common.mfa_caching_ssh_key", err)
 	}
 	s := a.store.Settings()
 	sess, err := a.ssh.OpenSFTP(sshterm.Params{
@@ -197,7 +197,7 @@ func (a *App) FilesList(tabID, side, dir string) (Listing, error) {
 	}
 	entries, err := files.List(f, dir)
 	if err != nil {
-		return Listing{}, i18n.Errorf("%s : %w", dir, err)
+		return Listing{}, i18n.Errorf("files.path_error", dir, err)
 	}
 	return Listing{Path: dir, Parent: parent, Entries: entries}, nil
 }
@@ -213,7 +213,7 @@ func (a *App) FilesMkdir(tabID, side, dir, name string) (string, error) {
 	}
 	p := f.Join(dir, name)
 	if _, err := f.Stat(p); err == nil {
-		return "", i18n.Errorf("« %s » existe déjà", name)
+		return "", i18n.Errorf("files.already_exists", name)
 	}
 	return p, f.MkdirAll(p)
 }
@@ -229,7 +229,7 @@ func (a *App) FilesRename(tabID, side, oldPath, newName string) error {
 	}
 	newPath := f.Join(f.Dir(oldPath), newName)
 	if _, err := f.Stat(newPath); err == nil {
-		return i18n.Errorf("« %s » existe déjà", newName)
+		return i18n.Errorf("files.already_exists", newName)
 	}
 	return f.Rename(oldPath, newPath)
 }
@@ -242,10 +242,10 @@ func (a *App) FilesDelete(tabID, side string, paths []string) error {
 	}
 	for _, p := range paths {
 		if p == "" || p == "/" || f.Dir(p) == p {
-			return i18n.Errorf("suppression de %q refusée", p)
+			return i18n.Errorf("files.deletion_refused", p)
 		}
 		if err := f.RemoveAll(p); err != nil {
-			return i18n.Errorf("%s : %w", f.Base(p), err)
+			return i18n.Errorf("files.path_error", f.Base(p), err)
 		}
 	}
 	return nil
@@ -256,7 +256,7 @@ func (a *App) FilesOpenLocal(p string) error { return launch.OpenWithSystem(p) }
 
 func checkName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return i18n.Errorf("nom invalide : %q", name)
+		return i18n.Errorf("files.invalid_name", name)
 	}
 	return nil
 }
@@ -270,10 +270,10 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 		return Transfer{}, err
 	}
 	if len(sources) == 0 {
-		return Transfer{}, i18n.Error("aucun fichier sélectionné")
+		return Transfer{}, i18n.Error("files.no_file_selected")
 	}
 	if direction != "upload" && direction != "download" {
-		return Transfer{}, i18n.Errorf("sens de transfert inconnu : %s", direction)
+		return Transfer{}, i18n.Errorf("files.unknown_transfer_direction", direction)
 	}
 	label := path.Base(filepath.ToSlash(sources[0]))
 	if len(sources) > 1 {
@@ -296,7 +296,7 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 	defer a.fx.mu.Unlock()
 	if len(t.queue) == cap(t.queue) {
 		cancel()
-		return Transfer{}, i18n.Error("trop de transferts en attente")
+		return Transfer{}, i18n.Error("files.too_many_pending_transfers")
 	}
 	a.fx.jobs[queued.ID] = job
 	a.emit("xfer:update", queued)
@@ -379,7 +379,7 @@ type DropResult struct {
 func (a *App) RDPDropFiles(paths []string) (DropResult, error) {
 	s := a.store.Settings()
 	if !s.RDPDropFolder {
-		return DropResult{}, i18n.Error("le dossier d'échange est désactivé dans les paramètres RDP")
+		return DropResult{}, i18n.Error("files.exchange_folder_disabled_in")
 	}
 	dir := s.DropDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
