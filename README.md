@@ -16,11 +16,11 @@ handling connection strings or tokens.
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and
-Italian.
+Italian. Website and downloads: **https://pam-desktop-manager-e9299a.gitlab.io/**
 
 ## Installation
 
-Download the archive for your system from the project's website (GitLab Pages) or its
+Download the archive for your system from the **[website](https://pam-desktop-manager-e9299a.gitlab.io/)** or the project's
 **Releases** page.
 
 ### Windows

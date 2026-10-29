@@ -363,7 +363,7 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 - **Release**: the archives are uploaded to the project's generic package registry
   (`pam-desktop-manager/<tag>`), then the GitLab release is created with the links. The
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
-- **Website** (`pages` job, `website/`): static presentation and download page on GitLab
+- **Website** (`pages` job, `website/`, https://pam-desktop-manager-e9299a.gitlab.io/): static presentation and download page on GitLab
   Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
   `public/`, replaces `{{PROJECT_URL}}` and writes `release.json` (latest release, from the
   releases API); `app.js` reads it for the download links, which otherwise point to the
