@@ -258,11 +258,14 @@ func kvQuote(v string) string {
 }
 
 // configureConn sets the options shared by the pools and the consoles: simple
-// protocol (no prepared statements kept on the proxy, values as text), and a
-// context cancellation that cancels the running statement on the server
-// instead of breaking the connection.
+// protocol (no prepared statements kept on the proxy, values as text), UTF-8
+// client encoding (required by pgx in simple protocol; the server converts
+// from a LATIN1 / SQL_ASCII database), and a context cancellation that
+// cancels the running statement on the server instead of breaking the
+// connection.
 func configureConn(cfg *pgx.ConnConfig) {
 	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	cfg.RuntimeParams["client_encoding"] = "UTF8"
 	cfg.RuntimeParams["application_name"] = appName
 	cfg.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
 		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: cancelDeadline}

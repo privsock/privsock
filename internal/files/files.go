@@ -137,23 +137,30 @@ type item struct {
 type Pair struct{ Src, Dst string }
 
 // plan walks the sources (files or folders) and lists what to create.
+// maxDepth bounds the folder recursion: Stat follows symbolic links, so a
+// link to one of its parent folders would otherwise be copied endlessly.
+const maxDepth = 64
+
 func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
 	var items []item
 	var total int64
-	var walk func(s, d string) error
-	walk = func(s, d string) error {
+	var walk func(s, d string, depth int) error
+	walk = func(s, d string, depth int) error {
 		info, err := src.Stat(s)
 		if err != nil {
 			return err
 		}
 		if info.IsDir() {
+			if depth >= maxDepth {
+				return i18n.Errorf("%s : trop de niveaux de dossiers (lien symbolique en boucle ?)", s)
+			}
 			items = append(items, item{src: s, dst: d, dir: true})
 			children, err := src.ReadDir(s)
 			if err != nil {
 				return err
 			}
 			for _, c := range children {
-				if err := walk(src.Join(s, c.Name()), dst.Join(d, c.Name())); err != nil {
+				if err := walk(src.Join(s, c.Name()), dst.Join(d, c.Name()), depth+1); err != nil {
 					return err
 				}
 			}
@@ -167,7 +174,7 @@ func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
 		return nil
 	}
 	for _, p := range pairs {
-		if err := walk(p.Src, p.Dst); err != nil {
+		if err := walk(p.Src, p.Dst, 0); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -239,6 +246,9 @@ func copyFile(ctx context.Context, src FS, it item, dst FS, add func(int64)) (er
 		}
 		if err == nil {
 			_ = dst.Chtimes(it.dst, it.mtime)
+		} else {
+			// Canceled or failed: do not leave a truncated file that looks complete.
+			_ = dst.RemoveAll(it.dst)
 		}
 	}()
 	// The counters keep the SFTP fast paths: a remote source writes with
@@ -295,6 +305,9 @@ func UniqueName(f FS, dir, name string) string {
 	}
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
+	if stem == "" { // hidden file without extension: ".bashrc (2)", not " (2).bashrc"
+		stem, ext = name, ""
+	}
 	for i := 2; ; i++ {
 		p = f.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 		if _, err := f.Stat(p); errors.Is(err, fs.ErrNotExist) {

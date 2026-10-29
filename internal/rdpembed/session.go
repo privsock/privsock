@@ -196,11 +196,12 @@ func (s *Session) setUnicode(ok bool) {
 // it (legacy bitmap updates), viewers in automatic resolution switch the
 // session to logical points, four times fewer pixels for the server to encode.
 func (s *Session) setGraphics(gfx bool) {
+	mode := map[bool]string{true: "gfx", false: "legacy"}[gfx]
 	s.mu.Lock()
-	s.graphics = map[bool]string{true: "gfx", false: "legacy"}[gfx]
+	s.graphics = mode
 	s.queueTextLocked(s.capsMessageLocked())
 	s.mu.Unlock()
-	tracef("graphics %s", s.graphics)
+	tracef("graphics %s", mode)
 }
 
 func (s *Session) capsMessageLocked() []byte {

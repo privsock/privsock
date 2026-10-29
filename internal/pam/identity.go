@@ -137,7 +137,8 @@ func NewFlow(emit func(Step), openURL func(string), onSuccess func(*Result) erro
 func ResolveIdentityURL(username, tenantSubdomain, identityURL string) (string, error) {
 	if identityURL != "" {
 		if !strings.HasPrefix(identityURL, "https://") {
-			identityURL = "https://" + identityURL
+			// "http://host" must not become "https://http://host".
+			identityURL = "https://" + strings.TrimPrefix(identityURL, "http://")
 		}
 		return strings.TrimRight(identityURL, "/"), nil
 	}

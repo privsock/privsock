@@ -14,7 +14,9 @@ func TestMatchAndResolve(t *testing.T) {
 }
 
 func TestTranslate(t *testing.T) {
+	saved := catalogs["en"]
 	catalogs["en"] = map[string]string{"connexion à %s impossible : %w": "cannot connect to %s: %w"}
+	defer func() { catalogs["en"] = saved }()
 	defer Set(Source)
 	Set("en")
 	err := Errorf("connexion à %s impossible : %w", "srv", errTest)

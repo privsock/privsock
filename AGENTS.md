@@ -325,7 +325,8 @@ wails build -tags freerdp                      # current platform, embedded RDP
 scripts/build.sh -platform windows/amd64       # Windows from Linux (mingw-w64, embedded RDP)
 wails build -platform windows/amd64            # Windows from macOS (no embedded RDP)
 wails build -tags "freerdp webkit2_41"         # on a Linux machine
-go test ./internal/...                         # unit tests
+go test ./internal/... .                       # Go tests (see "Tests")
+(cd frontend && npm test)                      # frontend tests (vitest)
 go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-server
 ```
 
@@ -375,6 +376,32 @@ pipeline code on that Mac:
 - check **Protected** on the runner: only pipelines of protected branches and tags use it;
 - protect the `v*` tags (*Settings → Repository → Protected tags*);
 - merge requests from forks run in the fork's project and have no access to this runner.
+
+## Tests
+
+Functional tests, run by the CI `test` job on every push:
+
+| Area | Where | What |
+|---|---|---|
+| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components |
+| Bindings | `*_test.go` at the root (package `main`) | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection |
+| Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents, concurrency |
+| Launch | `internal/launch` | FreeRDP arguments for every option, hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
+| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN) against a fake identity service, asset → connection mapping, protocol inference, token claims |
+| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace |
+| Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops |
+| PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
+| i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
+
+- The PostgreSQL tests start an embedded server (`fergusstrange/embedded-postgres`, binaries
+  downloaded once into `~/.embedded-postgres-go`). PostgreSQL refuses to run as root, so the
+  CI runs the Go tests as an unprivileged user, with `PG_TESTS_REQUIRED=1` turning a server
+  that cannot start into a failure instead of a skip. `PG_TESTS_SKIP=1` skips them locally.
+- On Linux the root package needs the GTK / WebKit headers: `go test -tags webkit2_41 .`.
+- OpenSSH-based tests are skipped when `ssh` is missing; POSIX-only tests (permissions,
+  symbolic links) are skipped on Windows.
+- Frontend tests run on Node 20 (the CI image's): keep vitest 3 / jsdom 26 unless the CI
+  image moves to a newer Node.
 
 ## Languages
 

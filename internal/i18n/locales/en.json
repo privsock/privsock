@@ -2,6 +2,7 @@
   " — le serveur a répondu %q au lieu du protocole SFTP": " — the server replied %q instead of the SFTP protocol",
   "%d lignes concernées au lieu d'une, modifications annulées :\n%s": "%d rows affected instead of one, changes rolled back:\n%s",
   "%s : %w": "%s: %w",
+  "%s : trop de niveaux de dossiers (lien symbolique en boucle ?)": "%s: too many folder levels (symbolic link loop?)",
   "%s.%s n'est pas modifiable : pas de clé primaire": "%s.%s is not editable: no primary key",
   "%s.%s n'est pas une table modifiable": "%s.%s is not an editable table",
   "<jeton MFA caching>": "<MFA caching token>",

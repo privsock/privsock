@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,10 +40,11 @@ func (r *recorder) output() string {
 }
 
 // gatewayStyleAuth makes the server authenticate like the PAM gateway.
-var gatewayStyleAuth bool
+// Atomic: the servers of earlier tests may still be reading it.
+var gatewayStyleAuth atomic.Bool
 
 // fakeSubsystem, when set, is sent instead of running an SFTP server.
-var fakeSubsystem []byte
+var fakeSubsystem atomic.Pointer[[]byte]
 
 // startServer runs an SSH server that accepts only clientKey and the expected
 // PAM user, and echoes the shell input back.
@@ -53,7 +55,7 @@ func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string 
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if meta.User() == wantUser && string(key.Marshal()) == string(clientKey.Marshal()) {
-				if gatewayStyleAuth {
+				if gatewayStyleAuth.Load() {
 					// Like the PAM gateway: the key is refused, the
 					// keyboard-interactive round that follows succeeds.
 					offered.Store(string(meta.SessionID()), true)
@@ -64,7 +66,7 @@ func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string 
 			return nil, ssh.ErrNoAuth
 		},
 		KeyboardInteractiveCallback: func(meta ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-			if _, ok := offered.Load(string(meta.SessionID())); ok && gatewayStyleAuth {
+			if _, ok := offered.Load(string(meta.SessionID())); ok && gatewayStyleAuth.Load() {
 				if _, err := challenge("", "", nil, nil); err != nil {
 					return nil, err
 				}
@@ -97,9 +99,9 @@ func startServer(t *testing.T, clientKey ssh.PublicKey, wantUser string) string 
 						for req := range creqs {
 							if req.Type == "subsystem" && len(req.Payload) > 4 && string(req.Payload[4:]) == "sftp" {
 								req.Reply(true, nil)
-								if fakeSubsystem != nil {
+								if fake := fakeSubsystem.Load(); fake != nil {
 									// A gateway answering something else than SFTP (or nothing).
-									ch.Write(fakeSubsystem)
+									ch.Write(*fake)
 									continue
 								}
 								if server, err := sftp.NewServer(ch); err == nil {
@@ -290,7 +292,7 @@ func TestSFTPOpenSSHNotSFTP(t *testing.T) {
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("ssh not installed")
 	}
-	defer func(d time.Duration) { sftpOpenTimeout = d; fakeSubsystem = nil }(sftpOpenTimeout)
+	defer func(d time.Duration) { sftpOpenTimeout = d; fakeSubsystem.Store(nil) }(sftpOpenTimeout)
 	sftpOpenTimeout = 2 * time.Second
 
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -304,7 +306,7 @@ func TestSFTPOpenSSHNotSFTP(t *testing.T) {
 	m.SetDiagnostics(true)
 
 	for _, reply := range [][]byte{[]byte("Welcome to the gateway\r\n"), {}} {
-		fakeSubsystem = reply
+		fakeSubsystem.Store(&reply)
 		start := time.Now()
 		_, err := m.OpenSFTP(Params{Engine: EngineOpenSSH, Host: host, Port: port, User: "u", PrivateKey: keyPEM})
 		if err == nil {
@@ -326,8 +328,8 @@ func TestSFTPOpenSSHNotSFTP(t *testing.T) {
 // The gateway refuses the key alone and completes the authentication with a
 // keyboard-interactive round: SFTP and the native engine must follow it.
 func TestGatewayStyleAuth(t *testing.T) {
-	gatewayStyleAuth = true
-	defer func() { gatewayStyleAuth = false }()
+	gatewayStyleAuth.Store(true)
+	defer gatewayStyleAuth.Store(false)
 	t.Run("sftp-native", func(t *testing.T) { testSFTP(t, EngineNative) })
 	t.Run("terminal-native", func(t *testing.T) { testEmbeddedSession(t, EngineNative) })
 	if _, err := exec.LookPath("ssh"); err != nil {

@@ -50,6 +50,8 @@ func runTests(m *testing.M) int {
 		return m.Run()
 	}
 	cfg := embeddedpostgres.DefaultConfig().
+		// UTF-8 whatever the locale of the machine (C in CI containers).
+		Encoding("UTF8").
 		Port(uint32(port)).
 		Username("postgres").Password("secret").Database("postgres").
 		RuntimePath(filepath.Join(dir, "runtime")).
@@ -77,6 +79,11 @@ func runTests(m *testing.M) int {
 func requirePG(t *testing.T) {
 	t.Helper()
 	if testSkipped != "" {
+		// The CI sets PG_TESTS_REQUIRED: a server that cannot start (run as
+		// root, no download…) must fail there, not silently skip.
+		if os.Getenv("PG_TESTS_REQUIRED") != "" {
+			t.Fatal(testSkipped)
+		}
 		t.Skip(testSkipped)
 	}
 }

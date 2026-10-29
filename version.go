@@ -15,10 +15,15 @@ func init() {
 		return
 	}
 	// Plain builds: the revision recorded by the Go toolchain.
-	Version = "dev"
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return
+	info, _ := debug.ReadBuildInfo()
+	Version = buildInfoVersion(info)
+}
+
+// buildInfoVersion derives the version of a plain build from the VCS settings
+// recorded by the Go toolchain: "g1bd5186", "g1bd5186-dirty", or "dev".
+func buildInfoVersion(info *debug.BuildInfo) string {
+	if info == nil {
+		return "dev"
 	}
 	var rev string
 	var dirty bool
@@ -33,10 +38,11 @@ func init() {
 	if len(rev) > 7 {
 		rev = rev[:7]
 	}
-	if rev != "" {
-		Version = "g" + rev
-		if dirty {
-			Version += "-dirty"
-		}
+	if rev == "" {
+		return "dev"
 	}
+	if dirty {
+		return "g" + rev + "-dirty"
+	}
+	return "g" + rev
 }

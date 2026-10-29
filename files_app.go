@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -286,17 +287,21 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 		},
 		sources: sources, ctx: ctx, cancel: cancel,
 	}
+	// The "queued" state is reported before the job reaches the runner: once
+	// queued, job.t belongs to runTransfer (a later read would race with it,
+	// and a late "queued" event would overwrite the final state in the UI).
+	// Producers are serialized by fx.mu, so the send below never blocks.
+	queued := job.t
 	a.fx.mu.Lock()
-	a.fx.jobs[job.t.ID] = job
-	a.fx.mu.Unlock()
-	select {
-	case t.queue <- job:
-	default:
-		a.forgetJob(job)
+	defer a.fx.mu.Unlock()
+	if len(t.queue) == cap(t.queue) {
+		cancel()
 		return Transfer{}, i18n.Error("trop de transferts en attente")
 	}
-	a.emit("xfer:update", job.t)
-	return job.t, nil
+	a.fx.jobs[queued.ID] = job
+	a.emit("xfer:update", queued)
+	t.queue <- job
+	return queued, nil
 }
 
 // FilesCancel cancels a queued or running transfer.
@@ -381,13 +386,32 @@ func (a *App) RDPDropFiles(paths []string) (DropResult, error) {
 		return DropResult{}, err
 	}
 	pairs := make([]files.Pair, 0, len(paths))
+	// Names given to the previous items of this drop count as taken: the same
+	// name dropped twice (from different folders) must not reuse a path whose
+	// copy has not been made yet.
+	reserved := reservedFS{taken: map[string]bool{}}
 	for _, p := range paths {
-		pairs = append(pairs, files.Pair{Src: p, Dst: files.UniqueName(files.Local{}, dir, filepath.Base(p))})
+		dst := files.UniqueName(reserved, dir, filepath.Base(p))
+		reserved.taken[dst] = true
+		pairs = append(pairs, files.Pair{Src: p, Dst: dst})
 	}
 	if err := files.CopyPairs(context.Background(), files.Local{}, pairs, files.Local{}, nil); err != nil {
 		return DropResult{}, err
 	}
 	return DropResult{Count: len(paths), Dir: dir, Share: `\\tsclient\` + store.DropDriveName}, nil
+}
+
+// reservedFS is the local file system where the reserved paths exist too.
+type reservedFS struct {
+	files.Local
+	taken map[string]bool
+}
+
+func (r reservedFS) Stat(p string) (fs.FileInfo, error) {
+	if r.taken[p] {
+		return nil, fs.ErrExist
+	}
+	return r.Local.Stat(p)
 }
 
 // OpenDropFolder shows the exchange folder in the file manager.

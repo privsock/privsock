@@ -2,6 +2,7 @@
   " — le serveur a répondu %q au lieu du protocole SFTP": " — el servidor respondió %q en lugar del protocolo SFTP",
   "%d lignes concernées au lieu d'une, modifications annulées :\n%s": "%d filas afectadas en lugar de una, cambios revertidos:\n%s",
   "%s : %w": "%s: %w",
+  "%s : trop de niveaux de dossiers (lien symbolique en boucle ?)": "%s: demasiados niveles de carpetas (¿bucle de enlace simbólico?)",
   "%s.%s n'est pas modifiable : pas de clé primaire": "%s.%s no se puede editar: sin clave principal",
   "%s.%s n'est pas une table modifiable": "%s.%s no es una tabla editable",
   "<jeton MFA caching>": "<token MFA caching>",

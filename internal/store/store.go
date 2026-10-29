@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -183,8 +184,13 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openPath(filepath.Join(dir, "config.json"))
+}
+
+// openPath loads the store from the given file (Open with an explicit path).
+func openPath(path string) (*Store, error) {
 	s := &Store{
-		path: filepath.Join(dir, "config.json"),
+		path: path,
 		data: Data{Settings: DefaultSettings(), Recents: map[string]time.Time{}},
 	}
 	raw, err := os.ReadFile(s.path)
@@ -220,13 +226,17 @@ func (s *Store) saveLocked() error {
 func (s *Store) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.data.Settings
+	out := s.data.Settings
+	// Deep copy: the caller must not share the drive list with the store.
+	out.RDPDrives = slices.Clone(out.RDPDrives)
+	return out
 }
 
 // SaveSettings replaces the settings.
 func (s *Store) SaveSettings(settings Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	settings.RDPDrives = slices.Clone(settings.RDPDrives)
 	s.data.Settings = settings
 	return s.saveLocked()
 }
@@ -284,6 +294,7 @@ func (s *Store) DeleteEntry(id string) error {
 	}
 	s.data.Entries = out
 	delete(s.data.Recents, id)
+	s.data.Favorites = slices.DeleteFunc(s.data.Favorites, func(f string) bool { return f == id })
 	return s.saveLocked()
 }
 

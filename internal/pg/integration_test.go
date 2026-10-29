@@ -773,3 +773,35 @@ func TestConcurrentCalls(t *testing.T) {
 		t.Error("query after CloseAll")
 	}
 }
+
+// A database in another encoding than UTF-8 (LATIN1 here, SQL_ASCII when the
+// server was created in the C locale) opens and round-trips accented text:
+// the client encoding is forced to UTF-8, as pgx's simple protocol requires.
+func TestNonUTF8Database(t *testing.T) {
+	m, tab := openTab(t)
+	mustExec(t, m, tab, "", `CREATE DATABASE latin_db ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`)
+	// Default client encoding of the database itself, as on a server created
+	// in a non-UTF-8 locale.
+	mustExec(t, m, tab, "", `ALTER DATABASE latin_db SET client_encoding = 'LATIN1'`)
+	t.Cleanup(func() { _, _ = m.Exec(tab, "", `DROP DATABASE IF EXISTS latin_db WITH (FORCE)`) })
+	res, err := m.Query(context.Background(), tab, "latin", "latin_db", `SELECT 'été' AS v, current_setting('server_encoding') AS enc`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != nil || len(res.Sets) != 1 || len(res.Sets[0].Rows) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	if row := res.Sets[0].Rows[0]; cell(row[0]) != "été" || cell(row[1]) != "LATIN1" {
+		t.Fatalf("row = %s %s", cell(row[0]), cell(row[1]))
+	}
+	// The explorer's queries have parameters, which pgx only accepts with a
+	// UTF-8 client encoding.
+	mustExec(t, m, tab, "latin_db", `CREATE TABLE café (nom text PRIMARY KEY)`)
+	objs, err := m.Objects(tab, "latin_db", "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objs.Relations) != 1 || objs.Relations[0].Name != "café" {
+		t.Fatalf("relations = %+v", objs.Relations)
+	}
+}

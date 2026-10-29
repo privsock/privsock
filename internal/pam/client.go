@@ -198,6 +198,12 @@ func (c *Client) ListAssets() ([]Asset, error) {
 	if err != nil {
 		return nil, err
 	}
+	return portalAssets(list), nil
+}
+
+// portalAssets converts the access portal assets into connections: assets
+// without a supported protocol or address are skipped, the list is sorted by name.
+func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 	out := make([]Asset, 0, len(list))
 	for _, a := range list {
 		if a == nil {
@@ -240,14 +246,19 @@ func (c *Client) ListAssets() ([]Asset, error) {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	return out, nil
+	return out
 }
 
 func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 	candidates := []string{a.Protocol}
+	// Sorted: map iteration order is random and an asset offering several
+	// protocols must always map to the same one.
+	keys := make([]string, 0, len(a.Protocols))
 	for k := range a.Protocols {
-		candidates = append(candidates, k)
+		keys = append(keys, k)
 	}
+	sort.Strings(keys)
+	candidates = append(candidates, keys...)
 	candidates = append(candidates, a.ConnectionComponents...)
 	for _, c := range candidates {
 		c = strings.ToLower(c)

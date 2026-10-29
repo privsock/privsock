@@ -30,7 +30,7 @@ let current: Language = 'fr';
 
 /** Selects the language (resolved by the Go side from the settings or the system). */
 export function setLanguage(lang: string) {
-  if (lang in locales) {
+  if (Object.hasOwn(locales, lang)) {
     current = lang as Language;
     document.documentElement.lang = lang;
   }

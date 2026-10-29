@@ -43,6 +43,9 @@ type App struct {
 
 	benchURL string
 
+	// onEmit, when set, also receives the events sent to the UI (tests).
+	onEmit func(name string, data ...interface{})
+
 	viewersMu sync.Mutex
 	viewers   map[string]*exec.Cmd // detached RDP windows by session
 
@@ -158,6 +161,9 @@ func (a *App) shutdown(context.Context) {
 }
 
 func (a *App) emit(name string, data ...interface{}) {
+	if a.onEmit != nil {
+		a.onEmit(name, data...)
+	}
 	if a.ctx != nil {
 		wruntime.EventsEmit(a.ctx, name, data...)
 	}
