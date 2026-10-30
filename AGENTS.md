@@ -208,8 +208,19 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   - FreeRDP cannot drop a file at a precise spot of the remote desktop. That would require
     clipboard file transfer, which libfreerdp does not support on macOS. The exchange folder
     replaces it.
-- Not supported yet in embedded mode: shared clipboard, sound. Use the external client if
-  needed.
+- Shared clipboard (text, `CF_UNICODETEXT`; `internal/rdpembed/clipboard.go` and the
+  clipboard section of `shim.c`), when the "Shared clipboard" setting is on (`+clipboard`,
+  `-clipboard` otherwise):
+  - local → remote: the local clipboard is only read when needed (`pbpaste` on macOS is a
+    process). The viewer sends `{"t":"clip"}` when the canvas gets the focus; the engine
+    then announces the local text to the server, unless it is unchanged or came from the
+    session itself (announcing it back would take the clipboard from the server and lose its
+    other formats). The text is read again when the server pastes (delayed rendering);
+  - remote → local: when the server announces new content, its text is requested right
+    away and written to the system clipboard (LF line breaks outside Windows);
+  - what is sent goes through the input queue (session thread); files and images are not
+    exchanged.
+- Not supported yet in embedded mode: sound. Use the external client if needed.
 
 ### SFTP
 
@@ -369,9 +380,9 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 - **Release**: the archives are uploaded to the project's generic package registry
   (`privsock/<tag>`), then the GitLab release is created with the links. The
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
-- **Website** (`pages` job, `website/`, https://pam-desktop-manager-e9299a.gitlab.io/): static presentation and download page on GitLab
+- **Website** (`pages` job, `website/`, https://privsock.gitlab.io/privsock/): static presentation and download page on GitLab
   Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
-  `public/`, replaces `{{PROJECT_URL}}` and writes `release.json` (latest release, from the
+  `public/`, replaces `{{PROJECT_URL}}` and `{{SITE_URL}}` (`CI_PAGES_URL`) and writes `release.json` (latest release, from the
   releases API); `app.js` reads it for the download links, which otherwise point to the
   releases page. Deployed after each release and when `website/` changes on the default
   branch. Local preview: `website/build.sh /tmp/site && python3 -m http.server -d /tmp/site`.

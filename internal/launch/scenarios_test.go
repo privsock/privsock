@@ -95,6 +95,7 @@ func TestFreeRDPArgsEmbedded(t *testing.T) {
 		"/scale-desktop:200", "/scale-device:180",
 		"/kbd:layout:0x0000040C,unicode:on",
 		"+dynamic-resolution",
+		"+clipboard",
 		defaultCertArg(),
 		"/gfx:RFX,progressive",
 		"/cache:bitmap:on,offscreen:on",
@@ -109,8 +110,8 @@ func TestFreeRDPArgsEmbedded(t *testing.T) {
 	// The embedded engine ignores the window options of the external client.
 	s.RDPFullscreen = true
 	got = mustArgs(t, s, tg)
-	if slices.Contains(got, "/f") || slices.Contains(got, "/t:srv01") || slices.Contains(got, "+clipboard") {
-		t.Fatalf("window / clipboard options with the embedded engine: %q", got)
+	if slices.Contains(got, "/f") || slices.Contains(got, "/t:srv01") {
+		t.Fatalf("window options with the embedded engine: %q", got)
 	}
 	// Unicode input is requested even without an announced layout.
 	s.RDPKeyboardLayout = "none"
@@ -221,9 +222,10 @@ func TestFreeRDPArgsProfileOptions(t *testing.T) {
 			absent:  []string{"/cert:deny", "/cert:tofu"},
 		},
 		{
-			name:   "no dynamic resolution, no clipboard",
-			set:    func(s *store.Settings) { s.RDPDynamicResolution, s.RDPClipboard = false, false },
-			absent: []string{"+dynamic-resolution", "+clipboard"},
+			name:    "no dynamic resolution, no clipboard",
+			set:     func(s *store.Settings) { s.RDPDynamicResolution, s.RDPClipboard = false, false },
+			present: []string{"-clipboard"},
+			absent:  []string{"+dynamic-resolution", "+clipboard"},
 		},
 		{
 			name:    "extra arguments come last",

@@ -132,6 +132,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.rdp.SetClipboard(wailsClipboard{ctx})
 	if bench := os.Getenv("PRIVSOCK_RDP_BENCH"); bench != "" {
 		// PRIVSOCK_RDP_BENCH=1, or the desktop size: PRIVSOCK_RDP_BENCH=2880x1720 (HiDPI tab).
 		w, h := 1344, 800
@@ -143,6 +144,12 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 }
+
+// wailsClipboard is the system clipboard, shared with the embedded RDP sessions.
+type wailsClipboard struct{ ctx context.Context }
+
+func (c wailsClipboard) Text() (string, error)     { return wruntime.ClipboardGetText(c.ctx) }
+func (c wailsClipboard) SetText(text string) error { return wruntime.ClipboardSetText(c.ctx, text) }
 
 // BenchReport prints display statistics sent by the viewer (benchmark mode).
 func (a *App) BenchReport(report string) { fmt.Println("BENCH affichage:", report) }

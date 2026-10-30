@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the GitLab Pages site into a folder (default: public):
-#  - copies website/ and replaces {{PROJECT_URL}} by the project's URL;
+#  - copies website/ and replaces {{PROJECT_URL}} and {{SITE_URL}} by the
+#    project's and the site's URLs;
 #  - writes release.json, the latest release from the GitLab API, used by
 #    app.js for the download links (same origin: no CORS).
 #
@@ -10,13 +11,15 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-public}
 PROJECT_URL=${PROJECT_URL:-${CI_PROJECT_URL:-https://gitlab.com/privsock/privsock}}
+SITE_URL=${SITE_URL:-${CI_PAGES_URL:-https://privsock.gitlab.io/privsock}}
+SITE_URL=${SITE_URL%/}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -R "$ROOT/website/." "$OUT/"
 rm -f "$OUT/build.sh"
 for f in "$OUT"/*.html; do
-  sed "s#{{PROJECT_URL}}#$PROJECT_URL#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  sed -e "s#{{PROJECT_URL}}#$PROJECT_URL#g" -e "s#{{SITE_URL}}#$SITE_URL#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done
 
 # Latest release (the project is public: no token needed). Missing release or

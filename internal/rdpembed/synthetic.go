@@ -20,6 +20,8 @@ func (noopEngine) key(bool, bool, uint32)       {}
 func (noopEngine) unicode(uint16)               {}
 func (noopEngine) mouse(uint16, uint16, uint16) {}
 func (noopEngine) resize(int, int, int) error   { return nil }
+func (noopEngine) clipAnnounce(bool)            {}
+func (noopEngine) clipRespond([]byte, bool)     {}
 func (noopEngine) stop()                        {}
 
 type latencyStats struct {

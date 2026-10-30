@@ -377,6 +377,9 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         onKeyDown={(e) => onKey(e, true)}
         onKeyUp={(e) => onKey(e, false)}
         onBlur={releaseAll}
+        // Shared clipboard: the engine announces the local text, possibly
+        // copied elsewhere while the session was not focused.
+        onFocus={() => send({ t: 'clip' })}
       />
       {state === 'connecting' && (
         <div className="terminal-overlay">

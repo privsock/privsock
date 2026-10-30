@@ -50,6 +50,10 @@ func (e *fakeEngine) resize(w, h, scale int) error {
 	e.events <- fmt.Sprintf("resize %dx%d scale=%d", w, h, scale)
 	return nil
 }
+func (e *fakeEngine) clipAnnounce(text bool) { e.events <- fmt.Sprintf("clip announce %v", text) }
+func (e *fakeEngine) clipRespond(data []byte, ok bool) {
+	e.events <- fmt.Sprintf("clip respond ok=%v %q", ok, data)
+}
 func (e *fakeEngine) stop() {
 	e.stopOnce.Do(func() {
 		close(e.stopped)

@@ -40,7 +40,15 @@ type engine interface {
 	unicode(code uint16)
 	mouse(flags, x, y uint16)
 	resize(width, height, scale int) error
+	clipAnnounce(text bool)
+	clipRespond(data []byte, ok bool)
 	stop()
+}
+
+// Clipboard is the local system clipboard (text), shared with the sessions.
+type Clipboard interface {
+	Text() (string, error)
+	SetText(text string) error
 }
 
 // StateEvent is reported to the application when a session changes state.
@@ -161,6 +169,9 @@ type Session struct {
 	pixGen    int
 
 	onState func(StateEvent)
+
+	clipboard Clipboard // nil: no shared clipboard
+	clip      clipState
 }
 
 // ---------------------------------------------------------------- engine callbacks
@@ -524,6 +535,8 @@ func (s *Session) handleInput(m inputMessage) {
 		for _, sc := range []uint32{scDelete, scAlt, scCtrl} {
 			e.key(false, false, sc)
 		}
+	case "clip":
+		s.clipFocus()
 	case "type":
 		for _, r := range m.S {
 			if r == '\r' {
@@ -681,10 +694,19 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 
 // Manager owns the embedded sessions and the local viewer server.
 type Manager struct {
-	mu       sync.Mutex
-	sessions map[string]*Session
-	addr     string
-	onState  func(StateEvent)
+	mu        sync.Mutex
+	sessions  map[string]*Session
+	addr      string
+	onState   func(StateEvent)
+	clipboard Clipboard
+}
+
+// SetClipboard gives the sessions opened afterwards access to the local
+// clipboard (shared clipboard channel).
+func (m *Manager) SetClipboard(c Clipboard) {
+	m.mu.Lock()
+	m.clipboard = c
+	m.mu.Unlock()
 }
 
 // NewManager creates the manager; onState is called from engine goroutines.
@@ -734,9 +756,12 @@ func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, 
 	if err := m.ensureServer(); err != nil {
 		return nil, err
 	}
+	m.mu.Lock()
+	clipboard := m.clipboard
+	m.mu.Unlock()
 	s := &Session{
 		ID: id, Title: title, token: randomToken(), state: StateConnecting,
-		viewers: map[*viewer]struct{}{}, onState: m.onState, hiDPI: hiDPI,
+		viewers: map[*viewer]struct{}{}, onState: m.onState, hiDPI: hiDPI, clipboard: clipboard,
 	}
 	m.mu.Lock()
 	m.sessions[id] = s

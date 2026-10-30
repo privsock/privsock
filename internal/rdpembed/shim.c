@@ -24,8 +24,10 @@
 #include <freerdp/client/cmdline.h>
 #include <freerdp/client/channels.h>
 #include <freerdp/client/disp.h>
+#include <freerdp/client/cliprdr.h>
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/disp.h>
+#include <freerdp/channels/cliprdr.h>
 #include <freerdp/channels/rdpgfx.h>
 #include <freerdp/error.h>
 #include <freerdp/utils/helpers.h>
@@ -36,6 +38,8 @@ extern void goDesktopBuffer(uintptr_t h, int w, int height, int stride, uint8_t*
 extern void goPointer(uintptr_t h, int kind, int w, int height, int hx, int hy, uint8_t* data);
 extern void goEvent(uintptr_t h, int kind, char* msg);
 extern void goTrace(char* msg);
+extern void goClipEvent(uintptr_t h, int kind);
+extern void goClipText(uintptr_t h, char* utf8);
 
 // Diagnostic trace (written only when the Go side enabled it).
 static void srdp_trace(const char* fmt, ...)
@@ -53,6 +57,7 @@ typedef struct
 	rdpClientContext common;
 	uintptr_t handle;
 	DispClientContext* disp;
+	CliprdrClientContext* cliprdr; // shared clipboard channel (text only)
 	BOOL gfx; // graphics pipeline channel opened by the server
 	uint8_t* buffer;  // framebuffer FreeRDP renders into (shared with Go)
 	int32_t* rects;   // dirty rectangles of the current frame (x, y, w, h)
@@ -65,7 +70,7 @@ typedef struct
 	size_t inputCount, inputCap;
 } srdpContext;
 
-enum { SRDP_IN_MOUSE, SRDP_IN_KEY, SRDP_IN_UNICODE, SRDP_IN_RESIZE };
+enum { SRDP_IN_MOUSE, SRDP_IN_KEY, SRDP_IN_UNICODE, SRDP_IN_RESIZE, SRDP_IN_CLIP_ANNOUNCE, SRDP_IN_CLIP_DATA };
 
 struct srdpInput
 {
@@ -74,9 +79,11 @@ struct srdpInput
 	uint16_t x, y;
 	uint32_t code; // scancode / unicode / width
 	uint32_t extra; // key: down | repeat << 1 ; resize: height (scale in flags)
+	uint8_t* data;  // clipboard: UTF-16LE text (malloc'd, freed once sent), NULL = none
 };
 
 static void srdp_flush_input(srdpContext* c);
+static void srdp_clip_attach(srdpContext* c, CliprdrClientContext* cliprdr);
 
 typedef struct
 {
@@ -253,6 +260,8 @@ static void srdp_on_channel_connected(void* context, const ChannelConnectedEvent
 			if (c->disp)
 				goEvent(c->handle, SRDP_EVENT_GRAPHICS, "gfx");
 		}
+		else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+			srdp_clip_attach(c, (CliprdrClientContext*)e->pInterface);
 		freerdp_client_OnChannelConnectedEventHandler(&c->common, e);
 	}
 }
@@ -263,7 +272,135 @@ static void srdp_on_channel_disconnected(void* context, const ChannelDisconnecte
 	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0)
 		c->disp = NULL;
 	else
+	{
+		if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+			c->cliprdr = NULL;
 		freerdp_client_OnChannelDisconnectedEventHandler(&c->common, e);
+	}
+}
+
+// ------------------------------------------------------------------ clipboard
+//
+// Text only (CF_UNICODETEXT), in both directions:
+//  - local → remote: Go announces the local text (srdp_clip_announce) when a
+//    viewer gets the focus; the server asks for the data when it pastes and Go
+//    answers with the current local clipboard (srdp_clip_respond);
+//  - remote → local: when the server announces new content, its text is
+//    fetched right away and handed to Go, which writes the local clipboard.
+// Callbacks run on the channel's thread; what we send is queued by FreeRDP.
+
+static srdpContext* clip_owner(CliprdrClientContext* cliprdr)
+{
+	return (srdpContext*)cliprdr->custom;
+}
+
+static UINT srdp_clip_monitor_ready(CliprdrClientContext* cliprdr, const CLIPRDR_MONITOR_READY* ready)
+{
+	WINPR_UNUSED(ready);
+	CLIPRDR_GENERAL_CAPABILITY_SET general = { CB_CAPSTYPE_GENERAL, 12, CB_CAPS_VERSION_2,
+		                                       CB_USE_LONG_FORMAT_NAMES };
+	const CLIPRDR_CAPABILITIES caps = { { CB_TYPE_NONE, 0, 0 }, 1, (CLIPRDR_CAPABILITY_SET*)&general };
+	const UINT rc = cliprdr->ClientCapabilities(cliprdr, &caps);
+	if (rc != CHANNEL_RC_OK)
+		return rc;
+	srdp_trace("clipboard ready");
+	// The initial format list is sent by Go (local text or nothing).
+	goClipEvent(clip_owner(cliprdr)->handle, SRDP_CLIP_READY);
+	return CHANNEL_RC_OK;
+}
+
+static UINT srdp_clip_server_caps(CliprdrClientContext* cliprdr, const CLIPRDR_CAPABILITIES* caps)
+{
+	WINPR_UNUSED(cliprdr);
+	WINPR_UNUSED(caps);
+	return CHANNEL_RC_OK;
+}
+
+static UINT srdp_clip_server_format_list(CliprdrClientContext* cliprdr, const CLIPRDR_FORMAT_LIST* list)
+{
+	BOOL text = FALSE;
+	for (UINT32 i = 0; i < list->numFormats; i++)
+		if (list->formats[i].formatId == CF_UNICODETEXT)
+			text = TRUE;
+	srdp_trace("clipboard server formats=%u text=%d", list->numFormats, text);
+	const CLIPRDR_FORMAT_LIST_RESPONSE response = { { CB_FORMAT_LIST_RESPONSE, CB_RESPONSE_OK, 0 } };
+	UINT rc = cliprdr->ClientFormatListResponse(cliprdr, &response);
+	if (rc != CHANNEL_RC_OK)
+		return rc;
+	goClipEvent(clip_owner(cliprdr)->handle, SRDP_CLIP_REMOTE_OWNER);
+	if (!text)
+		return CHANNEL_RC_OK;
+	const CLIPRDR_FORMAT_DATA_REQUEST request = { { CB_TYPE_NONE, 0, 0 }, CF_UNICODETEXT };
+	return cliprdr->ClientFormatDataRequest(cliprdr, &request);
+}
+
+static UINT srdp_clip_server_format_list_response(CliprdrClientContext* cliprdr,
+                                                  const CLIPRDR_FORMAT_LIST_RESPONSE* response)
+{
+	WINPR_UNUSED(cliprdr);
+	WINPR_UNUSED(response);
+	return CHANNEL_RC_OK;
+}
+
+static UINT srdp_clip_server_data_response(CliprdrClientContext* cliprdr,
+                                           const CLIPRDR_FORMAT_DATA_RESPONSE* response)
+{
+	if ((response->common.msgFlags & CB_RESPONSE_FAIL) || !response->requestedFormatData)
+		return CHANNEL_RC_OK;
+	const size_t chars = response->common.dataLen / sizeof(WCHAR);
+	char* text = ConvertWCharNToUtf8Alloc((const WCHAR*)response->requestedFormatData, chars, NULL);
+	if (text)
+	{
+		goClipText(clip_owner(cliprdr)->handle, text);
+		free(text);
+	}
+	return CHANNEL_RC_OK;
+}
+
+static UINT srdp_clip_server_data_request(CliprdrClientContext* cliprdr,
+                                          const CLIPRDR_FORMAT_DATA_REQUEST* request)
+{
+	srdpContext* c = clip_owner(cliprdr);
+	if (request->requestedFormatId != CF_UNICODETEXT)
+	{
+		const CLIPRDR_FORMAT_DATA_RESPONSE fail = { { CB_FORMAT_DATA_RESPONSE, CB_RESPONSE_FAIL, 0 }, NULL };
+		return cliprdr->ClientFormatDataResponse(cliprdr, &fail);
+	}
+	// Go reads the local clipboard and answers with srdp_clip_respond.
+	goClipEvent(c->handle, SRDP_CLIP_DATA_REQUEST);
+	return CHANNEL_RC_OK;
+}
+
+static void srdp_clip_attach(srdpContext* c, CliprdrClientContext* cliprdr)
+{
+	c->cliprdr = cliprdr;
+	cliprdr->custom = c;
+	cliprdr->MonitorReady = srdp_clip_monitor_ready;
+	cliprdr->ServerCapabilities = srdp_clip_server_caps;
+	cliprdr->ServerFormatList = srdp_clip_server_format_list;
+	cliprdr->ServerFormatListResponse = srdp_clip_server_format_list_response;
+	cliprdr->ServerFormatDataRequest = srdp_clip_server_data_request;
+	cliprdr->ServerFormatDataResponse = srdp_clip_server_data_response;
+}
+
+// Called on the session thread (input queue).
+static void srdp_send_clip_announce(srdpContext* c, BOOL text)
+{
+	if (!c->cliprdr)
+		return;
+	CLIPRDR_FORMAT format = { CF_UNICODETEXT, NULL };
+	const CLIPRDR_FORMAT_LIST list = { { CB_FORMAT_LIST, 0, 0 }, text ? 1 : 0, text ? &format : NULL };
+	(void)c->cliprdr->ClientFormatList(c->cliprdr, &list);
+}
+
+static void srdp_send_clip_data(srdpContext* c, const uint8_t* data, uint32_t len)
+{
+	if (!c->cliprdr)
+		return;
+	const CLIPRDR_FORMAT_DATA_RESPONSE response = {
+		{ CB_FORMAT_DATA_RESPONSE, (UINT16)(data ? CB_RESPONSE_OK : CB_RESPONSE_FAIL), data ? len : 0 }, data
+	};
+	(void)c->cliprdr->ClientFormatDataResponse(c->cliprdr, &response);
 }
 
 // ------------------------------------------------------------------ instance callbacks
@@ -554,6 +691,8 @@ void srdp_free(void* ctx)
 	srdpContext* c = (srdpContext*)ctx;
 	DeleteCriticalSection(&c->inputLock);
 	(void)CloseHandle(c->inputEvent);
+	for (size_t i = 0; i < c->inputCount; i++)
+		free(c->inputs[i].data);
 	free(c->inputs);
 	freerdp_client_context_free((rdpContext*)ctx);
 }
@@ -590,6 +729,7 @@ static void srdp_enqueue(srdpContext* c, const struct srdpInput* in)
 			if (!q)
 			{
 				LeaveCriticalSection(&c->inputLock);
+				free(in->data);
 				return;
 			}
 			c->inputs = q;
@@ -653,6 +793,13 @@ static void srdp_flush_input(srdpContext* c)
 			case SRDP_IN_RESIZE:
 				srdp_send_resize(c, in->code, in->extra, in->flags);
 				break;
+			case SRDP_IN_CLIP_ANNOUNCE:
+				srdp_send_clip_announce(c, in->code != 0);
+				break;
+			case SRDP_IN_CLIP_DATA:
+				srdp_send_clip_data(c, in->data, in->code);
+				free(in->data);
+				break;
 			default:
 				break;
 		}
@@ -687,6 +834,26 @@ int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale)
 	struct srdpInput in = { .kind = SRDP_IN_RESIZE, .flags = scale, .code = width, .extra = height };
 	srdp_enqueue(c, &in);
 	return 0;
+}
+
+void srdp_clip_announce(void* ctx, int text)
+{
+	struct srdpInput in = { .kind = SRDP_IN_CLIP_ANNOUNCE, .code = text ? 1u : 0u };
+	srdp_enqueue((srdpContext*)ctx, &in);
+}
+
+void srdp_clip_respond(void* ctx, const uint8_t* data, uint32_t len)
+{
+	struct srdpInput in = { .kind = SRDP_IN_CLIP_DATA, .code = len };
+	if (data)
+	{
+		in.data = malloc(len ? len : 1);
+		if (in.data)
+			memcpy(in.data, data, len);
+		else
+			in.code = 0;
+	}
+	srdp_enqueue((srdpContext*)ctx, &in);
 }
 
 uint32_t srdp_keyboard_layout(void* ctx)

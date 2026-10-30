@@ -69,6 +69,24 @@ func (e *freerdpEngine) resize(w, h, scale int) error {
 	return nil
 }
 
+func (e *freerdpEngine) clipAnnounce(text bool) {
+	e.with(func(ctx unsafe.Pointer) { C.srdp_clip_announce(ctx, boolInt(text)) })
+}
+
+func (e *freerdpEngine) clipRespond(data []byte, ok bool) {
+	e.with(func(ctx unsafe.Pointer) {
+		if !ok {
+			C.srdp_clip_respond(ctx, nil, 0)
+			return
+		}
+		var p *C.uint8_t
+		if len(data) > 0 {
+			p = (*C.uint8_t)(unsafe.Pointer(&data[0]))
+		}
+		C.srdp_clip_respond(ctx, p, C.uint32_t(len(data)))
+	})
+}
+
 func (e *freerdpEngine) stop() {
 	e.with(func(ctx unsafe.Pointer) { C.srdp_stop(ctx) })
 }
@@ -233,4 +251,22 @@ func goEvent(h C.uintptr_t, kind C.int, msg *C.char) {
 	default:
 		s.info(text)
 	}
+}
+
+//export goClipEvent
+func goClipEvent(h C.uintptr_t, kind C.int) {
+	s := session(h)
+	switch kind {
+	case C.SRDP_CLIP_READY:
+		s.clipReady()
+	case C.SRDP_CLIP_REMOTE_OWNER:
+		s.clipRemoteOwner()
+	case C.SRDP_CLIP_DATA_REQUEST:
+		s.clipDataRequest()
+	}
+}
+
+//export goClipText
+func goClipText(h C.uintptr_t, text *C.char) {
+	session(h).clipRemoteText(C.GoString(text))
 }

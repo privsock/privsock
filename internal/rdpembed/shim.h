@@ -15,6 +15,13 @@ enum {
 	SRDP_EVENT_GRAPHICS = 5,   // msg "gfx" (graphics pipeline) or "legacy" (bitmap updates)
 };
 
+// Clipboard events reported to Go (goClipEvent).
+enum {
+	SRDP_CLIP_READY = 1,        // channel ready: send the initial format list
+	SRDP_CLIP_REMOTE_OWNER = 2, // the server announced new content
+	SRDP_CLIP_DATA_REQUEST = 3, // the server pastes: answer with srdp_clip_respond
+};
+
 enum {
 	SRDP_POINTER_IMAGE = 0,
 	SRDP_POINTER_HIDDEN = 1,
@@ -41,5 +48,9 @@ void srdp_unicode(void* ctx, int down, uint16_t code);
 void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y);
 // Asks the server for a new resolution (display control channel); returns 0 on success.
 int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale);
+// Shared clipboard: announces whether local text is available, answers a
+// server data request with UTF-16LE text (data NULL: failure).
+void srdp_clip_announce(void* ctx, int text);
+void srdp_clip_respond(void* ctx, const uint8_t* data, uint32_t len);
 
 #endif

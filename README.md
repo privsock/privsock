@@ -16,11 +16,11 @@ handling connection strings or tokens.
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and
-Italian. Website and downloads: **https://pam-desktop-manager-e9299a.gitlab.io/**
+Italian. Website and downloads: **https://privsock.gitlab.io/privsock/**
 
 ## Installation
 
-Download the archive for your system from the **[website](https://pam-desktop-manager-e9299a.gitlab.io/)** or the project's
+Download the archive for your system from the **[website](https://privsock.gitlab.io/privsock/)** or the project's
 **Releases** page.
 
 ### Windows
@@ -87,8 +87,10 @@ Tabs can be reordered by drag and drop.
   a US server), switch the **Keyboard** button of the session bar to **Characters** mode and
   pick the server's layout. The default mode, **Physical keys**, expects the same layout on
   both sides.
-- **Pasting text**: the **Type clipboard** button types the content of your clipboard into
-  the session.
+- **Copy and paste**: text copied on your computer can be pasted in the session, and text
+  copied in the session can be pasted on your computer (**Settings → RDP → Shared
+  clipboard**, on by default; the server policy must allow it). Where the clipboard is
+  blocked, the **Type clipboard** button types the content of your clipboard instead.
 - **Files**: drag files from Finder or Explorer onto the session. They land in the
   **exchange folder**, available in the session as `\\tsclient\Transferts` (and on your
   computer as `Privsock Transferts` in your home folder). Other folders can be shared under
@@ -97,8 +99,8 @@ Tabs can be reordered by drag and drop.
   resolution. When the server has no graphics acceleration, the application switches by
   itself to a lighter resolution to stay smooth. Setting: **Settings → RDP → Embedded
   session resolution**.
-- Shared clipboard and sound are not available in the embedded session yet. An external RDP
-  client can be used instead (Settings → RDP).
+- Sound is not available in the embedded session yet. An external RDP client can be used
+  instead (Settings → RDP).
 
 ## Terminal and file transfer (SSH / SFTP)
 

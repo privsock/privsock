@@ -255,9 +255,11 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	if s.RDPDynamicResolution {
 		args = append(args, "+dynamic-resolution")
 	}
-	// The embedded engine has no clipboard channel handler (yet).
-	if s.RDPClipboard && !embedded {
+	// FreeRDP opens the clipboard channel by default: off when disabled.
+	if s.RDPClipboard {
 		args = append(args, "+clipboard")
+	} else {
+		args = append(args, "-clipboard")
 	}
 	switch {
 	case s.RDPIgnoreCert:

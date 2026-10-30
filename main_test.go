@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("IDSEC_DISABLE_TELEMETRY_COLLECTION", "true")
 	// A process-wide HOME as a safety net: nothing may touch the real
 	// configuration, even code running outside a test function.
-	tmp, err := os.MkdirTemp("", "pdm-main-test-")
+	tmp, err := os.MkdirTemp("", "privsock-main-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -183,7 +183,7 @@ func startPG(t *testing.T) {
 			pgSkipped = "PG_TESTS_SKIP set"
 			return
 		}
-		dir, err := os.MkdirTemp("", "pdm-main-pg-")
+		dir, err := os.MkdirTemp("", "privsock-main-pg-")
 		if err != nil {
 			pgSkipped = err.Error()
 			return

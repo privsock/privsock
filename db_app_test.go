@@ -427,21 +427,21 @@ func TestDatabaseBindings(t *testing.T) {
 		}
 
 		// Roles.
-		role := pg.RoleDef{Name: "pdm_app", Login: true, Inherit: true, ConnLimit: 5, Password: "role-secret", Comment: "app"}
+		role := pg.RoleDef{Name: "privsock_app", Login: true, Inherit: true, ConnLimit: 5, Password: "role-secret", Comment: "app"}
 		sql, err = a.DBBuildSQL("db", pg.Operation{Kind: "create_role", Role: &role})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mustExecSQL(t, a, "", "DROP ROLE IF EXISTS pdm_app")
+		mustExecSQL(t, a, "", "DROP ROLE IF EXISTS privsock_app")
 		mustExecSQL(t, a, "", sql)
-		t.Cleanup(func() { _, _ = a.DBExec("db", "", "DROP ROLE IF EXISTS pdm_app") })
+		t.Cleanup(func() { _, _ = a.DBExec("db", "", "DROP ROLE IF EXISTS privsock_app") })
 		roles, err := a.DBRoles("db")
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got *pg.Role
 		for i := range roles {
-			if roles[i].Name == "pdm_app" {
+			if roles[i].Name == "privsock_app" {
 				got = &roles[i]
 			}
 		}
@@ -455,7 +455,7 @@ func TestDatabaseBindings(t *testing.T) {
 			{"view", "shop", "v_customer", "CREATE OR REPLACE VIEW shop.v_customer"},
 			{"function", "shop", "add(a integer, b integer)", "CREATE OR REPLACE FUNCTION shop.add"},
 			{"schema", "", "shop", "CREATE SCHEMA shop"},
-			{"role", "", "pdm_app", "CREATE ROLE pdm_app"},
+			{"role", "", "privsock_app", "CREATE ROLE privsock_app"},
 		} {
 			ddl, err := a.DBDDL("db", "shop", c.kind, c.schema, c.name)
 			if err != nil {
