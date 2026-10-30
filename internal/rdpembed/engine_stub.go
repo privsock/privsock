@@ -2,7 +2,7 @@
 
 package rdpembed
 
-import "pam-desktop-manager/internal/i18n"
+import "privsock/internal/i18n"
 
 // Available reports whether the embedded FreeRDP engine is compiled in
 // (build with -tags freerdp).

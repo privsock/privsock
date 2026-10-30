@@ -1,9 +1,15 @@
-# PAM Desktop Manager — technical documentation
+# Privilege Socket (privsock) — technical documentation
 
 This file describes how the project works internally, for developers and coding assistants
 (AI). The user documentation is in `README.md`.
 
 ## Conventions
+
+- **Name**: the application is displayed as **Privilege Socket**; its technical name is
+  **privsock** (Go module, executable, data folder, archives, bundle identifier
+  `io.gitlab.privsock`, `PRIVSOCK_*` environment variables). The icon source is
+  `build/appicon.svg` (exported to `build/appicon.png`, `build/windows/icon.ico`,
+  `frontend/src/assets/logo.png` and `website/assets/`).
 
 - **Language**: code, comments, identifiers and documentation are in English. User-facing
   texts (interface and messages) go through text keys (`t('db.cancel_query_failed')` in
@@ -177,9 +183,9 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
     1.5 × the last frame): a full HiDPI frame is about 20 MB;
   - bitmap and offscreen caches enabled (`/cache:bitmap:on,offscreen:on`), like mstsc and
     RDM, for that same bitmap path;
-  - benchmark: `PAM_RDP_BENCH=2880x1720` (HiDPI tab) or `PAM_RDP_BENCH=2880x1720,tiles`
+  - benchmark: `PRIVSOCK_RDP_BENCH=2880x1720` (HiDPI tab) or `PRIVSOCK_RDP_BENCH=2880x1720,tiles`
     (spread 64×64 updates, as without the graphics pipeline).
-- Display benchmark: `PAM_RDP_BENCH=1 "…/PAM Desktop Manager.app/Contents/MacOS/pam-desktop-manager"`
+- Display benchmark: `PRIVSOCK_RDP_BENCH=1 "…/Privilege Socket.app/Contents/MacOS/privsock"`
   opens a synthetic session and prints the rendering throughput and latency to the console.
   Measured in WKWebView: 60 frames/s, ≈ 14 ms latency to display (synchronized with the
   screen refresh).
@@ -191,7 +197,7 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   - the viewer acknowledges what it has drawn and the engine keeps at most 4 MB in flight:
     under load, intermediate frames are skipped instead of piling up.
 - Files (embedded engine and external client):
-  - **exchange folder** (`~/PAM Transferts` by default), redirected in every session as
+  - **exchange folder** (`~/Privsock Transferts` by default), redirected in every session as
     `\\tsclient\Transferts`. Files and folders dragged from Finder or Explorer onto a session
     are copied into it (without overwriting: "name (2)"). The other way round, whatever is
     dropped into `\\tsclient\Transferts` on the Windows side arrives in that folder. The
@@ -256,9 +262,9 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
   token passing through `PGPASSWORD`. psql 16 or later for verified TLS
   (`PGSSLROOTCERT=system`).
 - Development without the PAM proxy: `go run ./tools/devpg` starts a local PostgreSQL with
-  sample data, then `PAM_DB_DEV="host=127.0.0.1 port=55432 user=postgres
+  sample data, then `PRIVSOCK_DB_DEV="host=127.0.0.1 port=55432 user=postgres
   password=postgres dbname=shop"` opens a database tab on that server directly (no PAM
-  login). `PAM_DB_DEV_AUTOPILOT=1` adds an automatic walkthrough (tree, data, console, role,
+  login). `PRIVSOCK_DB_DEV_AUTOPILOT=1` adds an automatic walkthrough (tree, data, console, role,
   DDL) whose steps are printed on standard output.
 
 ## Prerequisites
@@ -315,7 +321,7 @@ bundle), then the standard locations and the `PATH`. Recognized: `sdl-freerdp3`,
 - macOS: `brew install freerdp` (provides `sdl-freerdp`, no XQuartz)
 - Linux: `apt install freerdp3-sdl` (or `freerdp2-x11`)
 - Windows: put `sdl-freerdp3.exe` (or `wfreerdp.exe`) and its DLLs in a `freerdp\` folder
-  next to `pam-desktop-manager.exe`
+  next to `privsock.exe`
 
 ## Building
 
@@ -361,7 +367,7 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 - **Archives**: each one contains `LICENSE` and `THIRD_PARTY_NOTICES.txt` (macOS: in
   `Contents/Resources` of the bundle).
 - **Release**: the archives are uploaded to the project's generic package registry
-  (`pam-desktop-manager/<tag>`), then the GitLab release is created with the links. The
+  (`privsock/<tag>`), then the GitLab release is created with the links. The
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
 - **Website** (`pages` job, `website/`, https://pam-desktop-manager-e9299a.gitlab.io/): static presentation and download page on GitLab
   Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
@@ -497,7 +503,7 @@ The logs contain no password or key, but they do contain user, machine and gatew
     deleted when the session ends;
   - **native Go** engine: the key stays in memory;
   - external terminal: the key is deleted after 2 minutes or when the application quits.
-- SSH gateway host keys are pinned (TOFU) in `<config>/PAMDesktopManager/known_hosts`. A key
+- SSH gateway host keys are pinned (TOFU) in `<config>/privsock/known_hosts`. A key
   change blocks the connection.
 - RDP shared folders: only the exchange folder and the chosen folders are exposed to
   sessions. Uncheck the exchange folder to expose none.

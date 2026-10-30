@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // Through the PAM proxy, a first connection can be slow (authentication,
@@ -21,7 +21,7 @@ import (
 var connectTimeout = 60 * time.Second
 
 const (
-	appName         = "pam-desktop-manager"
+	appName         = "privsock"
 	poolMaxConns    = 4
 	metaTimeout     = 2 * time.Minute // introspection, DDL, BuildSQL
 	countTimeout    = "3s"            // count(*) of the data editor

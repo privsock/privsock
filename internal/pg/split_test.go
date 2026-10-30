@@ -66,7 +66,7 @@ func TestQuoting(t *testing.T) {
 		t.Error("literal")
 	}
 	if connString, _ := connString(ConnParams{Host: "h", User: `me#sub@user@10.0.0.1#net`, Password: `p'w\d`}, "db"); connString !=
-		`host='h' port=5432 user='me#sub@user@10.0.0.1#net' password='p\'w\\d' dbname='db' sslmode=verify-full connect_timeout=60 application_name=pam-desktop-manager` {
+		`host='h' port=5432 user='me#sub@user@10.0.0.1#net' password='p\'w\\d' dbname='db' sslmode=verify-full connect_timeout=60 application_name=privsock` {
 		t.Error(connString)
 	}
 	if _, err := connString(ConnParams{Host: "h", SSLMode: "prefer"}, "db"); err == nil {

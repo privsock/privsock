@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // BuildSQL turns an administration operation into SQL (alter_role compares

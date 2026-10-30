@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // TableData returns a page of a relation for the data editor.

@@ -9,9 +9,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/store"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 //go:embed all:frontend/dist
@@ -34,7 +34,7 @@ func main() {
 	}
 
 	err = wails.Run(&options.App{
-		Title:     "PAM Desktop Manager",
+		Title:     "Privilege Socket",
 		Width:     1360,
 		Height:    840,
 		MinWidth:  980,
@@ -55,7 +55,7 @@ func main() {
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarHiddenInset(),
 			About: &mac.AboutInfo{
-				Title:   "PAM Desktop Manager",
+				Title:   "Privilege Socket",
 				Message: i18n.Tf("app.rdp_ssh_connections_through", Version) + "\n\n" + Copyright + "\n" + i18n.T("app.license_notice"),
 			},
 		},
@@ -73,7 +73,7 @@ func runViewer(app *App, viewer *Viewer) {
 		w, h = 1280, 800
 	}
 	err := wails.Run(&options.App{
-		Title:            viewer.info.Title + " — PAM Desktop Manager",
+		Title:            viewer.info.Title + " — Privilege Socket",
 		Width:            w,
 		Height:           h + 36, // viewer toolbar
 		MinWidth:         480,

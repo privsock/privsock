@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/store"
 )
 
 func TestSSHConnectionUser(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // SSHGatewayPort is the port of the PAM SSH proxy.

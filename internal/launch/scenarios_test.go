@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/store"
 )
 
 // baseSettings are the defaults made hermetic: no detection of the local
@@ -296,7 +296,7 @@ func TestFreeRDPArgsDrives(t *testing.T) {
 		}
 		return p
 	}
-	drop := mk("PAM Transferts")
+	drop := mk("Privsock Transferts")
 	docs := mk("My Docs")
 	other := mk("other")
 	file := filepath.Join(root, "file.txt")

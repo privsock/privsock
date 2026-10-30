@@ -19,7 +19,7 @@ jobs:
           - os: ubuntu-24.04
             platform: linux/amd64
             tags: freerdp,webkit2_41
-            artifact: build/bin/pam-desktop-manager
+            artifact: build/bin/privsock
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
         run: TAGS="${{ matrix.tags }}" scripts/build.sh -platform ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
-          name: pam-desktop-manager-${{ runner.os }}
+          name: privsock-${{ runner.os }}
           path: ${{ matrix.artifact }}
 
   # Windows, cross-compiled from Linux with mingw-w64 (static libfreerdp and
@@ -74,5 +74,5 @@ jobs:
         run: scripts/build.sh -platform windows/amd64
       - uses: actions/upload-artifact@v4
         with:
-          name: pam-desktop-manager-Windows
-          path: build/bin/pam-desktop-manager.exe
+          name: privsock-Windows
+          path: build/bin/privsock.exe

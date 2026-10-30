@@ -1,4 +1,4 @@
-module pam-desktop-manager
+module privsock
 
 go 1.26.0
 

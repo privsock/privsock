@@ -24,7 +24,7 @@ import (
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso"
 	ssomodels "github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso/models"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 const defaultTokenLifetime = 3600
@@ -87,7 +87,7 @@ func NewClient(res *Result) (*Client, error) {
 	}
 	ispAuth.ActiveAuthProfile = authProfile
 	ispAuth.ActiveProfile = &models.IdsecProfile{
-		ProfileName:  "pam-desktop-manager",
+		ProfileName:  "privsock",
 		AuthProfiles: map[string]*authmodels.IdsecAuthProfile{"isp": authProfile},
 	}
 

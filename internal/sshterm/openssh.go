@@ -11,7 +11,7 @@ import (
 
 	"github.com/aymanbagabas/go-pty"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 type opensshSession struct {

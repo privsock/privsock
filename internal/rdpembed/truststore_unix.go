@@ -27,7 +27,7 @@ func configureTrustStore() {
 		if err != nil {
 			return
 		}
-		path := filepath.Join(dir, "PAMDesktopManager", "roots.pem")
+		path := filepath.Join(dir, "privsock", "roots.pem")
 		if os.MkdirAll(filepath.Dir(path), 0o700) == nil && os.WriteFile(path, out, 0o600) == nil {
 			os.Setenv("SSL_CERT_FILE", path)
 		}

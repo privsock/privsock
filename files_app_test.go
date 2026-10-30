@@ -10,9 +10,9 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"pam-desktop-manager/internal/files"
-	"pam-desktop-manager/internal/sshterm"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/files"
+	"privsock/internal/sshterm"
+	"privsock/internal/store"
 )
 
 // realDir returns a temporary directory with symbolic links resolved
@@ -411,8 +411,8 @@ func TestRDPDropFiles(t *testing.T) {
 	writeFile(t, filepath.Join(src, "folder", "a.txt"), "a")
 	writeFile(t, filepath.Join(src, "noext"), "n")
 
-	// Default exchange folder: ~/PAM Transferts, created on demand.
-	dropDir := filepath.Join(home, "PAM Transferts")
+	// Default exchange folder: ~/Privsock Transferts, created on demand.
+	dropDir := filepath.Join(home, "Privsock Transferts")
 	res, err := a.RDPDropFiles([]string{filepath.Join(src, "report.pdf"), filepath.Join(src, "folder"), filepath.Join(src, "noext")})
 	if err != nil {
 		t.Fatal(err)

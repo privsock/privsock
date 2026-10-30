@@ -128,7 +128,7 @@ func TestDropDir(t *testing.T) {
 		t.Fatalf("DropDir() = %q, want default %q", got, want)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if want := filepath.Join(home, "PAM Transferts"); DefaultDropDir() != want {
+		if want := filepath.Join(home, "Privsock Transferts"); DefaultDropDir() != want {
 			t.Fatalf("DefaultDropDir() = %q, want %q", DefaultDropDir(), want)
 		}
 	}

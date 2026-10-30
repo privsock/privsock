@@ -1,4 +1,4 @@
-# PAM Desktop Manager
+# Privilege Socket (privsock)
 
 A connection manager to reach your servers **through the PAM access gateway**, without
 handling connection strings or tokens.
@@ -25,8 +25,8 @@ Download the archive for your system from the **[website](https://pam-desktop-ma
 
 ### Windows
 
-1. Extract `pam-desktop-manager-<version>-windows-amd64.zip`.
-2. Run `pam-desktop-manager.exe`.
+1. Extract `privsock-<version>-windows-amd64.zip`.
+2. Run `privsock.exe`.
 
 The application is not signed: if Windows SmartScreen blocks it, click **More info**, then
 **Run anyway**. Windows 10 or 11 is required (the WebView2 component, already present on
@@ -34,20 +34,20 @@ these systems, renders the interface).
 
 ### macOS (Apple Silicon, macOS 12 or later)
 
-1. Extract `pam-desktop-manager-<version>-macos-arm64.zip`.
-2. Drag **PAM Desktop Manager** into the **Applications** folder.
+1. Extract `privsock-<version>-macos-arm64.zip`.
+2. Drag **Privilege Socket** into the **Applications** folder.
 
 The application is not notarized by Apple, so macOS refuses to open it the first time. Go to
 **System Settings → Privacy & Security** and click **Open Anyway**. Or, in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/PAM Desktop Manager.app"
+xattr -dr com.apple.quarantine "/Applications/Privilege Socket.app"
 ```
 
 ### Linux (x64)
 
-1. Extract `pam-desktop-manager-<version>-linux-amd64.tar.gz`.
-2. Run `./pam-desktop-manager`.
+1. Extract `privsock-<version>-linux-amd64.tar.gz`.
+2. Run `./privsock`.
 
 Required libraries (Debian 12, Ubuntu 22.04 or later):
 
@@ -91,7 +91,7 @@ Tabs can be reordered by drag and drop.
   the session.
 - **Files**: drag files from Finder or Explorer onto the session. They land in the
   **exchange folder**, available in the session as `\\tsclient\Transferts` (and on your
-  computer as `PAM Transferts` in your home folder). Other folders can be shared under
+  computer as `Privsock Transferts` in your home folder). Other folders can be shared under
   **Settings → RDP → Drives and files**.
 - **Sharpness and smoothness**: on high-density displays (Retina…), the session uses the full
   resolution. When the server has no graphics acceleration, the application switches by
@@ -168,7 +168,7 @@ Building, architecture, CI and technical choices are described in [`AGENTS.md`](
 
 Copyright © 2026 Jérôme Coste (Kalybus).
 
-PAM Desktop Manager is free software: you can redistribute it and/or modify it under the
+Privilege Socket is free software: you can redistribute it and/or modify it under the
 terms of the [GNU General Public License](LICENSE) as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later version. It is
 distributed in the hope that it will be useful, but **without any warranty**; without even

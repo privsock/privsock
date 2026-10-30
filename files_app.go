@@ -12,12 +12,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"pam-desktop-manager/internal/files"
-	"pam-desktop-manager/internal/launch"
-	"pam-desktop-manager/internal/sshterm"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/files"
+	"privsock/internal/launch"
+	"privsock/internal/sshterm"
+	"privsock/internal/store"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // File transfer tabs: a local pane and an SFTP pane through the PAM gateway.

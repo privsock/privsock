@@ -24,7 +24,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"pam-desktop-manager/internal/files"
+	"privsock/internal/files"
 )
 
 // openTestSFTP opens an SFTP session on a fresh test server.

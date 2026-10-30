@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/store"
 )
 
 // KeyboardLayout is a Windows keyboard layout (KLID) that can be announced to

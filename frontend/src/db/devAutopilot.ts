@@ -1,4 +1,4 @@
-// Development aid (PAM_DB_DEV_AUTOPILOT): drives the database tab like a user
+// Development aid (PRIVSOCK_DB_DEV_AUTOPILOT): drives the database tab like a user
 // — expand the tree, open table data, run a query in a console, open a role
 // and a DDL — and reports each step on the application's standard output, so
 // that the whole UI can be checked against a local server (tools/devpg).

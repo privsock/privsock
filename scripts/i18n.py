@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Translation catalogs of PAM Desktop Manager.
+"""Translation catalogs of Privilege Socket.
 
 The code uses text keys ("namespace.name", e.g. "db.cancel_query_failed") in
 t('...') calls (frontend) and i18n.T / Tf / Errorf / Error("...") calls (Go),

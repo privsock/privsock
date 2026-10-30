@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"pam-desktop-manager/internal/pg"
-	"pam-desktop-manager/internal/sshterm"
+	"privsock/internal/pg"
+	"privsock/internal/sshterm"
 )
 
 func fileSize(t *testing.T, p string) int64 {
@@ -173,7 +173,7 @@ func TestDiagnosticReport(t *testing.T) {
 	}
 	info := files["info.txt"]
 	for _, want := range []string{
-		"PAM Desktop Manager " + Version + "\n",
+		"Privilege Socket " + Version + "\n",
 		runtime.GOOS + "/" + runtime.GOARCH,
 		"Langue : fr",
 		"RDP intégré : false",

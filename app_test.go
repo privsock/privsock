@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/pam"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/pam"
+	"privsock/internal/store"
 )
 
 // ---------------------------------------------------------------- state / settings
@@ -35,17 +35,17 @@ func TestStateWithoutSession(t *testing.T) {
 		t.Fatalf("language %q, want fr", st.Language)
 	}
 	if st.DBDev || st.DBDevAutopilot {
-		t.Fatalf("development database mode without PAM_DB_DEV: %+v", st)
+		t.Fatalf("development database mode without PRIVSOCK_DB_DEV: %+v", st)
 	}
 	// Either a FreeRDP client is found, or the reason is given.
 	if (st.FreeRDP == "") == (st.FreeRDPError == "") {
 		t.Fatalf("freerdp %q / error %q", st.FreeRDP, st.FreeRDPError)
 	}
 
-	t.Setenv("PAM_DB_DEV", "host=127.0.0.1")
-	t.Setenv("PAM_DB_DEV_AUTOPILOT", "1")
+	t.Setenv("PRIVSOCK_DB_DEV", "host=127.0.0.1")
+	t.Setenv("PRIVSOCK_DB_DEV_AUTOPILOT", "1")
 	if st := a.GetState(); !st.DBDev || !st.DBDevAutopilot {
-		t.Fatalf("PAM_DB_DEV not reported: %+v", st)
+		t.Fatalf("PRIVSOCK_DB_DEV not reported: %+v", st)
 	}
 }
 
@@ -339,7 +339,7 @@ func TestConnectRequiresPAMSession(t *testing.T) {
 	wantErr(t, err, "connexion introuvable")
 	_, err = a.GetConnectionInfo("nope")
 	wantErr(t, err, "connexion introuvable")
-	// The development database is only reachable with PAM_DB_DEV.
+	// The development database is only reachable with PRIVSOCK_DB_DEV.
 	_, err = a.DBOpen("tab", DevDBConnection)
 	wantErr(t, err, "connexion introuvable")
 
@@ -617,7 +617,7 @@ func TestPgQuote(t *testing.T) {
 }
 
 func TestDevDBParams(t *testing.T) {
-	t.Setenv("PAM_DB_DEV", "host=127.0.0.1 port=55432 user=postgres password=pw dbname=shop sslmode=require junk")
+	t.Setenv("PRIVSOCK_DB_DEV", "host=127.0.0.1 port=55432 user=postgres password=pw dbname=shop sslmode=require junk")
 	p, err := devDBParams("")
 	if err != nil {
 		t.Fatal(err)
@@ -628,7 +628,7 @@ func TestDevDBParams(t *testing.T) {
 	if p, _ := devDBParams("other"); p.Database != "other" {
 		t.Fatalf("database override: %+v", p)
 	}
-	t.Setenv("PAM_DB_DEV", "host=localhost")
+	t.Setenv("PRIVSOCK_DB_DEV", "host=localhost")
 	if p, _ := devDBParams(""); p.Port != 5432 || p.Database != "postgres" || p.SSLMode != "disable" {
 		t.Fatalf("defaults %+v", p)
 	}

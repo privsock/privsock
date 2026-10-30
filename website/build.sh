@@ -9,7 +9,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-public}
-PROJECT_URL=${PROJECT_URL:-${CI_PROJECT_URL:-https://gitlab.com/cyberarklab.fr/apps/pam-desktop-manager}}
+PROJECT_URL=${PROJECT_URL:-${CI_PROJECT_URL:-https://gitlab.com/privsock/privsock}}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"

@@ -669,7 +669,7 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
 
           {tab === 'about' && (
             <div className="about">
-              <h3>PAM Desktop Manager <span className="muted">{version}</span></h3>
+              <h3>Privilege Socket <span className="muted">{version}</span></h3>
               <p>{t("dialogs.rdp_and_ssh_connection")}</p>
               <ul>
                 <li>{t('dialogs.mfa_authentication_federated_idp')}</li>

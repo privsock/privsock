@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // Engines.

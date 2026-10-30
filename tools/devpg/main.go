@@ -2,8 +2,8 @@
 // data, to develop the database tabs without the PAM proxy:
 //
 //	go run ./tools/devpg                  # listens on 127.0.0.1:55432
-//	PAM_DB_DEV="host=127.0.0.1 port=55432 user=postgres password=postgres dbname=shop" \
-//	  "build/bin/PAM Desktop Manager.app/Contents/MacOS/pam-desktop-manager"
+//	PRIVSOCK_DB_DEV="host=127.0.0.1 port=55432 user=postgres password=postgres dbname=shop" \
+//	  "build/bin/Privilege Socket.app/Contents/MacOS/privsock"
 //
 // The application then opens a database tab on this server directly.
 package main

@@ -20,11 +20,11 @@ import (
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/golang-jwt/jwt/v5"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/pam"
-	"pam-desktop-manager/internal/pg"
-	"pam-desktop-manager/internal/rdpembed"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/pam"
+	"privsock/internal/pg"
+	"privsock/internal/rdpembed"
+	"privsock/internal/store"
 )
 
 // realHome is the user's home before the tests redirect HOME (cache of the
@@ -65,8 +65,8 @@ func testHome(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData"))
-	t.Setenv("PAM_DB_DEV", "")
-	t.Setenv("PAM_DB_DEV_AUTOPILOT", "")
+	t.Setenv("PRIVSOCK_DB_DEV", "")
+	t.Setenv("PRIVSOCK_DB_DEV_AUTOPILOT", "")
 	return home
 }
 
@@ -227,9 +227,9 @@ func stopPG() {
 	}
 }
 
-// devDB sets PAM_DB_DEV to the embedded server (database db).
+// devDB sets PRIVSOCK_DB_DEV to the embedded server (database db).
 func devDB(t *testing.T, db string) {
 	t.Helper()
 	startPG(t)
-	t.Setenv("PAM_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=%s dbname=%s sslmode=disable", pgPort, pgPassword, db))
+	t.Setenv("PRIVSOCK_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=%s dbname=%s sslmode=disable", pgPort, pgPassword, db))
 }

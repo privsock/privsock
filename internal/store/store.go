@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const appDirName = "PAMDesktopManager"
+const appDirName = "privsock"
 
 // Settings holds every user-tunable option of the application.
 type Settings struct {
@@ -113,7 +113,7 @@ func DefaultDropDir() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "PAM Transferts")
+	return filepath.Join(home, "Privsock Transferts")
 }
 
 // DropDir returns the exchange folder.

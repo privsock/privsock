@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Search,
   Settings as SettingsIcon,
-  ShieldCheck,
   SquareTerminal,
   Star,
   Trash2,
@@ -52,6 +51,7 @@ import { useAsk } from './components/Ask';
 import { language, locale, setLanguage, t } from './i18n';
 import { legacyGraphics, resolutionMode } from './rdp/resolution';
 import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './tree';
+import logo from './assets/logo.png';
 
 /** In-page drag of a tab in the tab bar. */
 const TAB_DRAG = 'application/x-pam-tab';
@@ -468,8 +468,8 @@ export default function App() {
       {/* ---------------------------------------------------- ribbon */}
       <header className={`ribbon ${isMac ? 'mac' : ''}`} onDoubleClick={(e) => e.target === e.currentTarget && WindowToggleMaximise()}>
         <div className="ribbon-brand">
-          <div className="brand-mark small"><ShieldCheck size={16} /></div>
-          <span>PAM Desktop Manager</span>
+          <img className="brand-mark small" src={logo} alt="" />
+          <span>Privilege Socket</span>
         </div>
         <div className="ribbon-groups">
           <div className="ribbon-group">

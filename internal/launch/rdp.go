@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/store"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // freerdpNames lists the FreeRDP clients by preference (SDL client first: it

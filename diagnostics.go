@@ -13,12 +13,12 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/launch"
-	"pam-desktop-manager/internal/pg"
-	"pam-desktop-manager/internal/rdpembed"
-	"pam-desktop-manager/internal/sshterm"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/launch"
+	"privsock/internal/pg"
+	"privsock/internal/rdpembed"
+	"privsock/internal/sshterm"
+	"privsock/internal/store"
 )
 
 // Diagnostic logs, enabled on demand (settings → Diagnostic) to investigate a
@@ -85,7 +85,7 @@ func (a *App) CreateDiagnosticReport() (string, error) {
 	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
 		Title:            i18n.T("diagnostics.save_diagnostic_report"),
 		DefaultDirectory: filepath.Join(home, "Downloads"),
-		DefaultFilename:  "pam-desktop-manager-diagnostic-" + time.Now().Format("20060102-150405") + ".zip",
+		DefaultFilename:  "privsock-diagnostic-" + time.Now().Format("20060102-150405") + ".zip",
 		Filters:          []wruntime.FileFilter{{DisplayName: "Zip", Pattern: "*.zip"}},
 	})
 	if err != nil || path == "" {
@@ -108,7 +108,7 @@ func (a *App) writeReport(path string) error {
 
 	st := a.GetState()
 	settings, _ := json.MarshalIndent(a.store.Settings(), "", "  ")
-	info := fmt.Sprintf("PAM Desktop Manager %s\nSystème : %s/%s\nLangue : %s\nFreeRDP : %s%s\nRDP intégré : %v\nDate : %s\n\nParamètres :\n%s\n",
+	info := fmt.Sprintf("Privilege Socket %s\nSystème : %s/%s\nLangue : %s\nFreeRDP : %s%s\nRDP intégré : %v\nDate : %s\n\nParamètres :\n%s\n",
 		Version, runtime.GOOS, runtime.GOARCH, st.Language, st.FreeRDP, st.FreeRDPError, st.RDPEmbedded,
 		time.Now().Format(time.RFC3339), settings)
 	if err := addZip(z, "info.txt", []byte(info)); err != nil {

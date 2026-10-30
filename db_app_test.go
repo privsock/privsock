@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"pam-desktop-manager/internal/pg"
+	"privsock/internal/pg"
 )
 
 // The database bindings run end to end against an embedded PostgreSQL,
-// through the development connection (PAM_DB_DEV, no PAM proxy nor login),
+// through the development connection (PRIVSOCK_DB_DEV, no PAM proxy nor login),
 // in the order the database tab calls them.
 
 const shopFixture = `
@@ -494,18 +494,18 @@ func TestDatabaseBindings(t *testing.T) {
 func TestDatabaseOpenErrors(t *testing.T) {
 	a := newTestApp(t)
 	startPG(t)
-	t.Setenv("PAM_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=wrong dbname=postgres", pgPort))
+	t.Setenv("PRIVSOCK_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=wrong dbname=postgres", pgPort))
 	_, err := a.DBOpen("db", DevDBConnection)
 	if err == nil || !strings.Contains(err.Error(), "password") {
 		t.Fatalf("wrong password: %v", err)
 	}
-	t.Setenv("PAM_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=%s dbname=nosuchdb", pgPort, pgPassword))
+	t.Setenv("PRIVSOCK_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=%s dbname=nosuchdb", pgPort, pgPassword))
 	_, err = a.DBOpen("db", DevDBConnection)
 	wantErr(t, err, "nosuchdb")
 	if _, err := a.DBDatabases("db"); err == nil {
 		t.Fatal("a failed open must leave the tab disconnected")
 	}
-	t.Setenv("PAM_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres", freePort(t)))
+	t.Setenv("PRIVSOCK_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres", freePort(t)))
 	if _, err := a.DBOpen("db", DevDBConnection); err == nil {
 		t.Fatal("connected to a closed port")
 	}

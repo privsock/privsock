@@ -14,7 +14,7 @@ import (
 	commonmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/common"
 	identitymodels "github.com/cyberark/idsec-sdk-golang/pkg/models/common/identity"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // The SDK drives the MFA through terminal prompts (survey), which cannot

@@ -457,7 +457,7 @@ static int srdp_client_stop(rdpContext* context)
 void srdp_global_init(void)
 {
 	// Separate FreeRDP configuration namespace (certificate store...).
-	(void)freerdp_setApplicationDetails("PAMDesktopManager", "PAMDesktopManager", -1);
+	(void)freerdp_setApplicationDetails("privsock", "privsock", -1);
 }
 
 void* srdp_new(uintptr_t handle, int argc, char** argv, int* status)

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 var initOnce sync.Once
@@ -79,7 +79,7 @@ func startEngine(s *Session, args []string) error {
 		C.srdp_global_init()
 	})
 
-	argv := append([]string{"pam-desktop-manager"}, args...)
+	argv := append([]string{"privsock"}, args...)
 	cargs := make([]*C.char, len(argv))
 	for i, a := range argv {
 		cargs[i] = C.CString(a)
@@ -162,7 +162,7 @@ func withParsedArgs(args []string, fn func(ctx unsafe.Pointer)) {
 		configureTrustStore()
 		C.srdp_global_init()
 	})
-	argv := append([]string{"pam-desktop-manager"}, args...)
+	argv := append([]string{"privsock"}, args...)
 	cargs := make([]*C.char, len(argv))
 	for i, a := range argv {
 		cargs[i] = C.CString(a)

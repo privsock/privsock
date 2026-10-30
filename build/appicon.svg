@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Body: charcoal, lighter at the top (macOS lighting). -->
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b3d43"/>
+      <stop offset="0.55" stop-color="#25262b"/>
+      <stop offset="1" stop-color="#16171a"/>
+    </linearGradient>
+    <!-- Soft light from the top left. -->
+    <radialGradient id="glow" cx="0.3" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glyph" gradientUnits="userSpaceOnUse" x1="0" y1="330" x2="0" y2="700">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe3ea"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+    <filter id="glyphShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+
+  <!-- macOS icon grid: 824 px body centered in 1024, with its shadow. -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#body)"/>
+  </g>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+  </g>
+  <!-- Bevel: thin highlight on the top edge, dark line at the bottom. -->
+  <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
+
+  <!-- Prompt ">" and cursor "_" (pssh's mark). -->
+  <g filter="url(#glyphShadow)" fill="none" stroke="url(#glyph)" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="290,345 452,507 290,669" stroke-width="72"/>
+    <line x1="520" y1="672" x2="742" y2="672" stroke-width="58"/>
+  </g>
+
+  <!-- The cursor bounces through the gateway: hop, then up and away. -->
+  <g filter="url(#glyphShadow)" fill="none" stroke="url(#glyph)" stroke-linecap="round" stroke-linejoin="round" stroke-width="30">
+    <path d="M522,590 C548,538 600,532 630,586 C668,520 700,452 748,392"/>
+    <polyline points="690,398 752,388 746,450"/>
+  </g>
+</svg>

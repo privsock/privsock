@@ -18,7 +18,7 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // FS is one side of a transfer.

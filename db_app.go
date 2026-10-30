@@ -7,23 +7,23 @@ import (
 	"strconv"
 	"strings"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/launch"
-	"pam-desktop-manager/internal/pg"
-	"pam-desktop-manager/internal/sshterm"
+	"privsock/internal/i18n"
+	"privsock/internal/launch"
+	"privsock/internal/pg"
+	"privsock/internal/sshterm"
 )
 
 // Database tabs: PostgreSQL through the PAM database proxy (explorer, SQL
 // consoles, data editors, administration) and psql in a terminal (CLI).
 
-// DevDBConnection is the connection of the development mode: PAM_DB_DEV
+// DevDBConnection is the connection of the development mode: PRIVSOCK_DB_DEV
 // holds libpq parameters of a local server (see tools/devpg), opened without
 // the PAM proxy nor login.
 const DevDBConnection = "dev:local"
 
 func devDBParams(db string) (pg.ConnParams, error) {
 	p := pg.ConnParams{Port: 5432, SSLMode: "disable", Database: "postgres"}
-	for _, kv := range strings.Fields(os.Getenv("PAM_DB_DEV")) {
+	for _, kv := range strings.Fields(os.Getenv("PRIVSOCK_DB_DEV")) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
 		case "host":
@@ -49,7 +49,7 @@ func devDBParams(db string) (pg.ConnParams, error) {
 // dbParams resolves the proxy connection of a database target, with a fresh
 // MFA caching token (DPA-DB).
 func (a *App) dbParams(connectionID, db string) (pg.ConnParams, error) {
-	if connectionID == DevDBConnection && os.Getenv("PAM_DB_DEV") != "" {
+	if connectionID == DevDBConnection && os.Getenv("PRIVSOCK_DB_DEV") != "" {
 		return devDBParams(db)
 	}
 	c, err := a.findConnection(connectionID)
@@ -197,7 +197,7 @@ func (a *App) DBPsqlStart(tabID, connectionID, db string, cols, rows int) error 
 	if p.Port == 0 {
 		p.Port = launch.DBProxyPort
 	}
-	conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=pam-desktop-manager",
+	conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
 		p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
 	env := []string{"PGPASSWORD=" + p.Password}
 	if sslmode == "verify-full" {

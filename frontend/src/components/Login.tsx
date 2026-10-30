@@ -14,12 +14,14 @@ import {
   Smartphone,
   User,
   HelpCircle,
+  Database,
   Monitor,
   SquareTerminal,
 } from 'lucide-react';
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import { api, AuthStep, errorMessage, Settings } from '../api';
 import { t } from '../i18n';
+import logo from '../assets/logo.png';
 
 const mechanismIcons: Record<string, typeof Mail> = {
   up: Lock,
@@ -117,27 +119,28 @@ export default function Login({ settings, onLoggedIn, version }: Props) {
     <div className="login-screen">
       <div className="login-drag" />
       <div className="login-hero">
-        <div className="hero-glow" />
         <div className="hero-content">
-          <div className="brand-mark large">
-            <ShieldCheck size={34} />
-          </div>
-          <h1>PAM Desktop Manager</h1>
+          <img className="brand-mark large" src={logo} alt="" />
+          <h1>Privilege Socket</h1>
           <p className="hero-sub">
-            {t('login.rdp_and_ssh_connections')}
+            {t('login.hero_subtitle')}
           </p>
           <ul className="hero-features">
             <li>
               <span className="feat-icon rdp"><Monitor size={16} /></span>
-              {t('login.remote_desktop_via_freerdp')}
+              {t('login.feature_rdp')}
             </li>
             <li>
               <span className="feat-icon ssh"><SquareTerminal size={16} /></span>
-              {t('login.embedded_ssh_terminals_with')}
+              {t('login.feature_ssh_sftp')}
+            </li>
+            <li>
+              <span className="feat-icon pg"><Database size={16} /></span>
+              {t('login.feature_postgresql')}
             </li>
             <li>
               <span className="feat-icon pam"><ShieldCheck size={16} /></span>
-              {t('login.machine_list_synchronised_from')}
+              {t('login.feature_pam')}
             </li>
           </ul>
         </div>

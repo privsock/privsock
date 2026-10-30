@@ -24,7 +24,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // Session states.

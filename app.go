@@ -19,13 +19,13 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"pam-desktop-manager/internal/i18n"
-	"pam-desktop-manager/internal/launch"
-	"pam-desktop-manager/internal/pam"
-	"pam-desktop-manager/internal/pg"
-	"pam-desktop-manager/internal/rdpembed"
-	"pam-desktop-manager/internal/sshterm"
-	"pam-desktop-manager/internal/store"
+	"privsock/internal/i18n"
+	"privsock/internal/launch"
+	"privsock/internal/pam"
+	"privsock/internal/pg"
+	"privsock/internal/rdpembed"
+	"privsock/internal/sshterm"
+	"privsock/internal/store"
 )
 
 var vaultedAccountIDPattern = regexp.MustCompile(`^[0-9]+_[0-9]+$`)
@@ -87,10 +87,10 @@ type AppState struct {
 	OS             string `json:"os"`
 	FreeRDP        string `json:"freerdp"`
 	RDPEmbedded    bool   `json:"rdpEmbedded"`
-	BenchURL       string `json:"benchUrl,omitempty"`       // PAM_RDP_BENCH: synthetic display benchmark
+	BenchURL       string `json:"benchUrl,omitempty"`       // PRIVSOCK_RDP_BENCH: synthetic display benchmark
 	Language       string `json:"language"`                 // language of the UI (resolved)
-	DBDev          bool   `json:"dbDev,omitempty"`          // PAM_DB_DEV: database tab on a local server (development)
-	DBDevAutopilot bool   `json:"dbDevAutopilot,omitempty"` // PAM_DB_DEV_AUTOPILOT: drive it (frontend/src/db/devAutopilot.ts)
+	DBDev          bool   `json:"dbDev,omitempty"`          // PRIVSOCK_DB_DEV: database tab on a local server (development)
+	DBDevAutopilot bool   `json:"dbDevAutopilot,omitempty"` // PRIVSOCK_DB_DEV_AUTOPILOT: drive it (frontend/src/db/devAutopilot.ts)
 	FreeRDPError   string `json:"freerdpError"`
 }
 
@@ -132,8 +132,8 @@ func NewApp(st *store.Store, dataDir string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	if bench := os.Getenv("PAM_RDP_BENCH"); bench != "" {
-		// PAM_RDP_BENCH=1, or the desktop size: PAM_RDP_BENCH=2880x1720 (HiDPI tab).
+	if bench := os.Getenv("PRIVSOCK_RDP_BENCH"); bench != "" {
+		// PRIVSOCK_RDP_BENCH=1, or the desktop size: PRIVSOCK_RDP_BENCH=2880x1720 (HiDPI tab).
 		w, h := 1344, 800
 		fmt.Sscanf(bench, "%dx%d", &w, &h)
 		// ",tiles": updates as 64×64 bitmaps (legacy path, no graphics pipeline).
@@ -199,7 +199,7 @@ func (a *App) currentClient() (*pam.Client, error) {
 
 // GetState returns the session summary.
 func (a *App) GetState() AppState {
-	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL, Language: i18n.Lang(), DBDev: os.Getenv("PAM_DB_DEV") != "", DBDevAutopilot: os.Getenv("PAM_DB_DEV_AUTOPILOT") != ""}
+	st := AppState{Version: Version, OS: runtime.GOOS, RDPEmbedded: rdpembed.Available(), BenchURL: a.benchURL, Language: i18n.Lang(), DBDev: os.Getenv("PRIVSOCK_DB_DEV") != "", DBDevAutopilot: os.Getenv("PRIVSOCK_DB_DEV_AUTOPILOT") != ""}
 	if p, err := launch.FindFreeRDP(a.store.Settings().FreeRDPPath); err == nil {
 		st.FreeRDP = p
 	} else {

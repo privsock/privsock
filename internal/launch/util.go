@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"pam-desktop-manager/internal/i18n"
+	"privsock/internal/i18n"
 )
 
 // Expand replaces {name} placeholders in tpl.
