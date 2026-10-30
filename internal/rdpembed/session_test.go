@@ -89,3 +89,67 @@ func TestDirtyTilesBundle(t *testing.T) {
 		t.Fatal("stale snapshot encoded after resize")
 	}
 }
+
+// paint draws a bundle onto an RGBA image, as the viewer does.
+func paint(t *testing.T, img []byte, w int, bundle []byte) {
+	t.Helper()
+	for _, r := range parseBundle(t, bundle) {
+		for row := 0; row < r.h; row++ {
+			for col := 0; col < r.w; col++ {
+				o := ((r.y+row)*w + r.x + col) * 4
+				if r.kind == msgFill {
+					copy(img[o:o+4], r.payload)
+				} else {
+					copy(img[o:o+4], r.payload[(row*r.w+col)*4:])
+				}
+			}
+		}
+	}
+}
+
+// Large updates are encoded in parallel into a reused buffer: the result must
+// be the exact image, whatever the mix of fills and raw runs, odd sizes
+// included, and a smaller bundle must not keep bytes of a previous larger one.
+func TestParallelEncodeIsExact(t *testing.T) {
+	const w, h = 1001, 523 // partial tiles on the right and bottom edges
+	s := &Session{state: StateConnected, viewers: map[*viewer]struct{}{}}
+	s.desktopSize(w, h)
+	s.texture(0, 0, w, h, 3)
+	s.fill(64, 64, 300, 200, 10, 20, 30) // uniform tiles amid textured ones
+	s.fill(0, 448, w, h-448, 200, 100, 50)
+	v := &viewer{wake: make(chan struct{}, 1)}
+	s.viewers[v] = struct{}{}
+
+	for round, buf := 0, []byte(nil); round < 2; round++ {
+		s.mu.Lock()
+		s.markAllLocked(v)
+		if round == 1 {
+			// Second round: only part of the screen, into the first round's buffer.
+			for i := range v.dirty {
+				v.dirty[i] = i%3 == 0
+			}
+		}
+		snap := s.takeDirtyLocked(v)
+		s.mu.Unlock()
+		buf = s.encodeInto(snap, buf)
+
+		img := make([]byte, w*h*4)
+		if round == 1 {
+			_, _, img = s.rgba()
+			for i := range snap.tiles { // blank the tiles that were not sent
+				if snap.tiles[i] {
+					tx, ty := i%snap.tilesX, i/snap.tilesX
+					for y := ty * tileSize; y < min((ty+1)*tileSize, h); y++ {
+						for x := tx * tileSize; x < min((tx+1)*tileSize, w); x++ {
+							copy(img[(y*w+x)*4:], []byte{0, 0, 0, 0})
+						}
+					}
+				}
+			}
+		}
+		paint(t, img, w, buf)
+		if _, _, want := s.rgba(); !bytes.Equal(img, want) {
+			t.Fatalf("round %d: decoded image differs from the desktop", round)
+		}
+	}
+}

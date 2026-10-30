@@ -194,6 +194,13 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   - H.264 (GFX AVC420/AVC444, optional) is decoded by OpenH264, built statically;
   - the screen is split into 64×64 tiles: only changed tiles are sent, and a single-colour
     tile is sent as a simple fill;
+  - encoding of a bundle (`encodeInto`): the records of each row of tiles are planned, then
+    written at their offset, in parallel over the processors for large updates (≥ 32
+    tiles), into the viewer's reused output buffer, with the BGRA → RGBA conversion two
+    pixels at a time. A full HiDPI frame takes 1.5 ms instead of 15 ms
+    (`go test -bench . ./internal/rdpembed/`). Measured in the display benchmark, full-screen
+    scrolling went from 40–45 to 55–58 frames/s (≈ 1.1 GB/s), with half the latency, and
+    the drawing in the webview takes ≈ 4 ms per full frame: WebGL would gain little;
   - the viewer acknowledges what it has drawn and the engine keeps at most 4 MB in flight:
     under load, intermediate frames are skipped instead of piling up.
 - Files (embedded engine and external client):
