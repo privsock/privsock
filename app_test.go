@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -647,5 +648,49 @@ func TestTargetWithPort(t *testing.T) {
 		if got := targetWithPort(c.addr, c.port, c.def); got != c.want {
 			t.Errorf("targetWithPort(%q, %d, %d) = %q", c.addr, c.port, c.def, got)
 		}
+	}
+}
+
+// The UI learns about token refreshes done by the SDK: the expiry is
+// re-emitted when it changes, once, and cleared on sign-out.
+func TestTokenExpiryEvents(t *testing.T) {
+	a := newTestApp(t)
+	var mu sync.Mutex
+	var got []string
+	a.onEmit = func(name string, data ...interface{}) {
+		if name == "auth:token" {
+			mu.Lock()
+			got = append(got, data[0].(string))
+			mu.Unlock()
+		}
+	}
+	login := func(lifetime int) {
+		client, err := pam.NewClient(&pam.Result{Username: "alice@corp.test", IdentityURL: "https://id.example.test",
+			Token: fakeToken(t), Cookies: []byte("[]"), TokenLifetime: lifetime})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.mu.Lock()
+		a.client = client
+		a.mu.Unlock()
+	}
+
+	last := a.checkToken("") // signed out: nothing to tell
+	login(600)
+	last = a.checkToken(last)
+	first := last
+	last = a.checkToken(last) // unchanged: no event
+	login(7200)               // refreshed token, later expiry
+	last = a.checkToken(last)
+	a.Logout()
+	a.checkToken(last)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 3 || got[0] != first || got[1] == first || got[2] != "" {
+		t.Fatalf("auth:token events = %q", got)
+	}
+	if exp, err := time.Parse(time.RFC3339, got[1]); err != nil || time.Until(exp) < time.Hour {
+		t.Fatalf("refreshed expiry %q (%v)", got[1], err)
 	}
 }

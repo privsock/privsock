@@ -12,6 +12,8 @@ export interface RdpViewHandle {
   ctrlAltDel: () => void;
   typeText: (text: string) => void;
   focus: () => void;
+  /** Asks the server again for the resolution of the view (manual refresh). */
+  refreshSize: () => void;
 }
 
 interface Props {
@@ -87,15 +89,16 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     resolutionRef.current === 'hidpi' || (resolutionRef.current === 'auto' && graphics.current !== 'legacy');
   const pixelRatio = () => (wantHiDPI() ? window.devicePixelRatio || 1 : 1);
 
-  // Asks the server for the resolution of the container (physical pixels in HiDPI).
-  const requestSize = () => {
+  // Asks the server for the resolution of the container (physical pixels in
+  // HiDPI); force: even if the desktop already has that size.
+  const requestSize = (force = false) => {
     const box = container.current;
     if (!box || !active) return;
     const dpr = pixelRatio();
     const w = Math.floor(box.clientWidth * dpr) & ~1;
     const h = Math.floor(box.clientHeight * dpr) & ~1;
     if (w < 200 || h < 200) return;
-    if (w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h, sc: Math.round(dpr * 100) });
+    if (force || w !== remote.current.w || h !== remote.current.h) send({ t: 'resize', w, h, sc: Math.round(dpr * 100) });
   };
   const requestSizeRef = useRef(requestSize);
   requestSizeRef.current = requestSize;
@@ -123,6 +126,10 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     // With the server layout, as typed keys (the gateway drops Unicode events).
     typeText: (text: string) => keys.current.typeText(text),
     focus: () => canvas.current?.focus(),
+    refreshSize: () => {
+      layout();
+      requestSizeRef.current(true);
+    },
   }));
 
   // Stream.

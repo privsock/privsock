@@ -97,6 +97,10 @@ internal/store              Settings and local entries (JSON in the config folde
 frontend/                   React + TypeScript + xterm.js + CodeMirror
 ```
 
+The SDK refreshes the platform token by itself during calls (refresh token): `App.watchToken`
+checks its expiry every 15 s and emits `auth:token` to the UI when it changes (status bar
+"Token valid until…").
+
 The SDK (`github.com/cyberark/idsec-sdk-golang`) handles interactive MFA through terminal
 prompts, which cannot be used in a GUI. `internal/pam/identity.go` therefore replays the
 same authentication dialog as a state machine. The resulting platform token is then injected
@@ -167,6 +171,14 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
     reconnecting, and the next connections to the same target start that way directly;
   - **HiDPI**: always physical pixels;
   - **Logical**: always points (enlarged image, less sharp, fewer pixels).
+  The "Resolution" button of the session bar sends the view's size again
+  (`RdpViewHandle.refreshSize`, even if unchanged); it needs the display control channel
+  (dynamic resolution).
+- Session bar (`RdpToolbar`, tab and detached window): when the window is too narrow, the
+  session options (keyboard mode and server layout, resolution, type clipboard, exchange
+  folder) go into a "…" menu. They stay in the DOM, hidden and `inert`, so that their width
+  is always measured (`useCollapse`); in the full-screen bar, as wide as its content, the
+  room is the window's.
 - Rendering:
   - FreeRDP draws directly into a buffer shared with Go;
   - the end-of-frame callback only passes on the exact list of changed rectangles (about

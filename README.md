@@ -98,7 +98,8 @@ Tabs can be reordered by drag and drop.
 - **Sharpness and smoothness**: on high-density displays (Retina…), the session uses the full
   resolution. When the server has no graphics acceleration, the application switches by
   itself to a lighter resolution to stay smooth. Setting: **Settings → RDP → Embedded
-  session resolution**.
+  session resolution**. The **Resolution** button of the session bar fits the session to the window
+  again if it did not follow a resize.
 - Sound is not available in the embedded session yet. An external RDP client can be used
   instead (Settings → RDP).
 

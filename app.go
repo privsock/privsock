@@ -133,6 +133,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.rdp.SetClipboard(wailsClipboard{ctx})
+	go a.watchToken(ctx)
 	if bench := os.Getenv("PRIVSOCK_RDP_BENCH"); bench != "" {
 		// PRIVSOCK_RDP_BENCH=1, or the desktop size: PRIVSOCK_RDP_BENCH=2880x1720 (HiDPI tab).
 		w, h := 1344, 800
@@ -143,6 +144,44 @@ func (a *App) startup(ctx context.Context) {
 			a.benchURL, _ = a.rdp.URL("bench")
 		}
 	}
+}
+
+// tokenWatchInterval is how often the platform token's expiry is checked.
+const tokenWatchInterval = 15 * time.Second
+
+// watchToken tells the UI when the platform token's expiry changes: the SDK
+// refreshes the token by itself (refresh token) during calls, without the UI
+// knowing it.
+func (a *App) watchToken(ctx context.Context) {
+	tick := time.NewTicker(tokenWatchInterval)
+	defer tick.Stop()
+	var last string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			last = a.checkToken(last)
+		}
+	}
+}
+
+// checkToken emits "auth:token" (expiry in RFC 3339, "" when signed out) if
+// it differs from last, and returns the current value.
+func (a *App) checkToken(last string) string {
+	a.mu.Lock()
+	client := a.client
+	a.mu.Unlock()
+	cur := ""
+	if client != nil {
+		if exp := client.ExpiresAt(); !exp.IsZero() {
+			cur = exp.Format(time.RFC3339)
+		}
+	}
+	if cur != last {
+		a.emit("auth:token", cur)
+	}
+	return cur
 }
 
 // wailsClipboard is the system clipboard, shared with the embedded RDP sessions.

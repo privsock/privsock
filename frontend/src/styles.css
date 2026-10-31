@@ -1730,6 +1730,7 @@ code {
   background: #0d0f13;
 }
 .rdp-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1738,6 +1739,41 @@ code {
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+.rdp-toolbar .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rdp-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+/* Collapsed into the "…" menu: kept out of the flow, invisible, to be measured. */
+.rdp-options.measure {
+  position: absolute;
+  top: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.rdp-more {
+  position: relative;
+  flex-shrink: 0;
+}
+.rdp-options-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.rdp-options-menu .menu-item {
+  white-space: nowrap;
+}
+.rdp-options-menu .menu-item.indent {
+  padding-left: 22px;
 }
 .rdp-title {
   font-weight: 600;
@@ -2186,7 +2222,10 @@ code {
   top: 0;
   left: 50%;
   z-index: 20;
-  width: min(760px, 90%);
+  /* As wide as its buttons (their labels depend on the language and the
+     keyboard mode), within the screen. */
+  width: max-content;
+  max-width: calc(100% - 24px);
   padding-top: 6px; /* hover zone above the bar */
   transform: translate(-50%, calc(-100% + 6px));
   transition: transform 0.18s ease;
@@ -2196,6 +2235,12 @@ code {
   transform: translate(-50%, 0);
 }
 .viewer-hover-bar .rdp-toolbar {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap; /* narrow screen: on two lines rather than overflowing */
+  row-gap: 2px;
+  padding-top: 4px;
+  padding-bottom: 4px;
   border: 1px solid var(--border);
   border-top: none;
   border-radius: 0 0 10px 10px;

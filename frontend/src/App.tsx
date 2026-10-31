@@ -167,6 +167,10 @@ export default function App() {
       api.on('rdp:attached', (id: string) => {
         setTabs((t) => t.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
       }),
+      // Token refreshed by the platform SDK (or signed out): new expiry.
+      api.on('auth:token', (expiresAt: string) => {
+        setState((st) => (st && st.loggedIn ? { ...st, expiresAt } : st));
+      }),
       api.on('rdp:exit', (info: RdpExit) => {
         if (info.exitCode !== 0) {
           toast('error', t('app.rdp_session_ended_code', { name: info.name, code: info.exitCode }), info.output || undefined);
