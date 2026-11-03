@@ -11,6 +11,7 @@ import {
   Loader2,
   Monitor,
   LogOut,
+  UserPlus,
   Pencil,
   Play,
   Plus,
@@ -22,7 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { WindowToggleMaximise } from '../wailsjs/runtime/runtime';
+import { Window } from '@wailsio/runtime';
 import {
   api,
   AppState,
@@ -33,6 +34,7 @@ import {
   RdpExit,
   RdpStateEvent,
   Settings,
+  TenantInfo,
 } from './api';
 import Login from './components/Login';
 import NavTree from './components/NavTree';
@@ -50,7 +52,7 @@ import { useToast } from './components/Toasts';
 import { useAsk } from './components/Ask';
 import { language, locale, setLanguage, t } from './i18n';
 import { legacyGraphics, resolutionMode } from './rdp/resolution';
-import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, TreeNode, View } from './tree';
+import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, tenantRoot, TreeNode, View } from './tree';
 import logo from './assets/logo.png';
 
 /** In-page drag of a tab in the tab bar. */
@@ -65,10 +67,12 @@ interface SessionTab {
   status: string;
   url?: string; // rdp: viewer stream
   detached?: boolean;
+  tenant: string; // PAM tenant the session was opened through (closed with its sign-out)
 }
 
 type Dialog =
   | { kind: 'settings' }
+  | { kind: 'add-tenant' }
   | { kind: 'mfa' }
   | { kind: 'entry'; entry: Entry }
   | { kind: 'info'; conn: Connection }
@@ -112,12 +116,26 @@ export default function App() {
   const autoExpanded = useRef(false);
   const settingsRef = useRef<Settings | null>(null);
   settingsRef.current = settings;
+  // Latest connections and connect(), for the system tray's events.
+  const connectionsRef = useRef<Connection[]>([]);
+  connectionsRef.current = connections;
+  const connectRef = useRef<(c: Connection) => void>(() => {});
+  // Tenant a connection opens through: its own, or the only one signed in.
+  const stateRef = useRef<AppState | null>(null);
+  stateRef.current = state;
+  const tenantOf = (c: Connection) => c.tenant || (stateRef.current?.tenants.length === 1 ? stateRef.current.tenants[0].key : '');
 
   // ------------------------------------------------------------ bootstrap
   useEffect(() => {
     api.settings().then(setSettings);
     api.state().then(setState);
   }, []);
+
+  // The root of each signed-in tenant starts open, like the "PAM" root.
+  const tenantKeys = (state?.tenants || []).map((x) => x.key).join(' ');
+  useEffect(() => {
+    if (tenantKeys) setExpanded((s) => new Set([...s, ...tenantKeys.split(' ').map(tenantRoot)]));
+  }, [tenantKeys]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings?.theme || 'dark';
@@ -167,9 +185,15 @@ export default function App() {
       api.on('rdp:attached', (id: string) => {
         setTabs((t) => t.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
       }),
-      // Token refreshed by the platform SDK (or signed out): new expiry.
-      api.on('auth:token', (expiresAt: string) => {
-        setState((st) => (st && st.loggedIn ? { ...st, expiresAt } : st));
+      // System tray menu: a tab to show, a favorite to open.
+      api.on('tray:activate', (tabId: string) => setActiveTab(tabId)),
+      api.on('tray:connect', (id: string) => {
+        const c = connectionsRef.current.find((x) => x.id === id);
+        if (c) connectRef.current(c);
+      }),
+      // Token refreshed by the platform SDK (or signed out): new expiries.
+      api.on('auth:tenants', (tenants: TenantInfo[]) => {
+        setState((st) => (st && st.loggedIn && tenants.length ? { ...st, tenants, expiresAt: tenants[0].expiresAt } : st));
       }),
       api.on('rdp:exit', (info: RdpExit) => {
         if (info.exitCode !== 0) {
@@ -180,6 +204,22 @@ export default function App() {
     return () => offs.forEach((off) => off());
   }, [loadSessions, toast]);
 
+  // System tray menu: the open tabs, then the favorites (at most 15).
+  const trayKey = JSON.stringify([tabs.map((x) => [x.tabId, x.title]), connections.filter((c) => c.favorite).map((c) => [c.id, c.name])]);
+  useEffect(() => {
+    if (!state?.loggedIn) return void api.setTray({ sessions: [], favorites: [] }).catch(() => {});
+    api
+      .setTray({
+        sessions: tabs.map((x) => ({ id: x.tabId, label: x.title })),
+        favorites: connections
+          .filter((c) => c.favorite)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .slice(0, 15)
+          .map((c) => ({ id: c.id, label: c.name })),
+      })
+      .catch(() => {});
+  }, [trayKey, state?.loggedIn]);
+
   useEffect(() => {
     if (state?.loggedIn) {
       loadConnections(true);
@@ -188,8 +228,23 @@ export default function App() {
   }, [state?.loggedIn]);
 
   const onLoggedIn = async () => {
+    const already = state?.loggedIn;
     setState(await api.state());
     toast('success', t('app.connected_to_pam'), t('app.synchronising_machines'));
+    // Another tenant: its machines join the tree.
+    if (already) {
+      setDialog(null);
+      loadConnections(true);
+    }
+  };
+
+  // Signs out of one tenant: its tabs are closed, its machines leave the tree.
+  const logoutTenant = async (key: string) => {
+    if (!state || state.tenants.length <= 1) return logout();
+    tabs.filter((x) => x.tenant === key).forEach((x) => closeTab(x.tabId));
+    await api.logoutTenant(key);
+    setState(await api.state());
+    await loadConnections(false);
   };
 
   const logout = async () => {
@@ -238,12 +293,12 @@ export default function App() {
         if (r.action === 'ssh-embedded' || r.action === 'rdp-embedded') {
           const tab: SessionTab = {
             kind: r.action === 'rdp-embedded' ? 'rdp' : 'ssh',
-            tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting', url: r.url,
+            tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting', url: r.url, tenant: tenantOf(c),
           };
           setTabs((t) => [...(replaceTab ? t.filter((x) => x.tabId !== replaceTab) : t), tab]);
           setActiveTab(r.sessionId);
         } else if (r.action === 'db') {
-          setTabs((t) => [...t, { kind: 'db', tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting' }]);
+          setTabs((t) => [...t, { kind: 'db', tabId: r.sessionId, connectionId: c.id, title: c.name, status: 'connecting', tenant: tenantOf(c) }]);
           setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
           toast('success', t('app.rdp_session', { name: c.name }), t('app.freerdp_starts_with_pam'));
@@ -264,12 +319,13 @@ export default function App() {
     },
     [toast],
   );
+  connectRef.current = connect;
 
   // File transfer tab (SFTP through the gateway) for an SSH connection.
   const openSftp = (c: Connection) => {
     if (c.protocol !== 'ssh') return;
     const tabId = `sftp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    setTabs((t) => [...t, { kind: 'sftp', tabId, connectionId: c.id, title: c.name, status: 'connecting' }]);
+    setTabs((t) => [...t, { kind: 'sftp', tabId, connectionId: c.id, title: c.name, status: 'connecting', tenant: tenantOf(c) }]);
     setActiveTab(tabId);
   };
 
@@ -284,7 +340,7 @@ export default function App() {
       kind: 'entry',
       entry: {
         id: c.id, name: c.name, folder: c.folder, protocol: c.protocol, address: c.address, port: c.port,
-        targetUser: c.targetUser, domain: c.domain, networkName: c.networkName, description: c.description,
+        targetUser: c.targetUser, domain: c.domain, networkName: c.networkName, description: c.description, tenant: c.tenant,
       },
     });
   };
@@ -300,7 +356,9 @@ export default function App() {
   // psql (CLI) on a database of a PostgreSQL target, in a terminal tab.
   const openPsql = (connectionId: string, db: string, name: string) => {
     const tabId = `psql-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    setTabs((t) => [...t, { kind: 'psql', tabId, connectionId, title: `${name} — psql (${db})`, status: 'connecting', db }]);
+    const c = connections.find((x) => x.id === connectionId);
+    const tenant = c ? tenantOf(c) : '';
+    setTabs((t) => [...t, { kind: 'psql', tabId, connectionId, title: `${name} — psql (${db})`, status: 'connecting', db, tenant }]);
     setActiveTab(tabId);
   };
 
@@ -465,12 +523,29 @@ export default function App() {
   const isMac = state.os === 'darwin';
   // Computed here: `t` is shadowed by the tab variable in the tab lists below.
   const activeCount = tabs.filter((x) => x.status === 'connected').length + sessions.length;
-  const expires = state.expiresAt ? new Date(state.expiresAt) : null;
+
+  // Menu of the signed-in tenants: sign out of one, add one.
+  const openTenantsMenu = (e: ReactMouseEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setMenu({
+      x: r.left,
+      y: r.bottom + 4,
+      items: [
+        ...state.tenants.map((x) => ({
+          label: t('app.sign_out_of_tenant', { tenant: `${x.subdomain || x.key}.${x.platformDomain}` }),
+          icon: <LogOut size={14} />,
+          onClick: () => logoutTenant(x.key),
+        })),
+        { label: '', separator: true },
+        { label: t('app.add_tenant'), icon: <UserPlus size={14} />, onClick: () => setDialog({ kind: 'add-tenant' }) },
+      ],
+    });
+  };
 
   return (
     <div className="app">
       {/* ---------------------------------------------------- ribbon */}
-      <header className={`ribbon ${isMac ? 'mac' : ''}`} onDoubleClick={(e) => e.target === e.currentTarget && WindowToggleMaximise()}>
+      <header className={`ribbon ${isMac ? 'mac' : ''}`} onDoubleClick={(e) => e.target === e.currentTarget && Window.ToggleMaximise()}>
         <div className="ribbon-brand">
           <img className="brand-mark small" src={logo} alt="" />
           <span>Privilege Socket</span>
@@ -497,10 +572,18 @@ export default function App() {
         </div>
         <div className="ribbon-user">
           <div className="avatar">{(state.username[0] || '?').toUpperCase()}</div>
-          <div className="user-text">
-            <span className="user-name">{state.username}</span>
-            <span className="user-tenant">{state.subdomain}.{state.platformDomain}</span>
-          </div>
+          {state.tenants.length > 1 ? (
+            <button className="user-text tenants-btn" title={t('app.pam_tenants')} onClick={(e) => openTenantsMenu(e)}>
+              <span className="user-name">{t('app.n_tenants', { n: state.tenants.length })}</span>
+              <span className="user-tenant">{state.tenants.map((x) => x.subdomain || x.key).join(' · ')}</span>
+            </button>
+          ) : (
+            <div className="user-text">
+              <span className="user-name">{state.username}</span>
+              <span className="user-tenant">{state.subdomain}.{state.platformDomain}</span>
+            </div>
+          )}
+          <button className="icon-btn" title={t('app.add_tenant')} onClick={() => setDialog({ kind: 'add-tenant' })}><UserPlus size={17} /></button>
           <button className="icon-btn" title={t('app.sign_out')} onClick={logout}><LogOut size={17} /></button>
         </div>
       </header>
@@ -686,7 +769,7 @@ export default function App() {
 
       {/* ---------------------------------------------------- status bar */}
       <footer className="statusbar">
-        <span className="status-item ok"><span className="dot" /> {t('app.connected', { tenant: state.subdomain })}</span>
+        <span className="status-item ok"><span className="dot" /> {t('app.connected', { tenant: state.tenants.map((x) => x.subdomain || x.key).join(', ') })}</span>
         <span className="status-item">{t('common.entries', { n: connections.length })}</span>
         <span className="status-item">{t('app.active_session_s', { n: activeCount })}</span>
         <span className="spacer" />
@@ -696,7 +779,15 @@ export default function App() {
             {state.freerdp ? t('app.freerdp', { name: state.freerdp.split(/[\\/]/).pop() || '' }) : t('app.freerdp_not_found')}
           </span>
         )}
-        {expires && <span className="status-item">{t("app.token_valid_until", { time: expires.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}</span>}
+        {state.tenants.map((x) => {
+          if (!x.expiresAt) return null;
+          const time = new Date(x.expiresAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+          return (
+            <span key={x.key} className="status-item">
+              {state.tenants.length > 1 ? t('app.tenant_token_valid_until', { tenant: x.subdomain || x.key, time }) : t('app.token_valid_until', { time })}
+            </span>
+          );
+        })}
         <span className="status-item muted" title={t('app.version_git_commit')}>{state.version}</span>
       </footer>
 
@@ -716,11 +807,13 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.kind === 'mfa' && <MfaPasswordDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'mfa' && <MfaPasswordDialog tenants={state.tenants} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'add-tenant' && <Login settings={settings} onLoggedIn={onLoggedIn} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'info' && <ConnectionInfoDialog conn={dialog.conn} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'entry' && (
         <EntryDialog
           entry={dialog.entry}
+          tenants={state.tenants}
           folders={localFolders}
           onClose={() => setDialog(null)}
           onSaved={async (e) => {

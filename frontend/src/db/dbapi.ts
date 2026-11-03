@@ -1,5 +1,5 @@
 // Typed facade over the database bindings (db_app.go, internal/pg/types.go).
-import * as Go from '../../wailsjs/go/main/App';
+import * as Go from '../../bindings/privsock/app';
 
 const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
 

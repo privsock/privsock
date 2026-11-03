@@ -7,7 +7,6 @@ package main
 // runtime context, emit is a no-op.
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"os"
@@ -83,7 +82,7 @@ func openApp(t *testing.T) *App {
 	}
 	a := NewApp(st, dir)
 	t.Cleanup(func() {
-		a.shutdown(context.Background())
+		a.shutdown()
 		// Global state shared by every App of the process.
 		pg.Trace = nil
 		_ = rdpembed.SetTrace("")
@@ -109,11 +108,14 @@ func newTestApp(t *testing.T) *App {
 
 // fakeToken is an unsigned-for-real platform token with the claims the
 // application reads.
-func fakeToken(t *testing.T) string {
+func fakeToken(t *testing.T) string { return fakeTenantToken(t, "acme") }
+
+// fakeTenantToken is fakeToken for another tenant (subdomain).
+func fakeTenantToken(t *testing.T, subdomain string) string {
 	t.Helper()
 	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"unique_name":     "alice@corp.test",
-		"subdomain":       "acme",
+		"subdomain":       subdomain,
 		"platform_domain": "example.test",
 		"tenant_id":       "T1",
 	}).SignedString([]byte("test-signing-key"))
@@ -135,9 +137,7 @@ func fakeLogin(t *testing.T, a *App) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.mu.Lock()
-	a.client = client
-	a.mu.Unlock()
+	a.addTenant(client)
 	return tok
 }
 

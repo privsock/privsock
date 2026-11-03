@@ -97,7 +97,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 	if err != nil {
 		return SFTPInfo{}, err
 	}
-	client, err := a.currentClient()
+	client, err := a.clientFor(c)
 	if err != nil {
 		return SFTPInfo{}, err
 	}

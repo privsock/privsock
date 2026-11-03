@@ -1,13 +1,12 @@
 package main
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"os"
 	"reflect"
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -330,9 +329,9 @@ func TestConnectRequiresPAMSession(t *testing.T) {
 	_, err = a.DBOpen("tab", ids[1])
 	wantErr(t, err, "protocole non supporté : ssh")
 	wantErr(t, a.DBPsqlStart("tab", ids[2], "", 80, 24), "vous n'êtes pas connecté au PAM")
-	_, err = a.GetMFAPassword()
+	_, err = a.GetMFAPassword("")
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
-	_, err = a.SaveMFASSHKey()
+	_, err = a.SaveMFASSHKey("")
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
 
 	// Unknown connections are reported before the session.
@@ -490,14 +489,12 @@ func TestPortalAssetsMergedWithLocalEntries(t *testing.T) {
 	fakeLogin(t, a)
 	// Assets already fetched from the portal (ListConnections does not call
 	// the platform again without refresh).
-	a.mu.Lock()
-	a.assets = []pam.Asset{
-		{ID: "12_34", Name: "WIN-VAULT", Protocol: "rdp", Address: "10.1.1.1", TargetUser: "adm", Domain: "corp.test", AccessMethod: "vaulted", PlatformID: "WinDomain"},
-		{ID: "zsp-1", Name: "lin-zsp", Protocol: "ssh", Address: "10.1.1.2", AccessMethod: "zsp", Favorite: true},
-	}
-	a.mu.Unlock()
+	setAssets(a, "acme",
+		pam.Asset{ID: "12_34", Name: "WIN-VAULT", Protocol: "rdp", Address: "10.1.1.1", TargetUser: "adm", Domain: "corp.test", AccessMethod: "vaulted", PlatformID: "WinDomain"},
+		pam.Asset{ID: "zsp-1", Name: "lin-zsp", Protocol: "ssh", Address: "10.1.1.2", AccessMethod: "zsp", Favorite: true},
+	)
 	local, _ := a.SaveEntry(store.Entry{Protocol: "ssh", Address: "10.1.1.3"})
-	if _, err := a.ToggleFavorite("12_34"); err != nil {
+	if _, err := a.ToggleFavorite("pam:acme:12_34"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -508,10 +505,10 @@ func TestPortalAssetsMergedWithLocalEntries(t *testing.T) {
 	if len(list) != 3 {
 		t.Fatalf("got %d connections", len(list))
 	}
-	if list[0].ID != "12_34" || list[0].Source != "pam" || !list[0].Favorite || list[0].PlatformID != "WinDomain" {
+	if list[0].ID != "pam:acme:12_34" || list[0].Source != "pam" || list[0].Tenant != "acme" || !list[0].Favorite || list[0].PlatformID != "WinDomain" {
 		t.Fatalf("vaulted asset %+v", list[0])
 	}
-	if list[1].ID != "zsp-1" || !list[1].Favorite {
+	if list[1].ID != "pam:acme:zsp-1" || !list[1].Favorite {
 		t.Fatalf("portal favorite lost: %+v", list[1])
 	}
 	if list[2].ID != local.ID || list[2].Source != "local" {
@@ -519,14 +516,14 @@ func TestPortalAssetsMergedWithLocalEntries(t *testing.T) {
 	}
 
 	// The vaulted account ID goes into the RDP connection string.
-	info, err := a.GetConnectionInfo("12_34")
+	info, err := a.GetConnectionInfo("pam:acme:12_34")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "secureaccess /i alice@corp.test /s acme /a 10.1.1.1 /u adm /d corp.test /v 12_34 /m"; info.Username != want {
 		t.Fatalf("vaulted user %q, want %q", info.Username, want)
 	}
-	res, err := a.Connect("zsp-1", 0, 0, 100)
+	res, err := a.Connect("pam:acme:zsp-1", 0, 0, 100)
 	if err != nil || res.Action != "ssh-embedded" {
 		t.Fatalf("connect asset: %+v %v", res, err)
 	}
@@ -537,8 +534,107 @@ func TestPortalAssetsMergedWithLocalEntries(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != local.ID {
 		t.Fatalf("after logout: %+v %v", list, err)
 	}
-	_, err = a.GetConnectionInfo("12_34")
+	_, err = a.GetConnectionInfo("pam:acme:12_34")
 	wantErr(t, err, "connexion introuvable")
+}
+
+// setAssets installs the portal machines of a signed-in tenant, as if fetched.
+func setAssets(a *App, key string, assets ...pam.Asset) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, t := range a.tenants {
+		if t.key == key {
+			t.assets = assets
+		}
+	}
+}
+
+// loginTenant signs in to another tenant (subdomain), as the authentication flow would.
+func loginTenant(t *testing.T, a *App, subdomain string) {
+	t.Helper()
+	client, err := pam.NewClient(&pam.Result{Username: "alice@corp.test", IdentityURL: "https://id.example.test",
+		Token: fakeTenantToken(t, subdomain), Cookies: []byte("[]")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.addTenant(client)
+}
+
+// Several tenants at once: each portal's machines, connected through their own
+// tenant; local entries through the chosen one; per-tenant sign-out.
+func TestMultiTenant(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	loginTenant(t, a, "globex")
+	loginTenant(t, a, "acme") // signing in again replaces the session, no duplicate
+	// The same asset ID on both portals: two distinct connections.
+	setAssets(a, "acme", pam.Asset{ID: "a1", Name: "srv-acme", Protocol: "ssh", Address: "10.0.0.1"})
+	setAssets(a, "globex", pam.Asset{ID: "a1", Name: "srv-globex", Protocol: "ssh", Address: "10.9.0.1"})
+
+	st := a.GetState()
+	if !st.LoggedIn || len(st.Tenants) != 2 || st.Tenants[0].Key != "acme" || st.Tenants[1].Key != "globex" || st.Tenants[1].Subdomain != "globex" {
+		t.Fatalf("tenants %+v", st.Tenants)
+	}
+
+	list, err := a.ListConnections(false)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("connections %+v %v", list, err)
+	}
+	if list[0].ID != "pam:acme:a1" || list[1].ID != "pam:globex:a1" || list[1].Tenant != "globex" {
+		t.Fatalf("connections %+v", list)
+	}
+	info, err := a.GetConnectionInfo("pam:globex:a1")
+	if err != nil || !strings.Contains(info.Username, "#globex@") || !strings.Contains(info.Host, "globex.ssh.") {
+		t.Fatalf("globex connection string %+v %v", info, err)
+	}
+
+	// Local entries: through their tenant; without one, ambiguous.
+	free, _ := a.SaveEntry(store.Entry{Protocol: "ssh", Address: "10.5.5.5"})
+	_, err = a.GetConnectionInfo(free.ID)
+	wantErr(t, err, i18n.T("app.choose_tenant"))
+	pinned, _ := a.SaveEntry(store.Entry{Protocol: "ssh", Address: "10.5.5.6", Tenant: "globex"})
+	if info, err := a.GetConnectionInfo(pinned.ID); err != nil || !strings.Contains(info.Username, "#globex@") {
+		t.Fatalf("local entry through globex %+v %v", info, err)
+	}
+	_, err = a.GetMFAPassword("")
+	wantErr(t, err, i18n.T("app.choose_tenant"))
+
+	// Signing out of one tenant keeps the other.
+	a.LogoutTenant("globex")
+	st = a.GetState()
+	if len(st.Tenants) != 1 || st.Tenants[0].Key != "acme" {
+		t.Fatalf("after globex sign-out %+v", st.Tenants)
+	}
+	_, err = a.GetConnectionInfo(pinned.ID)
+	wantErr(t, err, "globex")
+	if info, err := a.GetConnectionInfo(free.ID); err != nil || !strings.Contains(info.Username, "#acme@") {
+		t.Fatalf("local entry through the only tenant %+v %v", info, err)
+	}
+	a.LogoutTenant("acme")
+	if a.GetState().LoggedIn {
+		t.Fatal("still signed in after the last tenant")
+	}
+}
+
+// Favorites and recents saved before tenants (asset ID alone) still apply.
+func TestLegacyFavorites(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	setAssets(a, "acme", pam.Asset{ID: "old-1", Name: "srv", Protocol: "ssh", Address: "10.0.0.1"})
+	if _, err := a.store.ToggleFavorite("old-1"); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.store.Touch("old-1")
+	list, _ := a.ListConnections(false)
+	if len(list) != 1 || !list[0].Favorite || list[0].LastUsed == "" {
+		t.Fatalf("legacy favorite / recent lost: %+v", list)
+	}
+	if fav, err := a.ToggleFavorite(list[0].ID); err != nil || fav {
+		t.Fatalf("unfavorite: %v %v", fav, err)
+	}
+	if list, _ = a.ListConnections(false); list[0].Favorite {
+		t.Fatal("legacy favorite not removed")
+	}
 }
 
 // ---------------------------------------------------------------- version / viewer / helpers
@@ -572,31 +668,99 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-func TestViewerFromEnv(t *testing.T) {
-	enc := func(v any) string {
-		raw, _ := json.Marshal(v)
-		return base64.StdEncoding.EncodeToString(raw)
+// fakeShell is the user interface of the tests: it records what the App asks.
+type fakeShell struct {
+	mu      sync.Mutex
+	events  []string
+	viewers map[string]func() // open detached windows and their close callbacks
+	tray    TrayState
+}
+
+func (f *fakeShell) Emit(name string, args []any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw, _ := json.Marshal(args)
+	f.events = append(f.events, name+" "+string(raw))
+}
+func (f *fakeShell) OpenFile(string) (string, error)      { return "", nil }
+func (f *fakeShell) OpenDirectory(string) (string, error) { return "", nil }
+func (f *fakeShell) SaveFile(saveOptions) (string, error) { return "", nil }
+func (f *fakeShell) OpenURL(string)                       {}
+func (f *fakeShell) ClipboardText() (string, error)       { return "", nil }
+func (f *fakeShell) SetClipboardText(string) error        { return nil }
+func (f *fakeShell) OpenViewer(info ViewerInfo, onClosed func()) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.viewers[info.SessionID] = onClosed
+	return nil
+}
+func (f *fakeShell) CloseViewer(id string) {
+	f.mu.Lock()
+	onClosed := f.viewers[id]
+	delete(f.viewers, id)
+	f.mu.Unlock()
+	if onClosed != nil {
+		onClosed() // as the window's closing event
 	}
-	t.Setenv(viewerEnv, "")
-	if v, detached := viewerFromEnv(); detached || v.Info() != (ViewerInfo{}) {
-		t.Fatal("detached without environment")
+}
+func (f *fakeShell) SetTray(state TrayState) {
+	f.mu.Lock()
+	f.tray = state
+	f.mu.Unlock()
+}
+
+// A detached window shows the session of its URL (?viewer=<id>); closing it
+// (or re-attaching) tells the interface, which shows the session in its tab again.
+func TestDetachedViewer(t *testing.T) {
+	a := newTestApp(t)
+	ui := &fakeShell{viewers: map[string]func(){}}
+	a.start(ui)
+	if _, err := a.rdp.StartSynthetic("rdp-1", 640, 400, false, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	url, _ := a.rdp.URL("rdp-1")
+
+	if err := a.RDPDetach("rdp-1", "Win", 1280, 800); err != nil {
+		t.Fatal(err)
+	}
+	info, err := a.ViewerInfo("rdp-1")
+	if want := (ViewerInfo{SessionID: "rdp-1", URL: url, Title: "Win", Width: 1280, Height: 800}); err != nil || info != want {
+		t.Fatalf("viewer info %+v %v, want %+v", info, err, want)
+	}
+	if _, err := a.ViewerInfo("other"); err == nil {
+		t.Fatal("info of a session that is not detached")
+	}
+	if err := a.RDPDetach("nope", "x", 0, 0); err == nil {
+		t.Fatal("detached an unknown session")
 	}
 
-	want := ViewerInfo{SessionID: "rdp-1", URL: "ws://127.0.0.1:1234/s?t=x", Title: "Win", Width: 1280, Height: 800}
-	t.Setenv(viewerEnv, enc(want))
-	v, detached := viewerFromEnv()
-	if !detached || v.Info() != want {
-		t.Fatalf("got %+v %v", v.Info(), detached)
+	a.RDPAttach("rdp-1")
+	if _, err := a.ViewerInfo("rdp-1"); err == nil {
+		t.Fatal("viewer info kept after re-attaching")
 	}
-	if _, set := os.LookupEnv(viewerEnv); set {
-		t.Fatal("the viewer token must be removed from the environment")
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	if len(ui.viewers) != 0 || !slices.Contains(ui.events, `rdp:attached ["rdp-1"]`) {
+		t.Fatalf("viewers %v, events %v", ui.viewers, ui.events)
 	}
+}
 
-	for _, bad := range []string{"%%%", base64.StdEncoding.EncodeToString([]byte("{")), enc(ViewerInfo{SessionID: "x"})} {
-		t.Setenv(viewerEnv, bad)
-		if v, detached := viewerFromEnv(); detached || v.Info() != (ViewerInfo{}) {
-			t.Fatalf("invalid %q accepted", bad)
-		}
+// Events reach the interface with their arguments as one array, and the tray
+// menu is what the interface sent.
+func TestShellEventsAndTray(t *testing.T) {
+	a := newTestApp(t)
+	ui := &fakeShell{viewers: map[string]func(){}}
+	a.start(ui)
+	a.emit("ssh:closed", "tab-1", "bye")
+	a.emit("sessions:changed")
+	a.SetTray(TrayState{Sessions: []TrayItem{{ID: "tab-1", Label: "srv"}}})
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	if !slices.Equal(ui.events, []string{`ssh:closed ["tab-1","bye"]`, `sessions:changed null`}) {
+		t.Fatalf("events %v", ui.events)
+	}
+	if len(ui.tray.Sessions) != 1 || ui.tray.Sessions[0].Label != "srv" {
+		t.Fatalf("tray %+v", ui.tray)
 	}
 }
 
@@ -651,16 +815,16 @@ func TestTargetWithPort(t *testing.T) {
 	}
 }
 
-// The UI learns about token refreshes done by the SDK: the expiry is
-// re-emitted when it changes, once, and cleared on sign-out.
+// The UI learns about token refreshes done by the SDK: the tenants are
+// re-emitted when an expiry changes, once, and cleared on sign-out.
 func TestTokenExpiryEvents(t *testing.T) {
 	a := newTestApp(t)
 	var mu sync.Mutex
-	var got []string
+	var got [][]TenantInfo
 	a.onEmit = func(name string, data ...interface{}) {
-		if name == "auth:token" {
+		if name == "auth:tenants" {
 			mu.Lock()
-			got = append(got, data[0].(string))
+			got = append(got, data[0].([]TenantInfo))
 			mu.Unlock()
 		}
 	}
@@ -670,15 +834,12 @@ func TestTokenExpiryEvents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.mu.Lock()
-		a.client = client
-		a.mu.Unlock()
+		a.addTenant(client)
 	}
 
 	last := a.checkToken("") // signed out: nothing to tell
 	login(600)
 	last = a.checkToken(last)
-	first := last
 	last = a.checkToken(last) // unchanged: no event
 	login(7200)               // refreshed token, later expiry
 	last = a.checkToken(last)
@@ -687,10 +848,10 @@ func TestTokenExpiryEvents(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 3 || got[0] != first || got[1] == first || got[2] != "" {
-		t.Fatalf("auth:token events = %q", got)
+	if len(got) != 3 || len(got[0]) != 1 || len(got[1]) != 1 || len(got[2]) != 0 || got[0][0].ExpiresAt == got[1][0].ExpiresAt {
+		t.Fatalf("auth:tenants events = %+v", got)
 	}
-	if exp, err := time.Parse(time.RFC3339, got[1]); err != nil || time.Until(exp) < time.Hour {
-		t.Fatalf("refreshed expiry %q (%v)", got[1], err)
+	if exp, err := time.Parse(time.RFC3339, got[1][0].ExpiresAt); err != nil || time.Until(exp) < time.Hour {
+		t.Fatalf("refreshed expiry %q (%v)", got[1][0].ExpiresAt, err)
 	}
 }

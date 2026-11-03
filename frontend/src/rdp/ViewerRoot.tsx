@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { WindowFullscreen, WindowIsFullscreen, WindowUnfullscreen } from '../../wailsjs/runtime/runtime';
+import { Window } from '@wailsio/runtime';
 import type { Settings, ViewerInfo } from '../api';
 import { api } from '../api';
 import { t } from '../i18n';
@@ -9,7 +9,7 @@ import type { KeyboardMode } from './keyboard';
 import { resolutionMode } from './resolution';
 import { RdpToolbar, useDropToSession, useServerLayout } from './RdpTab';
 
-/** Root of a detached RDP window (second process of the application). */
+/** Root of a detached RDP window (a window of the application on the same session). */
 export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: boolean }) {
   const view = useRef<RdpViewHandle | null>(null);
   const [status, setStatus] = useState('connecting');
@@ -33,15 +33,15 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
   }, [settings?.theme]);
 
   const toggleFullscreen = useCallback(async () => {
-    if (await WindowIsFullscreen()) WindowUnfullscreen();
-    else WindowFullscreen();
+    if (await Window.IsFullscreen()) Window.UnFullscreen();
+    else Window.Fullscreen();
     view.current?.focus();
   }, []);
 
   // The window can also leave full screen by itself (macOS green button,
   // Mission Control…): follow its real state.
   useEffect(() => {
-    const sync = () => WindowIsFullscreen().then(setFullscreen).catch(() => {});
+    const sync = () => Window.IsFullscreen().then(setFullscreen).catch(() => {});
     window.addEventListener('resize', sync);
     sync();
     return () => window.removeEventListener('resize', sync);

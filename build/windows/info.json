@@ -1,15 +1,15 @@
 {
 	"fixed": {
-		"file_version": "{{.Info.ProductVersion}}"
+		"file_version": "@VERSION@"
 	},
 	"info": {
 		"0000": {
-			"ProductVersion": "{{.Info.ProductVersion}}",
-			"CompanyName": "{{.Info.CompanyName}}",
-			"FileDescription": "{{.Info.ProductName}}",
-			"LegalCopyright": "{{.Info.Copyright}}",
-			"ProductName": "{{.Info.ProductName}}",
-			"Comments": "{{.Info.Comments}}"
+			"ProductVersion": "@VERSION@",
+			"CompanyName": "Jérôme Coste (Kalybus)",
+			"FileDescription": "Privilege Socket",
+			"LegalCopyright": "Copyright © 2026 Jérôme Coste (Kalybus) — GPL-3.0-or-later",
+			"ProductName": "Privilege Socket",
+			"Comments": "RDP, SSH, SFTP and PostgreSQL through the PAM gateway"
 		}
 	}
 }

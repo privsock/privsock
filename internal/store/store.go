@@ -73,6 +73,8 @@ type Settings struct {
 	Language string `json:"language"` // "" = system language, or "fr", "en", "de", "es", "it"
 	Theme    string `json:"theme"`    // "dark" or "light"
 	GroupBy  string `json:"groupBy"`  // "domain", "platform", "access", "network", "none"
+	// Closing the main window keeps the application in the system tray.
+	CloseToTray bool `json:"closeToTray"`
 }
 
 // Resolution returns the resolution mode of embedded sessions.
@@ -138,6 +140,7 @@ type Entry struct {
 	Domain      string `json:"domain"`
 	NetworkName string `json:"networkName"`
 	Description string `json:"description"`
+	Tenant      string `json:"tenant,omitempty"` // PAM tenant to connect through ("": the only one signed in)
 }
 
 // Data is the on-disk document.
@@ -179,6 +182,7 @@ func DefaultSettings() Settings {
 		TerminalFont:         "Menlo, Consolas, 'DejaVu Sans Mono', monospace",
 		Theme:                "dark",
 		GroupBy:              "domain",
+		CloseToTray:          true,
 	}
 }
 

@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Check, Copy, Database as DatabaseIcon, Eye, EyeOff, FileArchive, FolderOpen, FolderPlus, FolderSearch, Loader2, Monitor, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
-import { api, Connection, ConnectionInfo, Entry, errorMessage, Settings } from '../api';
+import { api, Connection, ConnectionInfo, Entry, errorMessage, Settings, TenantInfo } from '../api';
 import { useToast } from './Toasts';
 import { defaultPort } from './icons';
 import { LANGUAGES, t } from '../i18n';
@@ -63,7 +63,8 @@ function CopyField({ label, value, secret }: { label: string; value: string; sec
 
 // ------------------------------------------------------------------ MFA caching password
 
-export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
+export function MfaPasswordDialog({ tenants, onClose }: { tenants: TenantInfo[]; onClose: () => void }) {
+  const [tenant, setTenant] = useState(tenants[0]?.key || '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -73,7 +74,7 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError('');
     try {
-      setPassword(await api.mfaPassword());
+      setPassword(await api.mfaPassword(tenant));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -81,12 +82,13 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
     }
   };
   useEffect(() => {
+    setPassword('');
     load();
-  }, []);
+  }, [tenant]);
 
   const saveKey = async () => {
     try {
-      const path = await api.saveMfaKey();
+      const path = await api.saveMfaKey(tenant);
       if (path) toast('success', t('dialogs.ssh_key_saved'), path);
     } catch (e) {
       toast('error', t('dialogs.mfa_caching_ssh_key'), errorMessage(e));
@@ -111,6 +113,14 @@ export function MfaPasswordDialog({ onClose }: { onClose: () => void }) {
       <p className="muted">
         {t("dialogs.rdp_password_generated_by")}
       </p>
+      {tenants.length > 1 && (
+        <label className="field">
+          <span>{t('dialogs.pam_tenant')}</span>
+          <select value={tenant} onChange={(e) => setTenant(e.target.value)}>
+            {tenants.map((x) => <option key={x.key} value={x.key}>{tenantLabel(x)}</option>)}
+          </select>
+        </label>
+      )}
       {busy && !password && <div className="center-pad"><Loader2 className="spin" /></div>}
       {password && <CopyField label={t('dialogs.mfa_caching_password_dpa')} value={password} secret />}
       {error && <div className="alert error">{error}</div>}
@@ -159,7 +169,10 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
 
 // ------------------------------------------------------------------ local entry editor
 
-export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry; folders: string[]; onClose: () => void; onSaved: (e: Entry) => void }) {
+/** Tenant as shown to the user: its full domain. */
+export const tenantLabel = (x: TenantInfo) => (x.platformDomain ? `${x.subdomain || x.key}.${x.platformDomain}` : x.subdomain || x.key);
+
+export function EntryDialog({ entry, folders, tenants, onClose, onSaved }: { entry: Entry; folders: string[]; tenants: TenantInfo[]; onClose: () => void; onSaved: (e: Entry) => void }) {
   const [e, setE] = useState<Entry>(entry);
   const [error, setError] = useState('');
   const set = <K extends keyof Entry>(k: K, v: Entry[K]) => setE({ ...e, [k]: v });
@@ -220,6 +233,16 @@ export function EntryDialog({ entry, folders, onClose, onSaved }: { entry: Entry
           <span>{t('dialogs.pam_network_name')}</span>
           <input value={e.networkName} onChange={(x) => set('networkName', x.target.value)} spellCheck={false} />
         </label>
+        {(tenants.length > 1 || e.tenant) && (
+          <label className="field">
+            <span>{t('dialogs.pam_tenant')}</span>
+            <select value={e.tenant || ''} onChange={(x) => set('tenant', x.target.value)}>
+              <option value="">{t('dialogs.tenant_automatic')}</option>
+              {tenants.map((x) => <option key={x.key} value={x.key}>{tenantLabel(x)}</option>)}
+              {e.tenant && !tenants.some((x) => x.key === e.tenant) && <option value={e.tenant}>{e.tenant}</option>}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>{t('dialogs.folder')} <em className="muted">{t('dialogs.e_g_prod_linux')}</em></span>
           <input list="folders" value={e.folder} onChange={(x) => set('folder', x.target.value)} />
@@ -342,6 +365,9 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                   <option value="network">{t('dialogs.pam_network')}</option>
                   <option value="none">{t('dialogs.no_grouping')}</option>
                 </select>
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={!!s.closeToTray} onChange={(e) => set('closeToTray', e.target.checked)} /> {t('dialogs.close_to_tray')}
               </label>
               <h4>{t('dialogs.pam_tenant')}</h4>
               <label className="field">

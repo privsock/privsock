@@ -1,11 +1,20 @@
 import { useEffect, useRef } from 'react';
-import { OnFileDrop } from '../wailsjs/runtime/runtime';
+import { Events, Window } from '@wailsio/runtime';
 
-// Files dropped from the system file manager. Wails gives their paths (the web
-// view does not) with a single global callback; it is dispatched to the
-// element under the pointer carrying a data-drop="<key>" attribute.
+// Files dropped from the system file manager. The web view does not give
+// their paths: Wails does, for drops on an element marked
+// data-file-drop-target, and the Go side forwards them to the window they were
+// dropped on ("files:dropped"). They are dispatched to the zone carrying a
+// data-drop="<key>" attribute.
 
 type Handler = (paths: string[], target: HTMLElement) => void;
+
+interface Drop {
+  paths: string[];
+  target?: string; // data-drop of the zone
+  x?: number;
+  y?: number;
+}
 
 const handlers = new Map<string, Handler>();
 let installed = false;
@@ -13,18 +22,22 @@ let installed = false;
 function install() {
   if (installed) return;
   installed = true;
-  OnFileDrop((x, y, paths) => {
-    // Drags inside the page also end here, without paths.
-    const list = (paths || []).filter(Boolean);
+  const own = Window.Name().catch(() => '');
+  Events.On('files:dropped', async (ev) => {
+    // Sent by the window that received the drop: not for the other windows.
+    if (ev.sender && ev.sender !== (await own)) return;
+    const [drop] = (ev.data as Drop[]) ?? [];
+    const list = (drop?.paths || []).filter(Boolean);
     if (!list.length) return;
-    const el = document.elementFromPoint(x, y) as HTMLElement | null;
-    const zone = el?.closest<HTMLElement>('[data-drop]');
-    const handler = zone && handlers.get(zone.dataset.drop || '');
-    if (handler) handler(list, el!);
-  }, false);
+    const el = (drop.x !== undefined && drop.y !== undefined ? document.elementFromPoint(drop.x, drop.y) : null) as HTMLElement | null;
+    const key = el?.closest<HTMLElement>('[data-drop]')?.dataset.drop || drop.target || '';
+    const zone = document.querySelector<HTMLElement>(`[data-drop="${CSS.escape(key)}"]`);
+    const handler = handlers.get(key);
+    if (handler && zone) handler(list, el && zone.contains(el) ? el : zone);
+  });
 }
 
-/** Calls handler with the paths of files dropped on the element marked data-drop={key}. */
+/** Calls handler with the paths of files dropped on the element marked data-drop={key} (and data-file-drop-target). */
 export function useFileDrop(key: string, handler: Handler | undefined) {
   const ref = useRef(handler);
   ref.current = handler;

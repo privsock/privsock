@@ -107,4 +107,29 @@ describe('Login', () => {
     act(() => emit({ kind: 'done' }));
     expect(onLoggedIn).toHaveBeenCalledTimes(1);
   });
+
+  it('signs in to an additional tenant in a dialog, without the previous account', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    mocks.authStart.mockResolvedValue({ kind: 'done' });
+    const onLoggedIn = vi.fn();
+    render(<Login settings={settings({ lastUsername: 'jane', tenantSubdomain: 'acme' })} onLoggedIn={onLoggedIn} onClose={onClose} />);
+    expect(screen.getByRole('heading', { name: 'Ajouter un tenant' })).toBeTruthy();
+    expect(document.querySelector('.login-hero')).toBeNull(); // no full-screen page
+    const name = screen.getByPlaceholderText('prenom.nom@domaine.12345') as HTMLInputElement;
+    expect(name.value).toBe('');
+    await user.type(name, 'bob@globex');
+    await user.click(screen.getByRole('button', { name: /Se connecter/ }));
+    expect(mocks.authStart).toHaveBeenCalledWith('bob@globex', '', '', '');
+    expect(onLoggedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the authentication when the dialog is closed', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<Login settings={null} onLoggedIn={() => {}} onClose={onClose} />);
+    await user.click(screen.getByTitle('Annuler'));
+    expect(mocks.authCancel).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

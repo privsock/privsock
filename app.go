@@ -5,20 +5,19 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"privsock/internal/clipboard"
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
 	"privsock/internal/pam"
@@ -32,7 +31,6 @@ var vaultedAccountIDPattern = regexp.MustCompile(`^[0-9]+_[0-9]+$`)
 
 // App is the API exposed to the frontend.
 type App struct {
-	ctx     context.Context
 	store   *store.Store
 	dataDir string
 	procs   *launch.Processes
@@ -47,18 +45,30 @@ type App struct {
 	onEmit func(name string, data ...interface{})
 
 	viewersMu sync.Mutex
-	viewers   map[string]*exec.Cmd // detached RDP windows by session
+	viewers   map[string]ViewerInfo // detached RDP windows by session
 
-	mu     sync.Mutex
+	ui      shell           // nil until the interface is up, and in tests
+	stopCtx context.Context // canceled at shutdown
+	stop    context.CancelFunc
+
+	mu      sync.Mutex
+	tenants []*tenant // signed-in PAM tenants, in sign-in order
+	flow    *pam.Flow
+}
+
+// tenant is a PAM platform tenant the user is signed in to.
+type tenant struct {
+	key    string // subdomain of the tenant (unique), or the username without one
 	client *pam.Client
-	flow   *pam.Flow
-	assets []pam.Asset
+	assets []pam.Asset // portal machines; nil until fetched
 }
 
 // Connection is the merged view of a PAM asset or a local entry.
 type Connection struct {
 	ID           string `json:"id"`
-	Source       string `json:"source"` // "pam" or "local"
+	Source       string `json:"source"`  // "pam" or "local"
+	Tenant       string `json:"tenant"`  // PAM tenant (subdomain): the portal's, or the one chosen for a local entry
+	AssetID      string `json:"assetId"` // portal asset ID (the vaulted account ID for vaulted accounts)
 	Name         string `json:"name"`
 	Protocol     string `json:"protocol"`
 	Address      string `json:"address"`
@@ -76,9 +86,20 @@ type Connection struct {
 	LastUsed     string `json:"lastUsed"`
 }
 
+// TenantInfo describes a signed-in PAM tenant.
+type TenantInfo struct {
+	Key            string `json:"key"`
+	Username       string `json:"username"`
+	Subdomain      string `json:"subdomain"`
+	PlatformDomain string `json:"platformDomain"`
+	ExpiresAt      string `json:"expiresAt"` // token expiry, RFC 3339
+}
+
 // AppState summarises the session for the UI.
 type AppState struct {
-	LoggedIn       bool   `json:"loggedIn"`
+	LoggedIn bool         `json:"loggedIn"`
+	Tenants  []TenantInfo `json:"tenants"` // signed-in tenants, in sign-in order
+	// First tenant (the only one, most of the time).
 	Username       string `json:"username"`
 	Subdomain      string `json:"subdomain"`
 	PlatformDomain string `json:"platformDomain"`
@@ -123,17 +144,19 @@ func NewApp(st *store.Store, dataDir string) *App {
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
 	a.applyDiagnostics(st.Settings())
-	a.viewers = map[string]*exec.Cmd{}
+	a.viewers = map[string]ViewerInfo{}
+	a.stopCtx, a.stop = context.WithCancel(context.Background())
 	a.pg = pg.NewManager()
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
 	return a
 }
 
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
-	a.rdp.SetClipboard(wailsClipboard{ctx})
-	go a.watchToken(ctx)
+// start runs once the user interface is up (desktop.go).
+func (a *App) start(ui shell) {
+	a.ui = ui
+	a.rdp.SetClipboard(systemClipboard{ui})
+	go a.watchToken(a.stopCtx)
 	if bench := os.Getenv("PRIVSOCK_RDP_BENCH"); bench != "" {
 		// PRIVSOCK_RDP_BENCH=1, or the desktop size: PRIVSOCK_RDP_BENCH=2880x1720 (HiDPI tab).
 		w, h := 1344, 800
@@ -166,34 +189,68 @@ func (a *App) watchToken(ctx context.Context) {
 	}
 }
 
-// checkToken emits "auth:token" (expiry in RFC 3339, "" when signed out) if
-// it differs from last, and returns the current value.
+// checkToken emits "auth:tenants" (the signed-in tenants with their token
+// expiry) if an expiry changed since last, and returns the current signature.
 func (a *App) checkToken(last string) string {
-	a.mu.Lock()
-	client := a.client
-	a.mu.Unlock()
-	cur := ""
-	if client != nil {
-		if exp := client.ExpiresAt(); !exp.IsZero() {
-			cur = exp.Format(time.RFC3339)
-		}
+	infos := a.tenantInfos()
+	var sig strings.Builder
+	for _, t := range infos {
+		sig.WriteString(t.Key + "=" + t.ExpiresAt + ";")
 	}
-	if cur != last {
-		a.emit("auth:token", cur)
+	if cur := sig.String(); cur != last {
+		a.emit("auth:tenants", infos)
+		return cur
 	}
-	return cur
+	return last
 }
 
-// wailsClipboard is the system clipboard, shared with the embedded RDP sessions.
-type wailsClipboard struct{ ctx context.Context }
+// tenantInfos describes the signed-in tenants.
+func (a *App) tenantInfos() []TenantInfo {
+	a.mu.Lock()
+	list := append([]*tenant(nil), a.tenants...)
+	a.mu.Unlock()
+	infos := []TenantInfo{}
+	for _, t := range list {
+		info := TenantInfo{Key: t.key, Username: t.client.Username()}
+		if c, err := t.client.Claims(); err == nil {
+			info.Subdomain, info.PlatformDomain = c.Subdomain, c.PlatformDomain
+		}
+		if exp := t.client.ExpiresAt(); !exp.IsZero() {
+			info.ExpiresAt = exp.Format(time.RFC3339)
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
 
-func (c wailsClipboard) Text() (string, error)     { return wruntime.ClipboardGetText(c.ctx) }
-func (c wailsClipboard) SetText(text string) error { return wruntime.ClipboardSetText(c.ctx, text) }
+// systemClipboard is the system clipboard, shared with the embedded RDP sessions.
+type systemClipboard struct{ ui shell }
+
+// The native clipboard is used where available (macOS: rich text copied
+// without a plain text flavour is converted), the toolkit's otherwise.
+func (c systemClipboard) Text() (string, error) {
+	if text, err := clipboard.Text(); err != clipboard.ErrUnsupported {
+		return text, err
+	}
+	return c.ui.ClipboardText()
+}
+
+func (c systemClipboard) SetText(text string) error {
+	if err := clipboard.SetText(text); err != clipboard.ErrUnsupported {
+		return err
+	}
+	return c.ui.SetClipboardText(text)
+}
+
+// ChangeCount lets the sessions notice copies without reading the clipboard.
+func (c systemClipboard) ChangeCount() (uint64, bool) { return clipboard.ChangeCount() }
 
 // BenchReport prints display statistics sent by the viewer (benchmark mode).
 func (a *App) BenchReport(report string) { fmt.Println("BENCH affichage:", report) }
 
-func (a *App) shutdown(context.Context) {
+// shutdown closes every session when the application quits.
+func (a *App) shutdown() {
+	a.stop()
 	a.mu.Lock()
 	if a.flow != nil {
 		a.flow.Cancel()
@@ -210,10 +267,14 @@ func (a *App) emit(name string, data ...interface{}) {
 	if a.onEmit != nil {
 		a.onEmit(name, data...)
 	}
-	if a.ctx != nil {
-		wruntime.EventsEmit(a.ctx, name, data...)
+	if a.ui != nil {
+		a.ui.Emit(name, data)
 	}
 }
+
+// errNoUI is returned by the actions that need the user interface (dialogs)
+// when there is none (tests).
+var errNoUI = errors.New("no user interface")
 
 type sshEvents struct{ a *App }
 
@@ -232,13 +293,50 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-func (a *App) currentClient() (*pam.Client, error) {
+// tenantClient returns the client of a signed-in tenant; with key "", the
+// only tenant signed in (an error if there are several).
+func (a *App) tenantClient(key string) (*pam.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.client == nil {
+	if len(a.tenants) == 0 {
 		return nil, i18n.Error("app.you_not_signed_in")
 	}
-	return a.client, nil
+	if key == "" {
+		if len(a.tenants) > 1 {
+			return nil, i18n.Error("app.choose_tenant")
+		}
+		return a.tenants[0].client, nil
+	}
+	for _, t := range a.tenants {
+		if t.key == key {
+			return t.client, nil
+		}
+	}
+	return nil, i18n.Errorf("app.tenant_not_signed_in", key)
+}
+
+// clientFor returns the client to open a connection with: its tenant's.
+func (a *App) clientFor(c Connection) (*pam.Client, error) { return a.tenantClient(c.Tenant) }
+
+// tenantKey identifies a tenant: its subdomain, or the username without one.
+func tenantKey(client *pam.Client) string {
+	if c, err := client.Claims(); err == nil && c.Subdomain != "" {
+		return c.Subdomain
+	}
+	return client.Username()
+}
+
+// pamConnectionID is the ID of a portal machine: the asset IDs of two
+// tenants are unrelated.
+func pamConnectionID(tenant, assetID string) string { return "pam:" + tenant + ":" + assetID }
+
+func assetConnection(t string, as pam.Asset) Connection {
+	return Connection{
+		ID: pamConnectionID(t, as.ID), AssetID: as.ID, Source: "pam", Tenant: t, Name: as.Name, Protocol: as.Protocol, Address: as.Address,
+		TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
+		AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
+		OsType: as.OsType, Favorite: as.Favorite,
+	}
 }
 
 // ---------------------------------------------------------------- state / settings
@@ -251,19 +349,11 @@ func (a *App) GetState() AppState {
 	} else {
 		st.FreeRDPError = err.Error()
 	}
-	a.mu.Lock()
-	client := a.client
-	a.mu.Unlock()
-	if client != nil {
+	st.Tenants = a.tenantInfos()
+	if len(st.Tenants) > 0 {
+		first := st.Tenants[0]
 		st.LoggedIn = true
-		st.Username = client.Username()
-		if c, err := client.Claims(); err == nil {
-			st.Subdomain = c.Subdomain
-			st.PlatformDomain = c.PlatformDomain
-		}
-		if exp := client.ExpiresAt(); !exp.IsZero() {
-			st.ExpiresAt = exp.Format(time.RFC3339)
-		}
+		st.Username, st.Subdomain, st.PlatformDomain, st.ExpiresAt = first.Username, first.Subdomain, first.PlatformDomain, first.ExpiresAt
 	}
 	return st
 }
@@ -298,18 +388,20 @@ func (a *App) DetectFreeRDP(custom string) (string, error) {
 
 // BrowseFile opens a native file picker.
 func (a *App) BrowseFile(title string) (string, error) {
-	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: title})
+	if a.ui == nil {
+		return "", errNoUI
+	}
+	return a.ui.OpenFile(title)
 }
 
 // SaveTextFile asks where to save a text file (exports) and writes it.
 // Returns the path, "" when canceled.
 func (a *App) SaveTextFile(defaultName, content string) (string, error) {
 	home, _ := os.UserHomeDir()
-	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title:            i18n.T("app.export"),
-		DefaultDirectory: filepath.Join(home, "Downloads"),
-		DefaultFilename:  defaultName,
-	})
+	if a.ui == nil {
+		return "", errNoUI
+	}
+	path, err := a.ui.SaveFile(saveOptions{Title: i18n.T("app.export"), Directory: filepath.Join(home, "Downloads"), Filename: defaultName})
 	if err != nil || path == "" {
 		return "", err
 	}
@@ -329,7 +421,10 @@ func (a *App) GetKeyboardInfo() KeyboardInfo {
 
 // BrowseFolder lets the user pick a folder ("" when canceled).
 func (a *App) BrowseFolder(title string) (string, error) {
-	return wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{Title: title, CanCreateDirectories: true})
+	if a.ui == nil {
+		return "", errNoUI
+	}
+	return a.ui.OpenDirectory(title)
 }
 
 // ---------------------------------------------------------------- authentication
@@ -337,22 +432,39 @@ func (a *App) BrowseFolder(title string) (string, error) {
 func (a *App) newFlow() *pam.Flow {
 	return pam.NewFlow(
 		func(step pam.Step) { a.emit("auth:step", step) },
-		func(url string) { wruntime.BrowserOpenURL(a.ctx, url) },
+		func(url string) {
+			if a.ui != nil {
+				a.ui.OpenURL(url)
+			}
+		},
 		func(res *pam.Result) error {
 			client, err := pam.NewClient(res)
 			if err != nil {
 				return err
 			}
-			a.mu.Lock()
-			a.client = client
-			a.assets = nil
-			a.mu.Unlock()
+			a.addTenant(client)
 			return nil
 		},
 	)
 }
 
-// AuthStart begins the PAM identity authentication.
+// addTenant registers a signed-in tenant; signing in again to the same
+// tenant replaces its session.
+func (a *App) addTenant(client *pam.Client) {
+	t := &tenant{key: tenantKey(client), client: client}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, old := range a.tenants {
+		if old.key == t.key {
+			a.tenants[i] = t
+			return
+		}
+	}
+	a.tenants = append(a.tenants, t)
+}
+
+// AuthStart begins the PAM identity authentication (of an additional tenant
+// when already signed in).
 func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string) (pam.Step, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
@@ -410,7 +522,7 @@ func (a *App) AuthCancel() {
 	}
 }
 
-// Logout forgets the PAM session and closes the embedded SSH sessions.
+// Logout forgets every PAM session and closes the embedded sessions.
 func (a *App) Logout() {
 	a.AuthCancel()
 	a.ssh.CloseAll()
@@ -418,49 +530,84 @@ func (a *App) Logout() {
 	a.closeAllSFTP()
 	a.pg.CloseAll()
 	a.mu.Lock()
-	a.client = nil
-	a.assets = nil
+	a.tenants = nil
 	a.mu.Unlock()
+}
+
+// LogoutTenant forgets the session of one tenant (the UI closes its tabs).
+// The last one signs out completely.
+func (a *App) LogoutTenant(key string) {
+	a.mu.Lock()
+	rest := slices.DeleteFunc(slices.Clone(a.tenants), func(t *tenant) bool { return t.key == key })
+	last := len(rest) == 0
+	if !last {
+		a.tenants = rest
+	}
+	a.mu.Unlock()
+	if last {
+		a.Logout()
+	}
 }
 
 // ---------------------------------------------------------------- connections
 
-// ListConnections returns the PAM assets and the local entries.
+// ListConnections returns the machines of every signed-in tenant's portal
+// and the local entries.
 func (a *App) ListConnections(refresh bool) ([]Connection, error) {
-	var fetchErr error
 	a.mu.Lock()
-	client, cached := a.client, a.assets
+	list := append([]*tenant(nil), a.tenants...)
 	a.mu.Unlock()
-	if client != nil && (refresh || cached == nil) {
-		list, err := client.ListAssets()
-		if err != nil {
-			fetchErr = i18n.Errorf("app.unable_to_retrieve_pam", err)
-			if cached == nil {
-				// Remember the failure so the UI's follow-up call (without refresh)
-				// returns the local entries instead of retrying the fetch.
-				a.mu.Lock()
-				a.assets = []pam.Asset{}
-				a.mu.Unlock()
-			}
-		} else {
-			cached = list
+
+	// The portals are queried in parallel.
+	errs := make([]error, len(list))
+	var wg sync.WaitGroup
+	for i, t := range list {
+		a.mu.Lock()
+		cached := t.assets
+		a.mu.Unlock()
+		if !refresh && cached != nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			assets, err := t.client.ListAssets()
 			a.mu.Lock()
-			a.assets = list
-			a.mu.Unlock()
+			defer a.mu.Unlock()
+			if err != nil {
+				errs[i] = err
+				if t.assets == nil {
+					// Remember the failure so the UI's follow-up call (without
+					// refresh) returns the rest instead of retrying the fetch.
+					t.assets = []pam.Asset{}
+				}
+				return
+			}
+			t.assets = assets
+		}()
+	}
+	wg.Wait()
+
+	var fetchErr error
+	var out []Connection
+	for i, t := range list {
+		if errs[i] != nil && fetchErr == nil {
+			if len(list) > 1 {
+				fetchErr = i18n.Errorf("app.unable_to_retrieve_pam_tenant", t.key, errs[i])
+			} else {
+				fetchErr = i18n.Errorf("app.unable_to_retrieve_pam", errs[i])
+			}
+		}
+		a.mu.Lock()
+		assets := t.assets
+		a.mu.Unlock()
+		for _, as := range assets {
+			out = append(out, a.decorate(assetConnection(t.key, as), as.ID))
 		}
 	}
-
-	var out []Connection
-	for _, as := range cached {
-		out = append(out, a.decorate(Connection{
-			ID: as.ID, Source: "pam", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
-			TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
-			AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
-			OsType: as.OsType, Favorite: as.Favorite,
-		}))
-	}
 	for _, e := range a.store.Entries() {
-		out = append(out, a.decorate(entryToConnection(e)))
+		c := entryToConnection(e)
+		out = append(out, a.decorate(c, c.ID))
 	}
 	if out == nil {
 		out = []Connection{}
@@ -470,17 +617,21 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 
 func entryToConnection(e store.Entry) Connection {
 	return Connection{
-		ID: e.ID, Source: "local", Name: e.Name, Protocol: e.Protocol, Address: e.Address, Port: e.Port,
+		ID: e.ID, Source: "local", Tenant: e.Tenant, Name: e.Name, Protocol: e.Protocol, Address: e.Address, Port: e.Port,
 		TargetUser: e.TargetUser, Domain: e.Domain, NetworkName: e.NetworkName, Folder: e.Folder,
 		Description: e.Description, AccessMethod: "local",
 	}
 }
 
-func (a *App) decorate(c Connection) Connection {
-	if a.store.IsFavorite(c.ID) {
+// decorate adds the favorite flag and the last use; legacyID is the ID
+// favorites and recents were saved under before tenants (the asset ID alone).
+func (a *App) decorate(c Connection, legacyID string) Connection {
+	if a.store.IsFavorite(c.ID) || a.store.IsFavorite(legacyID) {
 		c.Favorite = true
 	}
 	if t, ok := a.store.LastUsed(c.ID); ok {
+		c.LastUsed = t.Format(time.RFC3339)
+	} else if t, ok := a.store.LastUsed(legacyID); ok {
 		c.LastUsed = t.Format(time.RFC3339)
 	}
 	return c
@@ -492,13 +643,11 @@ func (a *App) findConnection(id string) (Connection, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, as := range a.assets {
-		if as.ID == id {
-			return Connection{
-				ID: as.ID, Source: "pam", Name: as.Name, Protocol: as.Protocol, Address: as.Address,
-				TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
-				AccessMethod: as.AccessMethod, PlatformID: as.PlatformID,
-			}, nil
+	for _, t := range a.tenants {
+		for _, as := range t.assets {
+			if pamConnectionID(t.key, as.ID) == id {
+				return assetConnection(t.key, as), nil
+			}
 		}
 	}
 	return Connection{}, i18n.Error("app.connection_not_found")
@@ -527,7 +676,20 @@ func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
 func (a *App) DeleteEntry(id string) error { return a.store.DeleteEntry(id) }
 
 // ToggleFavorite flips the favorite flag of a connection.
-func (a *App) ToggleFavorite(id string) (bool, error) { return a.store.ToggleFavorite(id) }
+func (a *App) ToggleFavorite(id string) (bool, error) {
+	// A favorite saved before tenants (asset ID alone): removing it.
+	if c, err := a.findConnection(id); err == nil && c.Source == "pam" {
+		if legacy := strings.TrimPrefix(id, "pam:"+c.Tenant+":"); a.store.IsFavorite(legacy) {
+			if _, err := a.store.ToggleFavorite(legacy); err != nil {
+				return true, err
+			}
+			if !a.store.IsFavorite(id) {
+				return false, nil
+			}
+		}
+	}
+	return a.store.ToggleFavorite(id)
+}
 
 // ---------------------------------------------------------------- connecting
 
@@ -547,7 +709,7 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 	if err != nil {
 		return ConnectResult{}, err
 	}
-	client, err := a.currentClient()
+	client, err := a.clientFor(c)
 	if err != nil {
 		return ConnectResult{}, err
 	}
@@ -602,8 +764,8 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 		"subdomain": claims.Subdomain, "platformDomain": claims.PlatformDomain,
 	})
 	accountID := ""
-	if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.ID) {
-		accountID = c.ID
+	if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.AssetID) {
+		accountID = c.AssetID
 	}
 	user := launch.RDPConnectionString(launch.RDPConnectionParams{
 		Identity:   claims.UniqueName,
@@ -635,8 +797,8 @@ func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, emb
 
 	if s.RDPMode == "rdpfile" {
 		vaultedID := ""
-		if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.ID) {
-			vaultedID = c.ID
+		if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.AssetID) {
+			vaultedID = c.AssetID
 		}
 		path, err := client.RDPFile(pam.RDPFileRequest{
 			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
@@ -698,7 +860,7 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	if err != nil {
 		return ConnectionInfo{}, err
 	}
-	client, err := a.currentClient()
+	client, err := a.clientFor(c)
 	if err != nil {
 		return ConnectionInfo{}, err
 	}
@@ -728,24 +890,26 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	return ConnectionInfo{Protocol: "rdp", Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
 }
 
-// GetMFAPassword returns a fresh PAM MFA caching password (RDP).
-func (a *App) GetMFAPassword() (string, error) {
-	client, err := a.currentClient()
+// GetMFAPassword returns a fresh PAM MFA caching password (RDP) of a tenant
+// ("": the only one signed in).
+func (a *App) GetMFAPassword(tenant string) (string, error) {
+	client, err := a.tenantClient(tenant)
 	if err != nil {
 		return "", err
 	}
 	return client.MFACachingPassword()
 }
 
-// SaveMFASSHKey writes the PAM MFA caching SSH key where the user chooses.
-func (a *App) SaveMFASSHKey() (string, error) {
-	client, err := a.currentClient()
+// SaveMFASSHKey writes the PAM MFA caching SSH key of a tenant where the user chooses.
+func (a *App) SaveMFASSHKey(tenant string) (string, error) {
+	client, err := a.tenantClient(tenant)
 	if err != nil {
 		return "", err
 	}
-	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title: i18n.T("app.save_mfa_caching_ssh"), DefaultFilename: "pam_mfa_caching_key",
-	})
+	if a.ui == nil {
+		return "", errNoUI
+	}
+	path, err := a.ui.SaveFile(saveOptions{Title: i18n.T("app.save_mfa_caching_ssh"), Filename: "pam_mfa_caching_key"})
 	if err != nil || path == "" {
 		return "", err
 	}
@@ -764,7 +928,7 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) error {
 	if err != nil {
 		return err
 	}
-	client, err := a.currentClient()
+	client, err := a.clientFor(c)
 	if err != nil {
 		return err
 	}
@@ -822,55 +986,72 @@ func (a *App) RDPClose(sessionID string) {
 }
 
 // RDPDetach shows an embedded session in its own window. The session keeps
-// running in this process: the window is a second viewer of the same stream.
+// running: the window is a second viewer of the same stream.
 func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 	url, err := a.rdp.URL(sessionID)
 	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+	if a.ui == nil {
+		return errNoUI
 	}
-	info, _ := json.Marshal(ViewerInfo{SessionID: sessionID, URL: url, Title: title, Width: width, Height: height})
-	cmd := exec.Command(exe)
-	// Passed through the environment rather than argv: the URL carries the session token.
-	cmd.Env = append(os.Environ(), viewerEnv+"="+base64.StdEncoding.EncodeToString(info))
-	if err := cmd.Start(); err != nil {
-		return i18n.Errorf("app.unable_to_open_detached", err)
-	}
+	info := ViewerInfo{SessionID: sessionID, URL: url, Title: title, Width: width, Height: height}
 	a.viewersMu.Lock()
-	a.viewers[sessionID] = cmd
+	a.viewers[sessionID] = info
 	a.viewersMu.Unlock()
-	go func() {
-		_ = cmd.Wait()
+	err = a.ui.OpenViewer(info, func() {
 		a.viewersMu.Lock()
-		if a.viewers[sessionID] == cmd {
-			delete(a.viewers, sessionID)
-		}
+		delete(a.viewers, sessionID)
 		a.viewersMu.Unlock()
 		a.emit("rdp:attached", sessionID)
-	}()
+	})
+	if err != nil {
+		a.viewersMu.Lock()
+		delete(a.viewers, sessionID)
+		a.viewersMu.Unlock()
+		return i18n.Errorf("app.unable_to_open_detached", err)
+	}
 	return nil
+}
+
+// ViewerInfo returns the session shown by a detached window (its URL carries
+// the session ID: /?viewer=<id>).
+func (a *App) ViewerInfo(sessionID string) (ViewerInfo, error) {
+	a.viewersMu.Lock()
+	defer a.viewersMu.Unlock()
+	info, ok := a.viewers[sessionID]
+	if !ok {
+		return ViewerInfo{}, i18n.Errorf("rdp.rdp_session_not_found", sessionID)
+	}
+	return info, nil
 }
 
 // RDPAttach closes the detached window of a session; the tab shows it again.
 func (a *App) RDPAttach(sessionID string) {
 	a.viewersMu.Lock()
-	cmd := a.viewers[sessionID]
+	_, ok := a.viewers[sessionID]
 	a.viewersMu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if ok && a.ui != nil {
+		a.ui.CloseViewer(sessionID)
 	}
 }
 
 func (a *App) closeAllRDP() {
 	a.viewersMu.Lock()
-	for _, cmd := range a.viewers {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	ids := make([]string, 0, len(a.viewers))
+	for id := range a.viewers {
+		ids = append(ids, id)
 	}
 	a.viewersMu.Unlock()
+	for _, id := range ids {
+		a.RDPAttach(id)
+	}
 	a.rdp.StopAll()
+}
+
+// SetTray updates the system tray menu: the open tabs and the favorites.
+func (a *App) SetTray(state TrayState) {
+	if a.ui != nil {
+		a.ui.SetTray(state)
+	}
 }

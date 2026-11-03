@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
+import { Browser } from '@wailsio/runtime';
 import { api, errorMessage, Settings } from '../api';
 import { t } from '../i18n';
 import { resolveTerminalTheme } from '../terminal/themes';
@@ -66,7 +66,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     });
     const f = new FitAddon();
     t.loadAddon(f);
-    t.loadAddon(new WebLinksAddon((_e, uri) => BrowserOpenURL(uri)));
+    t.loadAddon(new WebLinksAddon((_e, uri) => Browser.OpenURL(uri)));
     t.open(host.current!);
     term.current = t;
     fit.current = f;

@@ -13,8 +13,15 @@ import (
 type fakeClipboard struct {
 	mu    sync.Mutex
 	text  string
+	count uint64 // change counter, incremented at each copy
 	reads int
 	wrote chan string
+}
+
+func (c *fakeClipboard) ChangeCount() (uint64, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.count, true
 }
 
 func newFakeClipboard(text string) *fakeClipboard {
@@ -31,6 +38,7 @@ func (c *fakeClipboard) Text() (string, error) {
 func (c *fakeClipboard) SetText(text string) error {
 	c.mu.Lock()
 	c.text = text
+	c.count++
 	c.mu.Unlock()
 	c.wrote <- text
 	return nil
@@ -39,6 +47,7 @@ func (c *fakeClipboard) SetText(text string) error {
 func (c *fakeClipboard) set(text string) {
 	c.mu.Lock()
 	c.text = text
+	c.count++
 	c.mu.Unlock()
 }
 
@@ -142,3 +151,53 @@ func TestClipUTF16(t *testing.T) {
 }
 
 func quoteBytes(b []byte) string { return fmt.Sprintf("%q", b) }
+
+// A copy made in another application is announced without waiting for the
+// session to get the focus back (change counter); writing text copied in the
+// session to the local clipboard is not announced back.
+func TestClipboardCopyNoticedWithoutFocus(t *testing.T) {
+	_, s, e, clip := newClipSession(t, "")
+	s.clip.every = 5 * time.Millisecond
+	s.clipReady()
+	e.expectEvents(t, "clip announce false")
+
+	clip.set("copié ailleurs")
+	e.expectEvents(t, "clip announce true")
+
+	s.clipRemoteOwner()
+	s.clipRemoteText("copié dans la session")
+	<-clip.wrote
+	e.expectNoEvent(t, 50*time.Millisecond)
+}
+
+// The server announced content without text (an image): the local text that
+// came from the session, copied again locally, must be offered again.
+func TestClipboardRemoteContentWithoutText(t *testing.T) {
+	m, s, e, clip := newClipSession(t, "")
+	s.clipReady()
+	e.expectEvents(t, "clip announce false")
+	v := dialViewer(t, m, s.ID, true)
+
+	s.clipRemoteOwner()
+	s.clipRemoteText("abc")
+	<-clip.wrote
+	s.clipRemoteOwner() // then an image copied in the session
+
+	v.write(map[string]interface{}{"t": "clip"})
+	e.expectEvents(t, "clip announce true")
+}
+
+// Our own write of the session's text is not taken for a local copy, even
+// when the server announced other content meanwhile.
+func TestClipboardOwnWriteIgnored(t *testing.T) {
+	_, s, e, clip := newClipSession(t, "")
+	s.clip.every = 20 * time.Millisecond
+	s.clipReady()
+	e.expectEvents(t, "clip announce false")
+
+	s.clipRemoteOwner()
+	s.clipRemoteText("abc")
+	<-clip.wrote
+	s.clipRemoteOwner() // an image, before the watcher's next look
+	e.expectNoEvent(t, 100*time.Millisecond)
+}

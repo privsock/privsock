@@ -24,6 +24,8 @@ function conn(c: Partial<Connection>): Connection {
     description: '',
     favorite: false,
     lastUsed: '',
+    tenant: '',
+    assetId: '',
     ...c,
   };
 }
@@ -225,5 +227,27 @@ describe('tree navigation helpers', () => {
     expect(folderConnections(folderOf(tree, ROOT_PAM)).map((c) => c.id)).toEqual(['p1', 'p2']);
     const b = folderOf(tree, `${ROOT_LOCAL}/A/B`);
     expect((b.children[0] as ConnNode).conn.id).toBe('l1');
+  });
+});
+
+describe('several tenants', () => {
+  it('puts the machines of each tenant under its own root, local entries apart', () => {
+    const list = [
+      conn({ name: 'a-srv', tenant: 'acme', domain: 'corp' }),
+      conn({ name: 'g-srv', tenant: 'globex', domain: 'corp' }),
+      conn({ name: 'loc', source: 'local', tenant: 'globex' }),
+    ];
+    const tree = buildTree(list, 'domain', 'all', '');
+    expect(names(tree)).toEqual(['[PAM · acme]', '[PAM · globex]', `[${tree[2].name}]`]);
+    // Same group name in both tenants: two distinct folders.
+    expect(folderOf(tree, 'folder:pam@acme/corp').children.map((n) => (n as ConnNode).conn.name)).toEqual(['a-srv']);
+    expect(folderOf(tree, 'folder:pam@globex/corp').children.map((n) => (n as ConnNode).conn.name)).toEqual(['g-srv']);
+    expect(folderConnections(folderOf(tree, ROOT_LOCAL)).map((c) => c.name)).toEqual(['loc']);
+  });
+
+  it('keeps a single "PAM" root with one tenant', () => {
+    const tree = buildTree([conn({ tenant: 'acme' }), conn({ tenant: 'acme' })], 'none', 'all', '');
+    expect(tree[0].id).toBe(ROOT_PAM);
+    expect(tree[0].count).toBe(2);
   });
 });

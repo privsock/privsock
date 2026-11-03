@@ -1,24 +1,38 @@
 package rdpembed
 
 import (
+	"cmp"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 )
 
 // Shared clipboard (text). The local side is the system clipboard, read only
-// when needed (pbpaste on macOS is a process): the local text is announced to
-// the server when a viewer gets the focus, the user having possibly copied
-// something elsewhere meanwhile, and read again when the server pastes. Text
-// copied in the session is fetched as soon as the server announces it and
-// written to the local clipboard.
+// when needed: the local text is announced to the server when something is
+// copied (the clipboard's change counter, macOS and Windows) and when a viewer
+// gets the focus (the user may have copied something elsewhere meanwhile), and
+// read again when the server pastes. Text copied in the session is fetched as
+// soon as the server announces it and written to the local clipboard.
 type clipState struct {
 	mu         sync.Mutex
-	ready      bool   // channel ready (initial format list sent)
-	localOwner bool   // the server was last told about local content
-	announced  string // local text last announced
-	fromRemote string // text last written to the local clipboard from the session
+	ready      bool          // channel ready (initial format list sent)
+	localOwner bool          // the server was last told about local content
+	announced  string        // local text last announced
+	fromRemote string        // text last written to the local clipboard from the session
+	watching   bool          // change counter watcher started
+	ownCount   uint64        // change counter after our own last write (not a local copy)
+	every      time.Duration // change counter period (0: clipWatchInterval; tests)
+}
+
+// clipWatchInterval is how often the local clipboard's change counter is read.
+const clipWatchInterval = 300 * time.Millisecond
+
+// ChangeCounter is implemented by clipboards that expose a counter
+// incremented at each copy (cheap to read, unlike the content).
+type ChangeCounter interface {
+	ChangeCount() (uint64, bool)
 }
 
 // localClipText reads the local clipboard; "" when unavailable.
@@ -46,6 +60,48 @@ func (s *Session) clipReady() {
 		if e := s.engine(); e != nil {
 			e.clipAnnounce(text != "")
 		}
+		s.clipWatch()
+	}()
+}
+
+// clipWatch announces local copies as they happen, while the session lives.
+func (s *Session) clipWatch() {
+	counter, ok := s.clipboard.(ChangeCounter)
+	if !ok {
+		return
+	}
+	last, ok := counter.ChangeCount()
+	if !ok {
+		return
+	}
+	s.clip.mu.Lock()
+	if s.clip.watching {
+		s.clip.mu.Unlock()
+		return
+	}
+	s.clip.watching = true
+	every := cmp.Or(s.clip.every, clipWatchInterval)
+	s.clip.mu.Unlock()
+	go func() {
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for range tick.C {
+			s.mu.Lock()
+			closed := s.state == StateClosed
+			s.mu.Unlock()
+			if closed {
+				return
+			}
+			if n, _ := counter.ChangeCount(); n != last {
+				last = n
+				s.clip.mu.Lock()
+				own := n == s.clip.ownCount
+				s.clip.mu.Unlock()
+				if !own {
+					s.clipAnnounceLocal()
+				}
+			}
+		}
 	}()
 }
 
@@ -59,28 +115,36 @@ func (s *Session) clipFocus() {
 	if !ready || s.clipboard == nil {
 		return
 	}
-	go func() {
-		text := s.localClipText()
-		s.clip.mu.Lock()
-		skip := text == "" || text == s.clip.fromRemote || (s.clip.localOwner && text == s.clip.announced)
-		if !skip {
-			s.clip.localOwner = true
-			s.clip.announced = text
-		}
-		s.clip.mu.Unlock()
-		if skip {
-			return
-		}
-		tracef("clipboard announce local text")
-		if e := s.engine(); e != nil {
-			e.clipAnnounce(true)
-		}
-	}()
+	go s.clipAnnounceLocal()
 }
 
+// clipAnnounceLocal reads the local clipboard and announces its text if new.
+func (s *Session) clipAnnounceLocal() {
+	text := s.localClipText()
+	s.clip.mu.Lock()
+	skip := text == "" || text == s.clip.fromRemote || (s.clip.localOwner && text == s.clip.announced)
+	if !skip {
+		s.clip.localOwner = true
+		s.clip.announced = text
+	}
+	s.clip.mu.Unlock()
+	if skip {
+		return
+	}
+	tracef("clipboard announce local text")
+	if e := s.engine(); e != nil {
+		e.clipAnnounce(true)
+	}
+}
+
+// clipRemoteOwner: the server announced new content. Its text, if any,
+// follows (clipRemoteText); without text (an image, files), the local text
+// that came from the session no longer does, and copying it again locally
+// must be announced.
 func (s *Session) clipRemoteOwner() {
 	s.clip.mu.Lock()
 	s.clip.localOwner = false
+	s.clip.fromRemote = ""
 	s.clip.mu.Unlock()
 }
 
@@ -99,6 +163,14 @@ func (s *Session) clipRemoteText(text string) {
 	go func() {
 		if err := s.clipboard.SetText(text); err != nil {
 			tracef("clipboard write: %v", err)
+			return
+		}
+		if counter, ok := s.clipboard.(ChangeCounter); ok {
+			if n, ok := counter.ChangeCount(); ok {
+				s.clip.mu.Lock()
+				s.clip.ownCount = n
+				s.clip.mu.Unlock()
+			}
 		}
 	}()
 }

@@ -345,6 +345,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       className="rdp-view"
       ref={container}
       data-drop={onFiles ? `rdp:${url}` : undefined}
+      data-file-drop-target={onFiles ? '' : undefined}
       onDragOver={(e) => onFiles && isFileDrag(e) && setDragOver(true)}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragOver(false)}
       onDrop={() => setDragOver(false)}

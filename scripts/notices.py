@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD_PARTY_NOTICES.txt"
 LICENSE_FILES = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE)S?([.-].*)?$", re.I)
 # Build configurations of the released binaries (see .gitlab-ci.yml).
-TARGETS = [("darwin", "arm64", "freerdp"), ("linux", "amd64", "freerdp webkit2_41"), ("windows", "amd64", "freerdp")]
+TARGETS = [("darwin", "arm64", "freerdp"), ("linux", "amd64", "freerdp gtk3"), ("windows", "amd64", "freerdp")]
 RULE = "=" * 78
 
 

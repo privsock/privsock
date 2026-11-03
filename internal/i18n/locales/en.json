@@ -1,5 +1,6 @@
 {
   "app.address_required": "the address is required",
+  "app.choose_tenant": "several PAM tenants are signed in: choose the entry's tenant",
   "app.connection_not_found": "connection not found",
   "app.export": "Export",
   "app.invalid_protocol": "invalid protocol",
@@ -9,9 +10,11 @@
   "app.no_authentication_in_progress": "no authentication in progress",
   "app.rdp_ssh_connections_through": "RDP / SSH connections through the PAM gateway\nVersion %s",
   "app.save_mfa_caching_ssh": "Save the MFA caching SSH key",
+  "app.tenant_not_signed_in": "you are not signed in to the PAM tenant “%s”",
   "app.unable_to_generate_pam": "unable to generate the PAM RDP file: %w",
   "app.unable_to_open_detached": "unable to open the detached window: %w",
   "app.unable_to_retrieve_pam": "unable to retrieve PAM machines: %w",
+  "app.unable_to_retrieve_pam_tenant": "unable to retrieve the PAM machines of tenant “%s”: %w",
   "app.username_required": "the username is required",
   "app.you_not_signed_in": "you are not signed in to the PAM",
   "common.mfa_caching_ssh_key": "MFA caching SSH key unavailable: %w",
@@ -159,5 +162,9 @@
   "ssh.terminal_allocation_refused": "terminal allocation refused: %w",
   "ssh.unable_to_connect_to": "unable to connect to %s: %w",
   "ssh.unable_to_create_pseudo": "unable to create the pseudo-terminal: %w",
-  "ssh.unable_to_launch_ssh": "unable to launch ssh: %w"
+  "ssh.unable_to_launch_ssh": "unable to launch ssh: %w",
+  "tray.favourites": "Favorites",
+  "tray.open_sessions": "Open sessions",
+  "tray.quit": "Quit",
+  "tray.show_window": "Show Privilege Socket"
 }

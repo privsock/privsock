@@ -59,7 +59,7 @@ func (a *App) dbParams(connectionID, db string) (pg.ConnParams, error) {
 	if c.Protocol != "postgres" {
 		return pg.ConnParams{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
 	}
-	client, err := a.currentClient()
+	client, err := a.clientFor(c)
 	if err != nil {
 		return pg.ConnParams{}, err
 	}

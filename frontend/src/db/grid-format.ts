@@ -1,6 +1,6 @@
 // Text formats of grid selections and result sets: TSV (clipboard), CSV,
 // JSON, INSERT statements; file download; JSON pretty-printing.
-import { SaveTextFile } from '../../wailsjs/go/main/App';
+import { SaveTextFile } from '../../bindings/privsock/app';
 import { Cell, quoteIdent, ResultColumn } from './dbapi';
 
 const isBool = (c: ResultColumn) => c.type === 'bool' || c.type === 'boolean';

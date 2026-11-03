@@ -26,6 +26,9 @@ export type View = 'all' | 'favorites' | 'recent';
 export const ROOT_PAM = 'folder:pam';
 export const ROOT_LOCAL = 'folder:local';
 
+/** Root of a tenant's machines, when several tenants are signed in. */
+export const tenantRoot = (tenant: string) => `${ROOT_PAM}@${tenant}`;
+
 export function matches(c: Connection, q: string): boolean {
   if (!q) return true;
   const hay = `${c.name} ${c.address} ${c.targetUser} ${c.domain} ${c.platformId} ${c.networkName} ${c.folder}`.toLowerCase();
@@ -94,19 +97,30 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     return [root];
   }
 
-  const pam = folder(ROOT_PAM, 'PAM', 'pam');
+  // One root per tenant when the machines come from several (in the order of
+  // the list: sign-in order), a single "PAM" root otherwise.
+  const pamConns = list.filter((x) => x.source === 'pam');
+  const tenants = [...new Set(conns.filter((x) => x.source === 'pam').map((x) => x.tenant))];
+  const roots = new Map<string, FolderNode>();
+  if (tenants.length > 1) {
+    for (const tn of tenants) roots.set(tn, folder(tenantRoot(tn), `PAM · ${tn}`, 'pam'));
+  } else {
+    roots.set(tenants[0] ?? '', folder(ROOT_PAM, 'PAM', 'pam'));
+  }
   const groups = new Map<string, FolderNode>();
-  for (const c of list.filter((x) => x.source === 'pam')) {
+  for (const c of pamConns) {
+    const root = roots.get(tenants.length > 1 ? c.tenant : (tenants[0] ?? ''))!;
     const key = groupKey(c, groupBy);
     if (!key) {
-      pam.children.push({ kind: 'conn', id: c.id, conn: c });
+      root.children.push({ kind: 'conn', id: c.id, conn: c });
       continue;
     }
-    let g = groups.get(key);
+    const gid = `${root.id}/${key}`;
+    let g = groups.get(gid);
     if (!g) {
-      g = folder(`${ROOT_PAM}/${key}`, key, 'folder');
-      groups.set(key, g);
-      pam.children.push(g);
+      g = folder(gid, key, 'folder');
+      groups.set(gid, g);
+      root.children.push(g);
     }
     g.children.push({ kind: 'conn', id: c.id, conn: c });
   }
@@ -130,7 +144,7 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
     parent.children.push({ kind: 'conn', id: c.id, conn: c });
   }
 
-  return [finalize(pam), finalize(local)];
+  return [...[...roots.values()].map(finalize), finalize(local)];
 }
 
 /** Flattens the visible rows (for keyboard navigation). */

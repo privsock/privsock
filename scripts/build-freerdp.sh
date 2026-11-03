@@ -3,7 +3,7 @@
 # application: no FreeRDP binary nor shared library is needed at runtime.
 #
 #   scripts/build-freerdp.sh            # installs into third_party/freerdp
-#   wails build -tags freerdp           # PKG_CONFIG is set by scripts/pkg-config-static
+#   scripts/build.sh                    # PKG_CONFIG is set to scripts/pkg-config-static
 #
 # TARGET=windows-amd64 cross-compiles for Windows from Linux with mingw-w64
 # (into third_party/freerdp-windows-amd64), OpenSSL included: see

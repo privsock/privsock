@@ -529,6 +529,7 @@ function FilePane(p: PaneProps) {
       tabIndex={0}
       onKeyDown={key}
       data-drop={`sftp:${p.tabId}:${p.side}`}
+      data-file-drop-target
       onDragOver={(e) => dragOver(e)}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropHere(null)}
       onDrop={(e) => drop(e)}

@@ -1,5 +1,6 @@
 {
   "app.address_required": "Die Adresse ist erforderlich",
+  "app.choose_tenant": "mehrere PAM-Tenants sind angemeldet: wählen Sie den Tenant des Eintrags",
   "app.connection_not_found": "Verbindung nicht gefunden",
   "app.export": "Exportieren",
   "app.invalid_protocol": "Ungültiges Protokoll",
@@ -9,9 +10,11 @@
   "app.no_authentication_in_progress": "Keine Authentifizierung aktiv",
   "app.rdp_ssh_connections_through": "RDP-/SSH-Verbindungen über das PAM-Gateway\nVersion %s",
   "app.save_mfa_caching_ssh": "MFA caching-SSH-Schlüssel speichern",
+  "app.tenant_not_signed_in": "Sie sind nicht beim PAM-Tenant „%s“ angemeldet",
   "app.unable_to_generate_pam": "PAM-RDP-Datei kann nicht generiert werden: %w",
   "app.unable_to_open_detached": "Abgedocktes Fenster kann nicht geöffnet werden: %w",
   "app.unable_to_retrieve_pam": "PAM-Computer können nicht abgerufen werden: %w",
+  "app.unable_to_retrieve_pam_tenant": "PAM-Computer des Tenants „%s“ können nicht abgerufen werden: %w",
   "app.username_required": "Der Benutzername ist erforderlich",
   "app.you_not_signed_in": "Sie sind nicht mit dem PAM verbunden",
   "common.mfa_caching_ssh_key": "MFA caching-SSH-Schlüssel nicht verfügbar: %w",
@@ -159,5 +162,9 @@
   "ssh.terminal_allocation_refused": "Terminalzuweisung abgelehnt: %w",
   "ssh.unable_to_connect_to": "Verbindung mit %s nicht möglich: %w",
   "ssh.unable_to_create_pseudo": "Pseudoterminal kann nicht erstellt werden: %w",
-  "ssh.unable_to_launch_ssh": "ssh kann nicht gestartet werden: %w"
+  "ssh.unable_to_launch_ssh": "ssh kann nicht gestartet werden: %w",
+  "tray.favourites": "Favoriten",
+  "tray.open_sessions": "Offene Sitzungen",
+  "tray.quit": "Beenden",
+  "tray.show_window": "Privilege Socket anzeigen"
 }

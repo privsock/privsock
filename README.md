@@ -66,6 +66,23 @@ sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
 
 The PAM session is not kept: you authenticate again each time the application starts.
 
+### System tray
+
+The application stays available in the menu bar (macOS) or the notification area (Windows,
+Linux): show the window, jump to an open session, open a favorite, or quit. Closing the
+window keeps the application running there, with its sessions; use **Quit** to close
+everything. To quit when the window is closed instead, uncheck the option under **Settings →
+General**.
+
+### Several tenants
+
+You can be signed in to several PAM tenants at once: click the **Add a tenant** button
+(next to your name, top right) and sign in to the other tenant. Each tenant's machines get
+their own branch in the tree ("PAM · acme", "PAM · globex"), and their sessions open side by
+side. Click the tenant list next to your name to sign out of one of them: its tabs are
+closed, the others stay open. A local entry can be tied to a tenant in its edit dialog
+(**PAM tenant**); otherwise it uses the only tenant signed in.
+
 ### Shortcuts
 
 | Shortcut | Action |

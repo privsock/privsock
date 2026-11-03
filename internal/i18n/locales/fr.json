@@ -1,5 +1,6 @@
 {
   "app.address_required": "l'adresse est obligatoire",
+  "app.choose_tenant": "plusieurs tenants PAM sont connectés : choisissez celui de l'entrée",
   "app.connection_not_found": "connexion introuvable",
   "app.export": "Exporter",
   "app.invalid_protocol": "protocole invalide",
@@ -9,9 +10,11 @@
   "app.no_authentication_in_progress": "aucune authentification en cours",
   "app.rdp_ssh_connections_through": "Connexions RDP / SSH via la passerelle PAM\nVersion %s",
   "app.save_mfa_caching_ssh": "Enregistrer la clé SSH MFA caching",
+  "app.tenant_not_signed_in": "vous n'êtes pas connecté au tenant PAM « %s »",
   "app.unable_to_generate_pam": "génération du fichier RDP PAM impossible : %w",
   "app.unable_to_open_detached": "ouverture de la fenêtre détachée impossible : %w",
   "app.unable_to_retrieve_pam": "récupération des machines PAM impossible : %w",
+  "app.unable_to_retrieve_pam_tenant": "récupération des machines PAM du tenant « %s » impossible : %w",
   "app.username_required": "le nom d'utilisateur est obligatoire",
   "app.you_not_signed_in": "vous n'êtes pas connecté au PAM",
   "common.mfa_caching_ssh_key": "clé SSH MFA caching indisponible : %w",
@@ -159,5 +162,9 @@
   "ssh.terminal_allocation_refused": "allocation du terminal refusée : %w",
   "ssh.unable_to_connect_to": "connexion à %s impossible : %w",
   "ssh.unable_to_create_pseudo": "création du pseudo-terminal impossible : %w",
-  "ssh.unable_to_launch_ssh": "lancement de ssh impossible : %w"
+  "ssh.unable_to_launch_ssh": "lancement de ssh impossible : %w",
+  "tray.favourites": "Favoris",
+  "tray.open_sessions": "Sessions ouvertes",
+  "tray.quit": "Quitter",
+  "tray.show_window": "Afficher Privilege Socket"
 }

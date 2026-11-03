@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 1024 1024">
+  <!-- Menu bar template: the ">_" mark in a screen, black on transparent (macOS tints it). -->
+  <rect x="176" y="236" width="672" height="552" rx="120" fill="none" stroke="#000" stroke-width="64"/>
+  <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="336,404 444,512 336,620" stroke-width="72"/>
+    <line x1="512" y1="622" x2="676" y2="622" stroke-width="68"/>
+  </g>
+</svg>

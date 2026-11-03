@@ -1,0 +1,256 @@
+package main
+
+import (
+	_ "embed"
+	"errors"
+	"io/fs"
+	"net/url"
+	"runtime"
+	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"privsock/internal/i18n"
+)
+
+// Icons of the system tray: a template image on macOS (drawn by the system in
+// the menu bar's colour), the application icon elsewhere.
+var (
+	//go:embed build/tray-template.png
+	trayTemplateIcon []byte
+	//go:embed build/tray.png
+	trayIcon []byte
+	//go:embed build/appicon.png
+	appIcon []byte
+)
+
+const mainWindowName = "main"
+
+// desktop implements shell with Wails: the main window, the detached RDP
+// windows (in the same process, on the same RDP stream), dialogs and the
+// system tray.
+type desktop struct {
+	app  *application.App
+	main *application.WebviewWindow
+	tray *application.SystemTray
+	core *App
+
+	mu       sync.Mutex
+	viewers  map[string]*application.WebviewWindow // detached RDP windows by session
+	quitting bool
+}
+
+// runDesktop creates the windows and runs the application until it quits.
+func runDesktop(core *App, about string) error {
+	dist, err := fs.Sub(assets, "frontend/dist")
+	if err != nil {
+		return err
+	}
+	d := &desktop{core: core, viewers: map[string]*application.WebviewWindow{}}
+	d.app = application.New(application.Options{
+		Name:        "Privilege Socket",
+		Description: about,
+		Icon:        appIcon,
+		Services:    []application.Service{application.NewService(core)},
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(dist)},
+		Mac: application.MacOptions{
+			// The application keeps running in the system tray.
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		// Launching the application again shows the running one.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               "io.gitlab.privsock",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) { d.showMain() },
+		},
+		ShouldQuit: func() bool {
+			d.mu.Lock()
+			d.quitting = true
+			d.mu.Unlock()
+			return true
+		},
+		OnShutdown: core.shutdown,
+	})
+
+	d.main = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             mainWindowName,
+		Title:            "Privilege Socket",
+		Width:            1360,
+		Height:           840,
+		MinWidth:         980,
+		MinHeight:        620,
+		URL:              "/",
+		BackgroundColour: application.NewRGB(24, 26, 31),
+		// Files dropped from the system (RDP exchange folder, SFTP upload) on
+		// the elements marked data-file-drop-target; the web view keeps its
+		// own drag and drop for the panes.
+		EnableFileDrop: true,
+		Mac: application.MacWindow{
+			TitleBar:                application.MacTitleBarHiddenInset,
+			InvisibleTitleBarHeight: 40,
+		},
+	})
+	d.forwardFileDrops(d.main)
+	// Closing the window keeps the application in the system tray (setting).
+	d.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		d.mu.Lock()
+		quitting := d.quitting
+		d.mu.Unlock()
+		if !quitting && core.store.Settings().CloseToTray {
+			e.Cancel()
+			d.main.Hide()
+			return
+		}
+		d.app.Quit()
+	})
+	// macOS: clicking the Dock icon shows the hidden window again.
+	d.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { d.showMain() })
+
+	d.tray = d.app.SystemTray.New()
+	if runtime.GOOS == "darwin" {
+		d.tray.SetTemplateIcon(trayTemplateIcon)
+	} else {
+		d.tray.SetIcon(trayIcon)
+	}
+	d.tray.SetTooltip("Privilege Socket")
+	d.SetTray(TrayState{})
+
+	core.start(d)
+	return d.app.Run()
+}
+
+func (d *desktop) showMain() {
+	d.main.Show()
+	d.main.UnMinimise()
+	d.main.Focus()
+}
+
+// forwardFileDrops sends the files dropped on a window to its interface:
+// the paths, the drop zone (its data-drop attribute) and the point of the
+// drop (the element under it: an SFTP folder row).
+func (d *desktop) forwardFileDrops(w *application.WebviewWindow) {
+	w.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		ctx := e.Context()
+		drop := map[string]any{"paths": ctx.DroppedFiles()}
+		if t := ctx.DropTargetDetails(); t != nil {
+			drop["target"], drop["x"], drop["y"] = t.Attributes["data-drop"], t.X, t.Y
+		}
+		w.EmitEvent("files:dropped", []any{drop})
+	})
+}
+
+// ---------------------------------------------------------------- shell
+
+func (d *desktop) Emit(name string, args []any) {
+	if args == nil {
+		args = []any{}
+	}
+	d.app.Event.Emit(name, args)
+}
+
+func (d *desktop) OpenFile(title string) (string, error) {
+	return d.app.Dialog.OpenFile().SetTitle(title).AttachToWindow(d.main).PromptForSingleSelection()
+}
+
+func (d *desktop) OpenDirectory(title string) (string, error) {
+	return d.app.Dialog.OpenFile().SetTitle(title).CanChooseFiles(false).CanChooseDirectories(true).
+		CanCreateDirectories(true).AttachToWindow(d.main).PromptForSingleSelection()
+}
+
+func (d *desktop) SaveFile(o saveOptions) (string, error) {
+	dlg := d.app.Dialog.SaveFile().SetMessage(o.Title).SetFilename(o.Filename).CanCreateDirectories(true).AttachToWindow(d.main)
+	if o.Directory != "" {
+		dlg.SetDirectory(o.Directory)
+	}
+	if o.FilterPattern != "" {
+		dlg.AddFilter(o.FilterName, o.FilterPattern)
+	}
+	return dlg.PromptForSingleSelection()
+}
+
+func (d *desktop) OpenURL(u string) { _ = d.app.Browser.OpenURL(u) }
+
+func (d *desktop) ClipboardText() (string, error) {
+	text, _ := d.app.Clipboard.Text()
+	return text, nil
+}
+
+func (d *desktop) SetClipboardText(text string) error {
+	if !d.app.Clipboard.SetText(text) {
+		return errors.New("clipboard: write refused")
+	}
+	return nil
+}
+
+func (d *desktop) OpenViewer(info ViewerInfo, onClosed func()) error {
+	w, h := info.Width, info.Height
+	if w < 640 || h < 400 {
+		w, h = 1280, 800
+	}
+	win := d.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "viewer-" + info.SessionID,
+		Title:            info.Title + " — Privilege Socket",
+		Width:            w,
+		Height:           h + 36, // viewer toolbar
+		MinWidth:         480,
+		MinHeight:        320,
+		URL:              "/?viewer=" + url.QueryEscape(info.SessionID),
+		BackgroundColour: application.NewRGB(20, 22, 27),
+		EnableFileDrop:   true,
+	})
+	d.forwardFileDrops(win)
+	win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		d.mu.Lock()
+		if d.viewers[info.SessionID] == win {
+			delete(d.viewers, info.SessionID)
+		}
+		d.mu.Unlock()
+		onClosed()
+	})
+	d.mu.Lock()
+	d.viewers[info.SessionID] = win
+	d.mu.Unlock()
+	win.Show()
+	return nil
+}
+
+func (d *desktop) CloseViewer(sessionID string) {
+	d.mu.Lock()
+	win := d.viewers[sessionID]
+	d.mu.Unlock()
+	if win != nil {
+		win.Close()
+	}
+}
+
+// SetTray rebuilds the system tray menu: show the window, the open tabs, the
+// favorites, quit.
+func (d *desktop) SetTray(state TrayState) {
+	menu := d.app.NewMenu()
+	menu.Add(i18n.T("tray.show_window")).OnClick(func(*application.Context) { d.showMain() })
+	if len(state.Sessions) > 0 {
+		menu.AddSeparator()
+		menu.Add(i18n.T("tray.open_sessions")).SetEnabled(false)
+		for _, s := range state.Sessions {
+			id := s.ID
+			menu.Add(s.Label).OnClick(func(*application.Context) {
+				d.showMain()
+				d.core.emit("tray:activate", id)
+			})
+		}
+	}
+	if len(state.Favorites) > 0 {
+		menu.AddSeparator()
+		favs := menu.AddSubmenu(i18n.T("tray.favourites"))
+		for _, f := range state.Favorites {
+			id := f.ID
+			favs.Add(f.Label).OnClick(func(*application.Context) {
+				d.showMain()
+				d.core.emit("tray:connect", id)
+			})
+		}
+	}
+	menu.AddSeparator()
+	menu.Add(i18n.T("tray.quit")).OnClick(func(*application.Context) { d.app.Quit() })
+	d.tray.SetMenu(menu)
+}

@@ -1,7 +1,6 @@
 // Typed facade over the Wails bindings generated from app.go.
-import * as Go from '../wailsjs/go/main/App';
-import * as ViewerGo from '../wailsjs/go/main/Viewer';
-import { ClipboardGetText, ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime';
+import { Clipboard, Events } from '@wailsio/runtime';
+import * as Go from '../bindings/privsock/app';
 import type { CustomTheme } from './terminal/themes';
 
 export type Protocol = 'rdp' | 'ssh' | 'postgres';
@@ -24,6 +23,9 @@ export interface Connection {
   description: string;
   favorite: boolean;
   lastUsed: string;
+  /** PAM tenant (subdomain): the portal's, or the one chosen for a local entry ("" = the only one signed in). */
+  tenant: string;
+  assetId: string;
 }
 
 export interface Entry {
@@ -37,6 +39,8 @@ export interface Entry {
   domain: string;
   networkName: string;
   description: string;
+  /** PAM tenant to connect through ("" = the only one signed in). */
+  tenant?: string;
 }
 
 export interface Settings {
@@ -82,10 +86,22 @@ export interface Settings {
   language: string;
   theme: 'dark' | 'light';
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
+  /** Closing the main window keeps the application in the system tray. */
+  closeToTray: boolean;
+}
+
+export interface TenantInfo {
+  key: string;
+  username: string;
+  subdomain: string;
+  platformDomain: string;
+  expiresAt: string;
 }
 
 export interface AppState {
   loggedIn: boolean;
+  /** Signed-in PAM tenants, in sign-in order. */
+  tenants: TenantInfo[];
   username: string;
   subdomain: string;
   platformDomain: string;
@@ -223,6 +239,7 @@ export const api = {
   authAnswer: (answer: string) => cast<AuthStep>(Go.AuthAnswer(answer)),
   authCancel: () => Go.AuthCancel(),
   logout: () => Go.Logout(),
+  logoutTenant: (key: string) => Go.LogoutTenant(key),
 
   connections: (refresh: boolean) => cast<Connection[]>(Go.ListConnections(refresh)),
   saveEntry: (e: Entry) => cast<Entry>(Go.SaveEntry(e as never)),
@@ -234,10 +251,16 @@ export const api = {
   rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
   rdpAttach: (id: string) => Go.RDPAttach(id),
   benchReport: (r: string) => Go.BenchReport(r),
-  viewerInfo: () => cast<ViewerInfo>(ViewerGo.Info()),
+  /** Session of a detached window (its URL: /?viewer=<id>), null in the main window. */
+  viewerInfo: () => {
+    const id = new URLSearchParams(location.search).get('viewer');
+    return id ? cast<ViewerInfo>(Go.ViewerInfo(id)) : Promise.resolve(null);
+  },
+  /** System tray menu: the open tabs and the favorites. */
+  setTray: (state: { sessions: { id: string; label: string }[]; favorites: { id: string; label: string }[] }) => Go.SetTray(state),
   connectionInfo: (id: string) => cast<ConnectionInfo>(Go.GetConnectionInfo(id)),
-  mfaPassword: () => Go.GetMFAPassword(),
-  saveMfaKey: () => Go.SaveMFASSHKey(),
+  mfaPassword: (tenant: string) => Go.GetMFAPassword(tenant),
+  saveMfaKey: (tenant: string) => Go.SaveMFASSHKey(tenant),
 
   sshStart: (tab: string, conn: string, cols: number, rows: number) => Go.SSHStart(tab, conn, cols, rows),
   sshWrite: (tab: string, data: string) => Go.SSHWrite(tab, data),
@@ -265,9 +288,11 @@ export const api = {
   sessions: () => cast<ExternalSession[]>(Go.ListSessions()),
   killSession: (id: string) => Go.KillSession(id),
 
-  copy: (text: string) => ClipboardSetText(text),
-  clipboardText: () => ClipboardGetText(),
-  on: EventsOn,
+  copy: (text: string) => Clipboard.SetText(text),
+  clipboardText: () => Clipboard.Text(),
+  /** Listens to an event of the application; Go sends its arguments as one array. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  on: (name: string, cb: (...args: any[]) => void) => Events.On(name, (ev) => cb(...((ev.data as unknown[]) ?? []))),
 };
 
 export function errorMessage(e: unknown): string {

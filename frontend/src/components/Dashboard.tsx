@@ -221,7 +221,7 @@ export default function Dashboard(p: Props) {
         <div>
           <h2>{p.state.username ? t('dashboard.welcome_2', { name: p.state.username.split('@')[0] }) : t('dashboard.welcome')}</h2>
           <div className="muted">
-            {t('dashboard.tenant')} <strong>{p.state.subdomain || '—'}</strong> · {t('dashboard.connections_available', { n: p.connections.length })}
+            {t('dashboard.tenant')} <strong>{p.state.tenants.map((x) => x.subdomain || x.key).join(', ') || '—'}</strong> · {t('dashboard.connections_available', { n: p.connections.length })}
           </div>
         </div>
       </div>

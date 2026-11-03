@@ -17,8 +17,9 @@ import {
   Database,
   Monitor,
   SquareTerminal,
+  X,
 } from 'lucide-react';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
+import { Browser } from '@wailsio/runtime';
 import { api, AuthStep, errorMessage, Settings } from '../api';
 import { t } from '../i18n';
 import logo from '../assets/logo.png';
@@ -38,9 +39,12 @@ interface Props {
   onLoggedIn: () => void;
   /** Version of the application (git commit), shown at the bottom. */
   version?: string;
+  /** Sign-in to an additional tenant, in a dialog over the application. */
+  onClose?: () => void;
 }
 
-export default function Login({ settings, onLoggedIn, version }: Props) {
+export default function Login({ settings, onLoggedIn, version, onClose }: Props) {
+  const dialog = !!onClose;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [subdomain, setSubdomain] = useState('');
@@ -53,7 +57,8 @@ export default function Login({ settings, onLoggedIn, version }: Props) {
   const answerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!settings) return;
+    // Another tenant: usually another account, on another subdomain.
+    if (!settings || dialog) return;
     setUsername(settings.lastUsername || '');
     setSubdomain(settings.tenantSubdomain || '');
     setIdentityUrl(settings.identityUrl || '');
@@ -115,6 +120,200 @@ export default function Login({ settings, onLoggedIn, version }: Props) {
     setBusy(false);
   };
 
+  const close = () => {
+    api.authCancel();
+    onClose?.();
+  };
+
+  const card = (
+    <div className="login-card">
+      {!step && (
+        <form onSubmit={submitLogin}>
+          {dialog ? (
+            <>
+              <div className="step-header">
+                <h2>{t('login.add_tenant')}</h2>
+                <span className="spacer" />
+                <button type="button" className="icon-btn" onClick={close} title={t('common.cancel')}>
+                  <X size={18} />
+                </button>
+              </div>
+              <p className="muted">{t('login.add_tenant_hint')}</p>
+            </>
+          ) : (
+            <>
+              <h2>{t('login.sign_in')}</h2>
+              <p className="muted">{t('login.sign_in_to_pam')}</p>
+            </>
+          )}
+
+          <label className="field">
+            <span>{t("login.username")}</span>
+            <div className="input-icon">
+              <User size={16} />
+              <input
+                autoFocus
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="prenom.nom@domaine.12345"
+                autoComplete="username"
+                spellCheck={false}
+              />
+            </div>
+          </label>
+
+          <label className="field">
+            <span>{t('common.password')} <em className="muted">{t('login.leave_empty_for_federated')}</em></span>
+            <div className="input-icon">
+              <Lock size={16} />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            </div>
+          </label>
+
+          <button type="button" className="link-btn" onClick={() => setAdvanced(!advanced)}>
+            {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {t('login.advanced_options')}
+          </button>
+          {advanced && (
+            <div className="advanced-box">
+              <label className="field">
+                <span>{t('login.tenant_subdomain')}</span>
+                <input value={subdomain} onChange={(e) => setSubdomain(e.target.value)} placeholder="moncompte" spellCheck={false} />
+              </label>
+              <label className="field">
+                <span>{t("common.identity_service_url_optional")}</span>
+                <input value={identityUrl} onChange={(e) => setIdentityUrl(e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
+              </label>
+            </div>
+          )}
+
+          {error && <div className="alert error">{error}</div>}
+
+          <button className="btn primary block" disabled={busy || !username.trim()}>
+            {busy ? <Loader2 className="spin" size={16} /> : <ShieldCheck size={16} />}
+            {t('login.sign_in_2')}
+          </button>
+        </form>
+      )}
+
+      {step?.kind === 'mechanisms' && (
+        <div>
+          <StepHeader title={t('login.mfa_verification')} onBack={cancel} />
+          <p className="muted">{step.prompt}</p>
+          <div className="mech-list">
+            {step.mechanisms?.map((m) => {
+              const Icon = mechanismIcons[m.name] || KeyRound;
+              return (
+                <button key={m.id} className="mech-btn" disabled={busy} onClick={() => run(() => api.authSelect(m.id))}>
+                  <span className="mech-icon"><Icon size={18} /></span>
+                  <span>{m.label}</span>
+                  <ChevronRight size={16} className="mech-chevron" />
+                </button>
+              );
+            })}
+          </div>
+          {error && <div className="alert error">{error}</div>}
+        </div>
+      )}
+
+      {(step?.kind === 'answer' || step?.kind === 'password') && (
+        <form onSubmit={submitAnswer}>
+          <StepHeader title={step.mechanism?.label || t('common.verification')} onBack={cancel} />
+          <p className="muted">{step.prompt}</p>
+          <label className="field">
+            <input
+              ref={answerRef}
+              type={step.kind === 'password' ? 'password' : 'text'}
+              className={step.kind === 'answer' ? 'code-input' : ''}
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              autoComplete="one-time-code"
+              spellCheck={false}
+            />
+          </label>
+          {step.url && (
+            <button type="button" className="link-btn" onClick={() => Browser.OpenURL(step.url!)}>
+              <ExternalLink size={14} /> {t("login.reopen_identity_provider_page")}
+            </button>
+          )}
+          {error && <div className="alert error">{error}</div>}
+          <button className="btn primary block" disabled={busy || !answer.trim()}>
+            {busy && <Loader2 className="spin" size={16} />} {t('common.submit')}
+          </button>
+        </form>
+      )}
+
+      {step?.kind === 'waiting' && (
+        <form onSubmit={submitAnswer}>
+          <StepHeader title={step.mechanism?.label || t('common.pending')} onBack={cancel} />
+          <div className="waiting">
+            <div className="pulse-ring">
+              {(() => {
+                const Icon = mechanismIcons[step.mechanism?.name || ''] || Smartphone;
+                return <Icon size={28} />;
+              })()}
+            </div>
+            {step.generatedValue && (
+              <div className="generated-value">
+                <span>{t('login.value_to_confirm')}</span>
+                <strong>{step.generatedValue}</strong>
+              </div>
+            )}
+            <p className="muted center">{step.prompt || t('login.approve_request_on_device')}</p>
+          </div>
+          {step.canAnswer && (
+            <>
+              <label className="field">
+                <span>{t('login.or_enter_code_you')}</span>
+                <input
+                  ref={answerRef}
+                  className="code-input"
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  autoComplete="one-time-code"
+                  spellCheck={false}
+                />
+              </label>
+              <button className="btn primary block" disabled={busy || !answer.trim()}>
+                {busy && <Loader2 className="spin" size={16} />} {t('login.verify_code')}
+              </button>
+            </>
+          )}
+          {error && <div className="alert error">{error}</div>}
+        </form>
+      )}
+
+      {step?.kind === 'idp' && (
+        <div>
+          <StepHeader title={t("login.identity_provider")} onBack={cancel} />
+          <div className="waiting">
+            <div className="pulse-ring">
+              <ExternalLink size={28} />
+            </div>
+            <p className="muted center">{step.prompt}</p>
+          </div>
+          <button className="btn block" onClick={() => Browser.OpenURL(step.url!)}>
+            <ExternalLink size={16} /> {t('login.reopen_browser')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  if (dialog) {
+    return (
+      <div className="modal-backdrop" onMouseDown={close}>
+        <div className="modal login-modal" onMouseDown={(e) => e.stopPropagation()}>
+          {card}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="login-screen">
       <div className="login-drag" />
@@ -147,167 +346,7 @@ export default function Login({ settings, onLoggedIn, version }: Props) {
       </div>
 
       <div className="login-panel">
-        <div className="login-card">
-          {!step && (
-            <form onSubmit={submitLogin}>
-              <h2>{t('login.sign_in')}</h2>
-              <p className="muted">{t('login.sign_in_to_pam')}</p>
-
-              <label className="field">
-                <span>{t("login.username")}</span>
-                <div className="input-icon">
-                  <User size={16} />
-                  <input
-                    autoFocus
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="prenom.nom@domaine.12345"
-                    autoComplete="username"
-                    spellCheck={false}
-                  />
-                </div>
-              </label>
-
-              <label className="field">
-                <span>{t('common.password')} <em className="muted">{t('login.leave_empty_for_federated')}</em></span>
-                <div className="input-icon">
-                  <Lock size={16} />
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                  />
-                </div>
-              </label>
-
-              <button type="button" className="link-btn" onClick={() => setAdvanced(!advanced)}>
-                {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {t('login.advanced_options')}
-              </button>
-              {advanced && (
-                <div className="advanced-box">
-                  <label className="field">
-                    <span>{t('login.tenant_subdomain')}</span>
-                    <input value={subdomain} onChange={(e) => setSubdomain(e.target.value)} placeholder="moncompte" spellCheck={false} />
-                  </label>
-                  <label className="field">
-                    <span>{t("common.identity_service_url_optional")}</span>
-                    <input value={identityUrl} onChange={(e) => setIdentityUrl(e.target.value)} placeholder="https://abc1234.id.domaine" spellCheck={false} />
-                  </label>
-                </div>
-              )}
-
-              {error && <div className="alert error">{error}</div>}
-
-              <button className="btn primary block" disabled={busy || !username.trim()}>
-                {busy ? <Loader2 className="spin" size={16} /> : <ShieldCheck size={16} />}
-                {t('login.sign_in_2')}
-              </button>
-            </form>
-          )}
-
-          {step?.kind === 'mechanisms' && (
-            <div>
-              <StepHeader title={t('login.mfa_verification')} onBack={cancel} />
-              <p className="muted">{step.prompt}</p>
-              <div className="mech-list">
-                {step.mechanisms?.map((m) => {
-                  const Icon = mechanismIcons[m.name] || KeyRound;
-                  return (
-                    <button key={m.id} className="mech-btn" disabled={busy} onClick={() => run(() => api.authSelect(m.id))}>
-                      <span className="mech-icon"><Icon size={18} /></span>
-                      <span>{m.label}</span>
-                      <ChevronRight size={16} className="mech-chevron" />
-                    </button>
-                  );
-                })}
-              </div>
-              {error && <div className="alert error">{error}</div>}
-            </div>
-          )}
-
-          {(step?.kind === 'answer' || step?.kind === 'password') && (
-            <form onSubmit={submitAnswer}>
-              <StepHeader title={step.mechanism?.label || t('common.verification')} onBack={cancel} />
-              <p className="muted">{step.prompt}</p>
-              <label className="field">
-                <input
-                  ref={answerRef}
-                  type={step.kind === 'password' ? 'password' : 'text'}
-                  className={step.kind === 'answer' ? 'code-input' : ''}
-                  value={answer}
-                  onChange={(e) => setAnswer(e.target.value)}
-                  autoComplete="one-time-code"
-                  spellCheck={false}
-                />
-              </label>
-              {step.url && (
-                <button type="button" className="link-btn" onClick={() => BrowserOpenURL(step.url!)}>
-                  <ExternalLink size={14} /> {t("login.reopen_identity_provider_page")}
-                </button>
-              )}
-              {error && <div className="alert error">{error}</div>}
-              <button className="btn primary block" disabled={busy || !answer.trim()}>
-                {busy && <Loader2 className="spin" size={16} />} {t('common.submit')}
-              </button>
-            </form>
-          )}
-
-          {step?.kind === 'waiting' && (
-            <form onSubmit={submitAnswer}>
-              <StepHeader title={step.mechanism?.label || t('common.pending')} onBack={cancel} />
-              <div className="waiting">
-                <div className="pulse-ring">
-                  {(() => {
-                    const Icon = mechanismIcons[step.mechanism?.name || ''] || Smartphone;
-                    return <Icon size={28} />;
-                  })()}
-                </div>
-                {step.generatedValue && (
-                  <div className="generated-value">
-                    <span>{t('login.value_to_confirm')}</span>
-                    <strong>{step.generatedValue}</strong>
-                  </div>
-                )}
-                <p className="muted center">{step.prompt || t('login.approve_request_on_device')}</p>
-              </div>
-              {step.canAnswer && (
-                <>
-                  <label className="field">
-                    <span>{t('login.or_enter_code_you')}</span>
-                    <input
-                      ref={answerRef}
-                      className="code-input"
-                      value={answer}
-                      onChange={(e) => setAnswer(e.target.value)}
-                      autoComplete="one-time-code"
-                      spellCheck={false}
-                    />
-                  </label>
-                  <button className="btn primary block" disabled={busy || !answer.trim()}>
-                    {busy && <Loader2 className="spin" size={16} />} {t('login.verify_code')}
-                  </button>
-                </>
-              )}
-              {error && <div className="alert error">{error}</div>}
-            </form>
-          )}
-
-          {step?.kind === 'idp' && (
-            <div>
-              <StepHeader title={t("login.identity_provider")} onBack={cancel} />
-              <div className="waiting">
-                <div className="pulse-ring">
-                  <ExternalLink size={28} />
-                </div>
-                <p className="muted center">{step.prompt}</p>
-              </div>
-              <button className="btn block" onClick={() => BrowserOpenURL(step.url!)}>
-                <ExternalLink size={16} /> {t('login.reopen_browser')}
-              </button>
-            </div>
-          )}
-        </div>
+        {card}
         {version && <div className="login-footer muted">{version}</div>}
       </div>
     </div>

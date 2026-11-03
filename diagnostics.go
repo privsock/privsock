@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
 	"privsock/internal/pg"
@@ -82,11 +80,14 @@ func (a *App) ClearLogs() error {
 // and the settings, where the user chooses. Returns its path ("" if canceled).
 func (a *App) CreateDiagnosticReport() (string, error) {
 	home, _ := os.UserHomeDir()
-	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
-		Title:            i18n.T("diagnostics.save_diagnostic_report"),
-		DefaultDirectory: filepath.Join(home, "Downloads"),
-		DefaultFilename:  "privsock-diagnostic-" + time.Now().Format("20060102-150405") + ".zip",
-		Filters:          []wruntime.FileFilter{{DisplayName: "Zip", Pattern: "*.zip"}},
+	if a.ui == nil {
+		return "", errNoUI
+	}
+	path, err := a.ui.SaveFile(saveOptions{
+		Title:      i18n.T("diagnostics.save_diagnostic_report"),
+		Directory:  filepath.Join(home, "Downloads"),
+		Filename:   "privsock-diagnostic-" + time.Now().Format("20060102-150405") + ".zip",
+		FilterName: "Zip", FilterPattern: "*.zip",
 	})
 	if err != nil || path == "" {
 		return "", err
