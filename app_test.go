@@ -783,19 +783,21 @@ func TestPgQuote(t *testing.T) {
 
 func TestDevDBParams(t *testing.T) {
 	t.Setenv("PRIVSOCK_DB_DEV", "host=127.0.0.1 port=55432 user=postgres password=pw dbname=shop sslmode=require junk")
-	p, err := devDBParams("")
-	if err != nil {
-		t.Fatal(err)
+	dialect, p := devDBParams("")
+	if dialect != "postgres" || p.Host != "127.0.0.1" || p.Port != 55432 || p.User != "postgres" || p.Password != "pw" || p.Database != "shop" || p.SSLMode != "require" {
+		t.Fatalf("params %s %+v", dialect, p)
 	}
-	if p.Host != "127.0.0.1" || p.Port != 55432 || p.User != "postgres" || p.Password != "pw" || p.Database != "shop" || p.SSLMode != "require" {
-		t.Fatalf("params %+v", p)
-	}
-	if p, _ := devDBParams("other"); p.Database != "other" {
+	if _, p := devDBParams("other"); p.Database != "other" {
 		t.Fatalf("database override: %+v", p)
 	}
 	t.Setenv("PRIVSOCK_DB_DEV", "host=localhost")
-	if p, _ := devDBParams(""); p.Port != 5432 || p.Database != "postgres" || p.SSLMode != "disable" {
+	if _, p := devDBParams(""); p.Port != 5432 || p.Database != "postgres" || p.SSLMode != "disable" {
 		t.Fatalf("defaults %+v", p)
+	}
+	// MySQL development server: its port, no default database.
+	t.Setenv("PRIVSOCK_DB_DEV", "dialect=mysql host=localhost user=root")
+	if dialect, p := devDBParams(""); dialect != "mysql" || p.Port != 3306 || p.Database != "" {
+		t.Fatalf("mysql defaults %s %+v", dialect, p)
 	}
 }
 

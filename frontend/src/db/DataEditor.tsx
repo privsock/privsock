@@ -22,7 +22,8 @@ import { useAsk } from '../components/Ask';
 import { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
 import { locale, t } from '../i18n';
-import { Cell, dbapi, qualified, RelationKind, TableData } from './dbapi';
+import { Cell, dbapi, RelationKind, TableData } from './dbapi';
+import { qualifiedFor, useDialect } from './dialect';
 import { buildChanges, changeCount, NewCell, newRow, noChanges, Pending, view } from './grid-changes';
 import { CellEditor, ChangesPreview, Move } from './grid-editor';
 import { isolateKeys } from './grid-keys';
@@ -65,7 +66,8 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const [preview, setPreview] = useState<{ sql: string; error: string; loading: boolean; applying: boolean } | null>(null);
   const [selRows, setSelRows] = useState<number[]>([]);
 
-  const name = qualified(schema, table);
+  const dialect = useDialect();
+  const name = qualifiedFor(dialect, schema, table);
   const editable = !!data?.editable;
   const { skip, columns } = useMemo(() => view(data), [data]);
   const origRows = data?.result.rows || [];

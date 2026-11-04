@@ -189,3 +189,17 @@ func TestDBConnectionUser(t *testing.T) {
 		t.Fatal(DBProxy("acme", "example.cloud"))
 	}
 }
+
+func TestMySQLProxy(t *testing.T) {
+	if MySQLProxy("acme", "example.cloud") != "acme.mysql.example.cloud" || MySQLProxyPort != 3306 {
+		t.Fatal(MySQLProxy("acme", "example.cloud"))
+	}
+	got := MySQLCommand("mysql", "acme.mysql.example.cloud", "john#acme@db", "shop")
+	want := []string{"mysql", "--host=acme.mysql.example.cloud", "--port=3306", "--user=john#acme@db", "--enable-cleartext-plugin", "--ssl-mode=VERIFY_IDENTITY", "--database=shop"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("command %q", got)
+	}
+	if got := MySQLCommand("mysql", "h", "u", ""); len(got) != 6 {
+		t.Fatalf("without database %q", got)
+	}
+}

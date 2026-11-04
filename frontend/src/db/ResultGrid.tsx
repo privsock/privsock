@@ -20,6 +20,7 @@ import type { Cell, ResultColumn } from './dbapi';
 import { columnWidth, download, toCSV, toInsert, toJSON, toTSV } from './grid-format';
 import { isolateKeys } from './grid-keys';
 import ValueViewer from './grid-viewer';
+import { quoteIdentFor, useDialect } from './dialect';
 import './console.css';
 
 export const ROW_H = 22;
@@ -99,6 +100,7 @@ export interface ResultGridProps {
 }
 
 export default function ResultGrid(p: ResultGridProps) {
+  const dialect = useDialect();
   const { columns, rows } = p;
   const toast = useToast();
   const scroll = useRef<HTMLDivElement>(null);
@@ -309,7 +311,7 @@ export default function ResultGrid(p: ResultGridProps) {
     items.push(
       { label: t('common.copy'), icon: <Copy size={14} />, shortcut: '⌘C', disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
       { label: t('db.copy_with_headers'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows, true)) },
-      { label: t('db.copy_as_insert'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows)) },
+      { label: t('db.copy_as_insert'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows, (n) => quoteIdentFor(dialect, n))) },
       { label: t('db.copy_as_csv'), icon: <FileSpreadsheet size={14} />, disabled: !has, onClick: () => copyText(toCSV(data.cols, data.rows)) },
       { label: t('db.copy_as_json'), icon: <FileJson size={14} />, disabled: !has, onClick: () => copyText(toJSON(data.cols, data.rows)) },
       { label: t('db.copy_column_name'), icon: <Tag size={14} />, disabled: col === undefined, onClick: () => col !== undefined && copyText(columns[col].name) },

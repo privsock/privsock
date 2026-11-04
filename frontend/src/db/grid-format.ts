@@ -62,8 +62,8 @@ export function sqlLiteral(c: ResultColumn | undefined, v: Cell): string {
   return `'${v.replace(/'/g, "''")}'`;
 }
 
-export function toInsert(table: string, cols: ResultColumn[], rows: Cell[][]): string {
-  const names = cols.map((c) => quoteIdent(c.name)).join(', ');
+export function toInsert(table: string, cols: ResultColumn[], rows: Cell[][], quote: (name: string) => string = quoteIdent): string {
+  const names = cols.map((c) => quote(c.name)).join(', ');
   return rows.map((r) => `INSERT INTO ${table} (${names}) VALUES (${r.map((v, i) => sqlLiteral(cols[i], v)).join(', ')});`).join('\n');
 }
 

@@ -9,6 +9,7 @@ import { useToast } from '../components/Toasts';
 import { t } from '../i18n';
 import { Column, ColumnDef, dbapi, Operation, QueryError } from './dbapi';
 import { COMMON_TYPES, list, queryErrorText } from './explorer-model';
+import { MYSQL_TYPES, useDialect } from './dialect';
 import './explorer.css';
 
 const noop = () => {};
@@ -310,9 +311,10 @@ function FormModal({ title, onClose, valid, onPreview, children, wide }: { title
 }
 
 function TypeList() {
+  const dialect = useDialect();
   return (
     <datalist id="db-pg-types">
-      {COMMON_TYPES.map((x) => (
+      {(dialect === 'mysql' ? MYSQL_TYPES : COMMON_TYPES).map((x) => (
         <option key={x} value={x} />
       ))}
     </datalist>
@@ -338,6 +340,47 @@ function OwnerSelect({ tabId, value, onChange, label }: { tabId: string; value: 
 // ---------------------------------------------------------------- databases, schemas
 
 function CreateDatabaseForm({ tabId, onClose, onSubmit }: { tabId: string; onClose: () => void; onSubmit: Submit }) {
+  if (useDialect() === 'mysql') return <CreateMySQLDatabaseForm onClose={onClose} onSubmit={onSubmit} />;
+  return <CreatePgDatabaseForm tabId={tabId} onClose={onClose} onSubmit={onSubmit} />;
+}
+
+/** MySQL: character set and collation (no owner, template). */
+function CreateMySQLDatabaseForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: Submit }) {
+  const [name, setName] = useState('');
+  const [charset, setCharset] = useState('utf8mb4');
+  const [collation, setCollation] = useState('');
+  const go = () => onSubmit({ kind: 'create_database', name: name.trim(), encoding: charset.trim(), collation: collation.trim() }, t('db.new_database'));
+  return (
+    <FormModal title={t('db.new_database')} onClose={onClose} valid={!!name.trim()} onPreview={go}>
+      <label className="field">
+        <span>{t('common.name')}</span>
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+      </label>
+      <div className="form-grid">
+        <label className="field">
+          <span>{t('db.character_set')}</span>
+          <input list="db-charsets" value={charset} onChange={(e) => setCharset(e.target.value)} spellCheck={false} />
+          <datalist id="db-charsets">
+            {['utf8mb4', 'utf8mb3', 'latin1', 'ascii', 'binary'].map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </label>
+        <label className="field">
+          <span>{t('db.collation')}</span>
+          <input list="db-collations" value={collation} placeholder={t('db.server_default')} onChange={(e) => setCollation(e.target.value)} spellCheck={false} />
+          <datalist id="db-collations">
+            {['utf8mb4_0900_ai_ci', 'utf8mb4_unicode_ci', 'utf8mb4_general_ci', 'utf8mb4_bin', 'latin1_swedish_ci'].map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </label>
+      </div>
+    </FormModal>
+  );
+}
+
+function CreatePgDatabaseForm({ tabId, onClose, onSubmit }: { tabId: string; onClose: () => void; onSubmit: Submit }) {
   const [name, setName] = useState('');
   const [owner, setOwner] = useState('');
   const [template, setTemplate] = useState('');
@@ -395,9 +438,13 @@ function CreateSchemaForm({ tabId, db, onClose, onSubmit }: { tabId: string; db:
 const emptyColumn = (): ColumnDef => ({ name: '', type: '', nullable: true, default: '', primaryKey: false, unique: false, comment: '' });
 
 function CreateTableForm({ db, schema, onClose, onSubmit }: { db: string; schema: string; onClose: () => void; onSubmit: Submit }) {
+  const dialect = useDialect();
   const [name, setName] = useState('');
   const [comment, setComment] = useState('');
-  const [cols, setCols] = useState<ColumnDef[]>([{ ...emptyColumn(), name: 'id', type: 'bigserial', nullable: false, primaryKey: true }, emptyColumn()]);
+  const [cols, setCols] = useState<ColumnDef[]>([
+    { ...emptyColumn(), name: 'id', type: dialect === 'mysql' ? 'bigint auto_increment' : 'bigserial', nullable: false, primaryKey: true },
+    emptyColumn(),
+  ]);
   const setCol = (i: number, patch: Partial<ColumnDef>) =>
     setCols((l) =>
       l.map((c, j) => {

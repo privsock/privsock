@@ -6,26 +6,84 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
-	"privsock/internal/pg"
+	"privsock/internal/sqldb"
 	"privsock/internal/sshterm"
 )
 
-// Database tabs: PostgreSQL through the PAM database proxy (explorer, SQL
-// consoles, data editors, administration) and psql in a terminal (CLI).
+// Database tabs: PostgreSQL and MySQL / MariaDB through the PAM database
+// proxy (explorer, SQL consoles, data editors, administration) and the
+// command-line client (psql, mysql) in a terminal. Both engines have the same
+// API (internal/sqldb types): each tab remembers its engine.
+
+// dbEngine is a database engine of the tabs (internal/pg, internal/mysql).
+type dbEngine interface {
+	Open(tabID string, p sqldb.ConnParams) (sqldb.ServerInfo, error)
+	Close(tabID string)
+	CloseAll()
+	Databases(tabID string) ([]sqldb.Database, error)
+	Schemas(tabID, db string) ([]sqldb.Schema, error)
+	Objects(tabID, db, schema string) (sqldb.SchemaObjects, error)
+	TableDetails(tabID, db, schema, table string) (sqldb.TableDetails, error)
+	Roles(tabID string) ([]sqldb.Role, error)
+	DDL(tabID, db, kind, schema, name string) (string, error)
+	Completion(tabID, db string) (sqldb.Completion, error)
+	Query(ctx context.Context, tabID, consoleID, db, sql string, maxRows int) (sqldb.QueryResult, error)
+	Cancel(tabID, consoleID string)
+	SetAutoCommit(tabID, consoleID string, auto bool) error
+	Commit(tabID, consoleID string) (sqldb.QueryResult, error)
+	Rollback(tabID, consoleID string) (sqldb.QueryResult, error)
+	CloseConsole(tabID, consoleID string)
+	TableData(tabID, db, schema, table string, req sqldb.DataRequest) (sqldb.TableData, error)
+	ApplyChanges(tabID, db, schema, table string, changes []sqldb.RowChange, dryRun bool) (string, error)
+	BuildSQL(tabID string, op sqldb.Operation) (string, error)
+	Exec(tabID, db, sql string) (sqldb.QueryResult, error)
+}
+
+// dbTabs remembers the engine of each database tab.
+type dbTabs struct {
+	mu   sync.Mutex
+	tabs map[string]dbEngine
+}
+
+// db returns the engine of a tab (PostgreSQL when unknown: the calls then
+// fail with "not connected").
+func (a *App) db(tabID string) dbEngine {
+	a.dbs.mu.Lock()
+	defer a.dbs.mu.Unlock()
+	if e := a.dbs.tabs[tabID]; e != nil {
+		return e
+	}
+	return a.pg
+}
+
+// closeAllDB disconnects every database tab.
+func (a *App) closeAllDB() {
+	a.pg.CloseAll()
+	a.my.CloseAll()
+	a.dbs.mu.Lock()
+	a.dbs.tabs = map[string]dbEngine{}
+	a.dbs.mu.Unlock()
+}
 
 // DevDBConnection is the connection of the development mode: PRIVSOCK_DB_DEV
-// holds libpq parameters of a local server (see tools/devpg), opened without
-// the PAM proxy nor login.
+// holds libpq-style parameters of a local server (see tools/devpg; with
+// "dialect=mysql" a MySQL server, see tools/devmysql), opened without the PAM
+// proxy nor login.
 const DevDBConnection = "dev:local"
 
-func devDBParams(db string) (pg.ConnParams, error) {
-	p := pg.ConnParams{Port: 5432, SSLMode: "disable", Database: "postgres"}
+// devDBParams returns the dialect and the parameters of the development server.
+func devDBParams(db string) (string, sqldb.ConnParams) {
+	dialect := sqldb.DialectPostgres
+	p := sqldb.ConnParams{SSLMode: "disable"}
 	for _, kv := range strings.Fields(os.Getenv("PRIVSOCK_DB_DEV")) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
+		case "dialect":
+			dialect = v
 		case "host":
 			p.Host = v
 		case "port":
@@ -40,174 +98,229 @@ func devDBParams(db string) (pg.ConnParams, error) {
 			p.SSLMode = v
 		}
 	}
+	if p.Port == 0 {
+		p.Port = map[string]int{sqldb.DialectMySQL: 3306}[dialect]
+		if p.Port == 0 {
+			p.Port = 5432
+		}
+	}
+	if p.Database == "" && dialect == sqldb.DialectPostgres {
+		p.Database = "postgres"
+	}
 	if db != "" {
 		p.Database = db
 	}
-	return p, nil
+	return dialect, p
 }
 
-// dbParams resolves the proxy connection of a database target, with a fresh
-// MFA caching token (DPA-DB).
-func (a *App) dbParams(connectionID, db string) (pg.ConnParams, error) {
+// dbParams resolves the proxy connection of a database target (its dialect:
+// "postgres" or "mysql"), with a fresh MFA caching token (DPA-DB).
+func (a *App) dbParams(connectionID, db string) (string, sqldb.ConnParams, error) {
 	if connectionID == DevDBConnection && os.Getenv("PRIVSOCK_DB_DEV") != "" {
-		return devDBParams(db)
+		dialect, p := devDBParams(db)
+		return dialect, p, nil
 	}
 	c, err := a.findConnection(connectionID)
 	if err != nil {
-		return pg.ConnParams{}, err
+		return "", sqldb.ConnParams{}, err
 	}
-	if c.Protocol != "postgres" {
-		return pg.ConnParams{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
+	if c.Protocol != "postgres" && c.Protocol != "mysql" {
+		return "", sqldb.ConnParams{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
 	}
 	client, err := a.clientFor(c)
 	if err != nil {
-		return pg.ConnParams{}, err
+		return "", sqldb.ConnParams{}, err
 	}
 	claims, err := client.Claims()
 	if err != nil {
-		return pg.ConnParams{}, err
+		return "", sqldb.ConnParams{}, err
 	}
 	token, err := client.MFACachingDBPassword()
 	if err != nil {
-		return pg.ConnParams{}, i18n.Errorf("db.database_mfa_caching_token", err)
+		return "", sqldb.ConnParams{}, i18n.Errorf("db.database_mfa_caching_token", err)
 	}
 	s := a.store.Settings()
-	if db == "" {
-		db = s.DBDefaultDatabase
-	}
-	if db == "" {
-		db = "postgres"
-	}
-	return pg.ConnParams{
-		Host:     launch.DBProxy(claims.Subdomain, claims.PlatformDomain),
-		Port:     launch.DBProxyPort,
+	p := sqldb.ConnParams{
 		User:     launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName),
 		Password: token,
 		Database: db,
 		SSLMode:  s.DBSSLMode,
-	}, nil
+	}
+	if c.Protocol == "mysql" {
+		// No default database: the explorer lists them all.
+		p.Host, p.Port = launch.MySQLProxy(claims.Subdomain, claims.PlatformDomain), launch.MySQLProxyPort
+		return sqldb.DialectMySQL, p, nil
+	}
+	if p.Database == "" {
+		p.Database = s.DBDefaultDatabase
+	}
+	if p.Database == "" {
+		p.Database = "postgres"
+	}
+	p.Host, p.Port = launch.DBProxy(claims.Subdomain, claims.PlatformDomain), launch.DBProxyPort
+	return sqldb.DialectPostgres, p, nil
 }
 
-// DBOpen connects a database tab to a PostgreSQL target.
-func (a *App) DBOpen(tabID, connectionID string) (pg.ServerInfo, error) {
-	p, err := a.dbParams(connectionID, "")
+// DBOpen connects a database tab to a PostgreSQL or MySQL target.
+func (a *App) DBOpen(tabID, connectionID string) (sqldb.ServerInfo, error) {
+	dialect, p, err := a.dbParams(connectionID, "")
 	if err != nil {
-		return pg.ServerInfo{}, err
+		return sqldb.ServerInfo{}, err
 	}
-	return a.pg.Open(tabID, p)
+	var e dbEngine = a.pg
+	if dialect == sqldb.DialectMySQL {
+		e = a.my
+	}
+	info, err := e.Open(tabID, p)
+	if err != nil {
+		return info, err
+	}
+	a.dbs.mu.Lock()
+	a.dbs.tabs[tabID] = e
+	a.dbs.mu.Unlock()
+	return info, nil
 }
 
 // DBClose disconnects a database tab.
-func (a *App) DBClose(tabID string) { a.pg.Close(tabID) }
+func (a *App) DBClose(tabID string) {
+	a.db(tabID).Close(tabID)
+	a.dbs.mu.Lock()
+	delete(a.dbs.tabs, tabID)
+	a.dbs.mu.Unlock()
+}
 
 // DBDatabases lists the databases of the server.
-func (a *App) DBDatabases(tabID string) ([]pg.Database, error) { return a.pg.Databases(tabID) }
+func (a *App) DBDatabases(tabID string) ([]sqldb.Database, error) {
+	return a.db(tabID).Databases(tabID)
+}
 
-// DBSchemas lists the schemas of a database.
-func (a *App) DBSchemas(tabID, db string) ([]pg.Schema, error) { return a.pg.Schemas(tabID, db) }
+// DBSchemas lists the schemas of a database (MySQL: the database itself).
+func (a *App) DBSchemas(tabID, db string) ([]sqldb.Schema, error) {
+	return a.db(tabID).Schemas(tabID, db)
+}
 
 // DBObjects lists the objects of a schema.
-func (a *App) DBObjects(tabID, db, schema string) (pg.SchemaObjects, error) {
-	return a.pg.Objects(tabID, db, schema)
+func (a *App) DBObjects(tabID, db, schema string) (sqldb.SchemaObjects, error) {
+	return a.db(tabID).Objects(tabID, db, schema)
 }
 
 // DBTableDetails describes a relation.
-func (a *App) DBTableDetails(tabID, db, schema, table string) (pg.TableDetails, error) {
-	return a.pg.TableDetails(tabID, db, schema, table)
+func (a *App) DBTableDetails(tabID, db, schema, table string) (sqldb.TableDetails, error) {
+	return a.db(tabID).TableDetails(tabID, db, schema, table)
 }
 
-// DBRoles lists the roles of the server.
-func (a *App) DBRoles(tabID string) ([]pg.Role, error) { return a.pg.Roles(tabID) }
+// DBRoles lists the roles (MySQL: accounts) of the server.
+func (a *App) DBRoles(tabID string) ([]sqldb.Role, error) { return a.db(tabID).Roles(tabID) }
 
 // DBDDL returns the SQL definition of an object.
 func (a *App) DBDDL(tabID, db, kind, schema, name string) (string, error) {
-	return a.pg.DDL(tabID, db, kind, schema, name)
+	return a.db(tabID).DDL(tabID, db, kind, schema, name)
 }
 
 // DBCompletion returns the metadata of the SQL editor completion.
-func (a *App) DBCompletion(tabID, db string) (pg.Completion, error) {
-	return a.pg.Completion(tabID, db)
+func (a *App) DBCompletion(tabID, db string) (sqldb.Completion, error) {
+	return a.db(tabID).Completion(tabID, db)
 }
 
 // DBQuery runs a script in a console.
-func (a *App) DBQuery(tabID, consoleID, db, sql string) (pg.QueryResult, error) {
+func (a *App) DBQuery(tabID, consoleID, db, sql string) (sqldb.QueryResult, error) {
 	maxRows := a.store.Settings().DBMaxRows
 	if maxRows <= 0 {
 		maxRows = 500
 	}
-	return a.pg.Query(context.Background(), tabID, consoleID, db, sql, maxRows)
+	return a.db(tabID).Query(context.Background(), tabID, consoleID, db, sql, maxRows)
 }
 
 // DBCancel cancels the statement running in a console.
-func (a *App) DBCancel(tabID, consoleID string) { a.pg.Cancel(tabID, consoleID) }
+func (a *App) DBCancel(tabID, consoleID string) { a.db(tabID).Cancel(tabID, consoleID) }
 
 // DBSetAutoCommit switches a console between auto-commit and manual transactions.
 func (a *App) DBSetAutoCommit(tabID, consoleID string, auto bool) error {
-	return a.pg.SetAutoCommit(tabID, consoleID, auto)
+	return a.db(tabID).SetAutoCommit(tabID, consoleID, auto)
 }
 
 // DBCommit commits the transaction of a console.
-func (a *App) DBCommit(tabID, consoleID string) (pg.QueryResult, error) {
-	return a.pg.Commit(tabID, consoleID)
+func (a *App) DBCommit(tabID, consoleID string) (sqldb.QueryResult, error) {
+	return a.db(tabID).Commit(tabID, consoleID)
 }
 
 // DBRollback rolls back the transaction of a console.
-func (a *App) DBRollback(tabID, consoleID string) (pg.QueryResult, error) {
-	return a.pg.Rollback(tabID, consoleID)
+func (a *App) DBRollback(tabID, consoleID string) (sqldb.QueryResult, error) {
+	return a.db(tabID).Rollback(tabID, consoleID)
 }
 
 // DBCloseConsole closes the connection of a console.
-func (a *App) DBCloseConsole(tabID, consoleID string) { a.pg.CloseConsole(tabID, consoleID) }
+func (a *App) DBCloseConsole(tabID, consoleID string) { a.db(tabID).CloseConsole(tabID, consoleID) }
 
 // DBTableData returns a page of a relation.
-func (a *App) DBTableData(tabID, db, schema, table string, req pg.DataRequest) (pg.TableData, error) {
-	return a.pg.TableData(tabID, db, schema, table, req)
+func (a *App) DBTableData(tabID, db, schema, table string, req sqldb.DataRequest) (sqldb.TableData, error) {
+	return a.db(tabID).TableData(tabID, db, schema, table, req)
 }
 
 // DBApplyChanges saves the editions of a data editor (or previews their SQL).
-func (a *App) DBApplyChanges(tabID, db, schema, table string, changes []pg.RowChange, dryRun bool) (string, error) {
-	return a.pg.ApplyChanges(tabID, db, schema, table, changes, dryRun)
+func (a *App) DBApplyChanges(tabID, db, schema, table string, changes []sqldb.RowChange, dryRun bool) (string, error) {
+	return a.db(tabID).ApplyChanges(tabID, db, schema, table, changes, dryRun)
 }
 
 // DBBuildSQL turns an administration operation into SQL, for review.
-func (a *App) DBBuildSQL(tabID string, op pg.Operation) (string, error) {
-	return a.pg.BuildSQL(tabID, op)
+func (a *App) DBBuildSQL(tabID string, op sqldb.Operation) (string, error) {
+	return a.db(tabID).BuildSQL(tabID, op)
 }
 
 // DBExec runs administration SQL in auto-commit.
-func (a *App) DBExec(tabID, db, sql string) (pg.QueryResult, error) { return a.pg.Exec(tabID, db, sql) }
+func (a *App) DBExec(tabID, db, sql string) (sqldb.QueryResult, error) {
+	return a.db(tabID).Exec(tabID, db, sql)
+}
 
-// DBPsqlStart opens psql in a terminal tab (CLI) on a database of the target.
-// The token goes through PGPASSWORD, never on the command line. Output and
-// input use the terminal API (SSHWrite, SSHResize, SSHClose).
+// DBPsqlStart opens the command-line client of the target in a terminal tab:
+// psql (PostgreSQL) or mysql (MySQL / MariaDB), on a database. The token
+// goes through the environment (PGPASSWORD, MYSQL_PWD), never on the command
+// line. Output and input use the terminal API (SSHWrite, SSHResize, SSHClose).
 func (a *App) DBPsqlStart(tabID, connectionID, db string, cols, rows int) error {
-	p, err := a.dbParams(connectionID, db)
+	dialect, p, err := a.dbParams(connectionID, db)
 	if err != nil {
 		return err
 	}
 	s := a.store.Settings()
-	psql := s.PsqlPath
-	if psql == "" {
-		psql = "psql"
+	var cmd *sshterm.Command
+	if dialect == sqldb.DialectMySQL {
+		client := s.MySQLPath
+		if client == "" {
+			client = "mysql"
+		}
+		args := launch.MySQLCommand(client, p.Host, p.User, p.Database)[1:]
+		if p.Port != launch.MySQLProxyPort {
+			args[1] = "--port=" + strconv.Itoa(p.Port)
+		}
+		switch p.SSLMode {
+		case "require":
+			args[4] = "--ssl-mode=REQUIRED"
+		case "disable":
+			args = append(args[:3], args[5:]...) // no TLS: no clear text password either
+		}
+		cmd = &sshterm.Command{Path: client, Args: args, Env: []string{"MYSQL_PWD=" + p.Password}}
+	} else {
+		psql := s.PsqlPath
+		if psql == "" {
+			psql = "psql"
+		}
+		sslmode := p.SSLMode
+		if sslmode == "" {
+			sslmode = "verify-full"
+		}
+		if p.Port == 0 {
+			p.Port = launch.DBProxyPort
+		}
+		conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
+			p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
+		env := []string{"PGPASSWORD=" + p.Password}
+		if sslmode == "verify-full" {
+			// The proxy has a public certificate: the system roots verify it.
+			env = append(env, "PGSSLROOTCERT=system")
+		}
+		cmd = &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: env}
 	}
-	sslmode := p.SSLMode
-	if sslmode == "" {
-		sslmode = "verify-full"
-	}
-	if p.Port == 0 {
-		p.Port = launch.DBProxyPort
-	}
-	conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
-		p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
-	env := []string{"PGPASSWORD=" + p.Password}
-	if sslmode == "verify-full" {
-		// The proxy has a public certificate: the system roots verify it.
-		env = append(env, "PGSSLROOTCERT=system")
-	}
-	err = a.ssh.Open(tabID, sshterm.Params{
-		Cols: cols, Rows: rows,
-		Command: &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: env},
-	})
+	err = a.ssh.Open(tabID, sshterm.Params{Cols: cols, Rows: rows, Command: cmd})
 	if err == nil {
 		a.emit("sessions:changed")
 	}

@@ -269,6 +269,8 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 			return "ssh"
 		case strings.Contains(c, "postgres") || c == "pg" || c == "psql":
 			return "postgres"
+		case strings.Contains(c, "mysql") || strings.Contains(c, "mariadb"):
+			return "mysql"
 		}
 	}
 	hint := strings.ToLower(a.PlatformType + " " + a.OsType + " " + a.PlatformID + " " + a.AssetType)
@@ -279,6 +281,8 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 		return "ssh"
 	case strings.Contains(hint, "postgres"):
 		return "postgres"
+	case strings.Contains(hint, "mysql") || strings.Contains(hint, "mariadb"):
+		return "mysql"
 	}
 	return ""
 }

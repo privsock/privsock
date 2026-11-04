@@ -2292,3 +2292,11 @@ code {
   background: rgba(124, 77, 220, 0.12);
   color: #7c4ddc;
 }
+.proto-mysql {
+  background: rgba(240, 150, 60, 0.16);
+  color: #f0963c;
+}
+[data-theme='light'] .proto-mysql {
+  background: rgba(214, 112, 20, 0.12);
+  color: #c4660f;
+}

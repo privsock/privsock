@@ -360,7 +360,8 @@ export default function App() {
     const tabId = `psql-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const c = connections.find((x) => x.id === connectionId);
     const tenant = c ? tenantOf(c) : '';
-    setTabs((t) => [...t, { kind: 'psql', tabId, connectionId, title: `${name} — psql (${db})`, status: 'connecting', db, tenant }]);
+    const cli = c?.protocol === 'mysql' ? 'mysql' : 'psql';
+    setTabs((t) => [...t, { kind: 'psql', tabId, connectionId, title: db ? `${name} — ${cli} (${db})` : `${name} — ${cli}`, status: 'connecting', db, tenant }]);
     setActiveTab(tabId);
   };
 
@@ -438,7 +439,9 @@ export default function App() {
         ...(c.protocol === 'ssh' ? [{ label: t('app.file_transfer_sftp'), icon: <FolderSync size={15} />, onClick: () => openSftp(c) }] : []),
         ...(c.protocol === 'postgres'
           ? [{ label: t('app.psql_console'), icon: <SquareTerminal size={15} />, onClick: () => openPsql(c.id, settings?.dbDefaultDatabase || 'postgres', c.name) }]
-          : []),
+          : c.protocol === 'mysql'
+            ? [{ label: t('app.mysql_console'), icon: <SquareTerminal size={15} />, onClick: () => openPsql(c.id, '', c.name) }]
+            : []),
         { separator: true, label: '' },
         { label: c.favorite ? t('app.remove_from_favourites') : t('app.add_to_favourites'), icon: <Star size={15} />, onClick: () => toggleFavorite(c) },
         { label: t("common.copy_address"), icon: <Copy size={15} />, onClick: () => api.copy(c.address) },

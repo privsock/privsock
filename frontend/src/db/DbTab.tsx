@@ -10,9 +10,11 @@ import { Database, dbapi, RelationKind, ServerInfo } from './dbapi';
 import Explorer, { DdlTarget, ExplorerHandle } from './Explorer';
 import SqlConsole from './SqlConsole';
 import DataEditor from './DataEditor';
-import RoleEditor from './RoleEditor';
+import RoleEditor, { RoleEditorProps } from './RoleEditor';
+import AccountEditor from './AccountEditor';
 import { DdlView, PropertiesView } from './explorer-views';
 import { formatSize } from './explorer-model';
+import { cliName, Dialect, DialectContext, serverLabel } from './dialect';
 import './explorer.css';
 
 export interface DbTabProps {
@@ -21,7 +23,7 @@ export interface DbTabProps {
   title: string;
   active: boolean;
   onStatus: (tabId: string, status: string) => void;
-  /** Opens psql (CLI) on a database of the target, in a terminal tab. */
+  /** Opens the command-line client (psql, mysql) on a database of the target, in a terminal tab. */
   onOpenPsql: (db: string) => void;
 }
 
@@ -83,7 +85,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const retry = () => setAttempt((a) => a + 1);
 
   const dbNames = databases.map((d) => d.name);
-  const currentDb = selectedDb || server?.defaultDatabase || dbNames[0] || 'postgres';
+  const dialect: Dialect = server?.dialect === 'mysql' ? 'mysql' : 'postgres';
+  const serverName = serverLabel(dialect, server?.version);
+  const currentDb = selectedDb || server?.defaultDatabase || dbNames[0] || (dialect === 'mysql' ? '' : 'postgres');
 
   // ------------------------------------------------------------ inner tabs
   const show = (tab: InnerTab) => {
@@ -185,11 +189,12 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const connected = status === 'connected';
 
   return (
+    <DialectContext.Provider value={dialect}>
     <div className="db-tab" style={{ display: active ? 'flex' : 'none' }}>
       <div className="rdp-toolbar db-toolbar">
         <span className={`tab-dot status-${status}`} />
         <span className="rdp-title">{title}</span>
-        {server && <span className="db-chip" title={t('db.server_version')}>PostgreSQL {server.version}</span>}
+        {server && <span className="db-chip" title={t('db.server_version')}>{serverName} {server.version}</span>}
         {server && (
           <span className="db-chip" title={t('db.current_user')}>
             <User size={11} /> {server.currentUser}
@@ -202,8 +207,8 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         <button className="btn small ghost" disabled={!connected} onClick={() => openConsole(currentDb)} title={t('db.new_sql_console_in', { db: currentDb })}>
           <SquareTerminal size={14} /> {t('db.console')}
         </button>
-        <button className="btn small ghost" disabled={!connected} onClick={() => onOpenPsql(currentDb)} title={t('db.open_psql_on', { db: currentDb })}>
-          <Terminal size={14} /> psql
+        <button className="btn small ghost" disabled={!connected} onClick={() => onOpenPsql(currentDb)} title={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })}>
+          <Terminal size={14} /> {cliName(dialect)}
         </button>
         <span className="spacer" />
         <span className="muted db-current-db" title={t('db.selected_database')}>{connected ? currentDb : ''}</span>
@@ -245,7 +250,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
           {status === 'connecting' && (
             <div className="db-connecting">
               <Loader2 size={20} className="spin" />
-              <strong>{t('db.connecting_to_postgresql')}</strong>
+              <strong>{t('db.connecting_to_database')}</strong>
               <span className="muted">{t('db.mfa_caching_token_pam')}</span>
             </div>
           )}
@@ -345,7 +350,8 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                     />
                   )}
                   {x.kind === 'role' && (
-                    <RoleEditor
+                    <RoleEditorFor
+                      dialect={dialect}
                       tabId={tabId}
                       role={x.role}
                       db={server?.defaultDatabase || currentDb}
@@ -371,7 +377,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
 
       {showInfo && server && (
         <Modal
-          title={t('db.postgresql_server')}
+          title={t('db.server_info_title', { name: serverName })}
           onClose={() => setShowInfo(false)}
           footer={
             <>
@@ -389,7 +395,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
               {server.superuser && <span className="db-chip warn">{t('db.superuser')}</span>}
             </dd>
             <dt>{t('db.default_database')}</dt>
-            <dd>{server.defaultDatabase}</dd>
+            <dd>{server.defaultDatabase || '—'}</dd>
             <dt>{t('common.databases')}</dt>
             <dd>
               {databases.length
@@ -400,5 +406,12 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         </Modal>
       )}
     </div>
+    </DialectContext.Provider>
   );
+}
+
+/** Role editor of the dialect: PostgreSQL roles, MySQL accounts. */
+function RoleEditorFor(p: RoleEditorProps & { dialect: Dialect }) {
+  const { dialect, ...props } = p;
+  return dialect === 'mysql' ? <AccountEditor {...props} /> : <RoleEditor {...props} />;
 }

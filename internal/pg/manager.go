@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // Through the PAM proxy, a first connection can be slow (authentication,
@@ -79,7 +80,7 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
 	defer cancel()
-	info := ServerInfo{DefaultDatabase: p.Database}
+	info := ServerInfo{Dialect: sqldb.DialectPostgres, DefaultDatabase: p.Database}
 	err = pool.QueryRow(ctx, `SELECT current_setting('server_version'), current_user::text, current_setting('is_superuser') = 'on'`).
 		Scan(&info.Version, &info.CurrentUser, &info.Superuser)
 	if err != nil {

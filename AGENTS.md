@@ -72,6 +72,8 @@ Connection manager backed by the **PAM access gateway**:
     the server on the right, FileZilla-style;
 - **PostgreSQL**: explorer, SQL consoles, data editor, administration and `psql` through the
   PAM database proxy (see "PostgreSQL databases");
+- **MySQL / MariaDB**: the same database tab, through the PAM MySQL proxy (see "MySQL /
+  MariaDB databases");
 - RDP: **exchange folder** fed by drag and drop, and **shared folders** (drive redirection,
   `\\tsclient\<name>` in the session);
 - local entries (known targets missing from the portal), folders, favorites, recents,
@@ -93,7 +95,9 @@ frontend/src/rdp            <canvas> display, keyboard/mouse, tab and detached w
 internal/sshterm            Embedded SSH and SFTP sessions (OpenSSH or x/crypto/ssh, TOFU on the gateway)
 internal/files              Listing, rename, delete and recursive copies local ⇄ SFTP
 frontend/src/sftp           File transfer tab (two panes, transfer queue)
+internal/sqldb              Types shared by the database engines (explorer, results, operations)
 internal/pg                 PostgreSQL engine (pgx): introspection, queries, DDL, data editing
+internal/mysql              MySQL / MariaDB engine (go-sql-driver/mysql), same API as internal/pg
 frontend/src/db             Database tab: explorer, SQL consoles, data editor, administration
 internal/i18n               Go translations and system language detection
 internal/store              Settings and local entries (JSON in the config folder)
@@ -123,6 +127,53 @@ prompts, which cannot be used in a GUI. `internal/pam/identity.go` therefore rep
 same authentication dialog as a state machine. The resulting platform token is then injected
 into `auth.IdsecISPAuth`, and every call goes through the SDK: `access/assets`, `sia/sso`
 and token refresh.
+
+### MySQL / MariaDB databases
+
+MySQL and MariaDB targets (portal assets whose protocol, connection component or platform
+mentions MySQL or MariaDB, and local entries of type MySQL) open in the same database tab as
+PostgreSQL.
+
+- **One API, two engines**: `internal/mysql` has the methods of `internal/pg`, on the types
+  of `internal/sqldb` (`internal/pg/types.go` only aliases them). `db_app.go` keeps the engine
+  of each tab (`dbEngine`, chosen at `DBOpen` from the target's protocol); the bindings are
+  shared. `ServerInfo.Dialect` (`postgres`, `mysql`) tells the interface, which reads it
+  from `DialectContext` (`frontend/src/db/dialect.ts`): quoting (backticks), server name
+  (MySQL / MariaDB from the version), CodeMirror dialect, statement splitting, offered
+  operations.
+- **Connection**: host `<subdomain>.mysql.<domain>`, port 3306, same user string and MFA
+  caching token (`DPA-DB`) as PostgreSQL. The proxy checks the token, so it travels in clear
+  text (`mysql_clear_password`), over TLS only (verified against the system authorities;
+  "no verification" setting = `require`). No default database: the explorer lists them all.
+- **No schemas**: the objects sit directly under each database (`Schemas` returns the
+  database itself, the explorer skips that level; the `schema` argument of the other calls
+  is the database). No sequences, materialized views, types, database owner, database
+  rename: those operations are refused (`mysql.operation_not_supported`) and not offered.
+- **Introspection** from `information_schema`, `SHOW INDEX` (primary key: the `PRIMARY` index,
+  otherwise `COLUMN_KEY = 'PRI'`, i.e. the unique NOT NULL index MySQL promotes) and
+  `SHOW CREATE …` for the DDL. Accounts from `mysql.user`, `USER_PRIVILEGES` and
+  `mysql.role_edges` (MySQL 8 roles), shown as `user@host` (`roleKey`).
+- **Consoles**: each console has its own pool of one connection (its session state never
+  goes back to a shared pool); scripts are split client side (`split.go`: backticks, `#` and
+  `-- ` comments, `DELIMITER`), statements without result go through `Exec` (affected
+  rows), warnings (`SHOW WARNINGS`) become notices; manual mode = `autocommit = 0`;
+  cancellation = `KILL QUERY` from another connection, the connection dropped after 5 s
+  otherwise. In the editor, a statement of a `DELIMITER` block run alone is wrapped with its
+  delimiter (`withDelimiter`).
+- **Data editor**: rows identified by the primary key (read-only without one); changes sent
+  as parameters in one transaction, each UPDATE / DELETE must match exactly one row
+  (`ClientFoundRows`).
+- **Administration** (`sqlgen.go`): databases (character set, collation), tables, columns
+  (`MODIFY` / `CHANGE` with the full definition, `AUTO_INCREMENT` kept), indexes (`DROP
+  INDEX … ON table`), comments (tables, columns, routines), accounts (`CREATE USER`, `ALTER
+  USER` password / lock, global privileges `ON *.*`, `ALL PRIVILEGES … WITH GRANT OPTION`,
+  granted roles; `AccountEditor.tsx`).
+- **CLI**: `mysql --enable-cleartext-plugin --ssl-mode=VERIFY_IDENTITY`, the token in
+  `MYSQL_PWD` (setting `MySQLPath`).
+- **Development without the PAM proxy**: `go run ./tools/devmysql` starts a MySQL-compatible
+  server in memory (go-mysql-server, `internal/mysql/mysqltest`) with sample data, then
+  `PRIVSOCK_DB_DEV="dialect=mysql host=127.0.0.1 port=33306 user=root"` opens a database tab
+  on it.
 
 ### Desktop: windows and system tray
 
@@ -497,6 +548,7 @@ Functional tests, run by the CI `test` job on every push:
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
 | Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops |
 | PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
+| MySQL | `internal/mysql`, `mysql_app_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server; statement splitting, quoting, error positions; the whole chain through the bindings |
 | i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
 
 - The PostgreSQL tests start an embedded server (`fergusstrange/embedded-postgres`, binaries
@@ -554,6 +606,8 @@ To add a language: its code in `Supported` (`internal/i18n/i18n.go`), `LANGS`
 
   The **"RDP file generated by the PAM"** mode remains available.
 - **PostgreSQL**: see "PostgreSQL databases".
+- **MySQL / MariaDB**: same user string and token, host `<subdomain>.mysql.<domain>:3306`
+  (see "MySQL / MariaDB databases").
 
 ## Diagnostics
 

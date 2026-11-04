@@ -1,8 +1,8 @@
-// CodeMirror 6 set-up of the SQL console: PostgreSQL dialect, schema-aware
+// CodeMirror 6 set-up of the SQL console: PostgreSQL or MySQL dialect, schema-aware
 // completion, theme following the application (CSS variables), error and
 // execution marks.
 import { basicSetup } from 'codemirror';
-import { PostgreSQL, sql, SQLNamespace } from '@codemirror/lang-sql';
+import { MySQL, PostgreSQL, sql, SQLNamespace } from '@codemirror/lang-sql';
 import { Compartment, EditorState, Extension, Prec, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, keymap } from '@codemirror/view';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -127,10 +127,12 @@ export function completionSchema(c: Completion | null): SQLNamespace {
 }
 
 const language = new Compartment();
-const sqlLang = (c: Completion | null) => sql({ dialect: PostgreSQL, schema: completionSchema(c), upperCaseKeywords: true });
+const dialects = new WeakMap<EditorView, 'postgres' | 'mysql'>();
+const sqlLang = (c: Completion | null, dialect: 'postgres' | 'mysql') =>
+  sql({ dialect: dialect === 'mysql' ? MySQL : PostgreSQL, schema: completionSchema(c), upperCaseKeywords: true });
 
 export function setCompletion(view: EditorView, c: Completion | null) {
-  view.dispatch({ effects: language.reconfigure(sqlLang(c)) });
+  view.dispatch({ effects: language.reconfigure(sqlLang(c, dialects.get(view) || 'postgres')) });
 }
 
 export interface EditorCommands {
@@ -139,7 +141,7 @@ export interface EditorCommands {
   explain: () => void;
 }
 
-export function createEditor(parent: HTMLElement, doc: string, cmds: { current: EditorCommands }): EditorView {
+export function createEditor(parent: HTMLElement, doc: string, cmds: { current: EditorCommands }, dialect: 'postgres' | 'mysql' = 'postgres'): EditorView {
   const run = (f: keyof EditorCommands) => () => {
     cmds.current[f]();
     return true;
@@ -154,13 +156,15 @@ export function createEditor(parent: HTMLElement, doc: string, cmds: { current: 
     ),
     basicSetup,
     keymap.of([indentWithTab]),
-    language.of(sqlLang(null)),
+    language.of(sqlLang(null, dialect)),
     theme,
     syntaxHighlighting(highlight),
     marks,
     EditorState.tabSize.of(2),
   ];
-  return new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
+  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
+  dialects.set(view, dialect);
+  return view;
 }
 
 /** Marks an error at a document offset (the word starting there) and moves the cursor to it. */

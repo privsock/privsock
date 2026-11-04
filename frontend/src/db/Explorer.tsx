@@ -1,6 +1,7 @@
 // Database explorer: lazy-loaded tree of a PostgreSQL server (databases,
-// schemas, objects, columns…, roles) with IntelliJ-like context menus and
-// administration actions (form → SQL preview → execution).
+// schemas, objects, columns…, roles) or of a MySQL / MariaDB server
+// (databases, objects…, accounts: no schema level), with IntelliJ-like
+// context menus and administration actions (form → SQL preview → execution).
 import { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -48,7 +49,8 @@ import { api, errorMessage } from '../api';
 import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import { useAsk } from '../components/Ask';
 import { t } from '../i18n';
-import { Database, dbapi, Operation, qualified, quoteIdent, RelationKind, ServerInfo, TableDetails } from './dbapi';
+import { Database, dbapi, Operation, RelationKind, roleKey, ServerInfo, TableDetails } from './dbapi';
+import { cliName, Dialect, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
 import { AdminDialog, AdminRequest } from './AdminDialogs';
 import {
   childId,
@@ -125,12 +127,23 @@ const serverNode = (server: ServerInfo | null): TreeNode => ({
   id: ROOT_ID,
   parent: null,
   kind: 'server',
-  label: server ? t('db.postgresql', { version: server.version }) : 'PostgreSQL',
+  label:
+    server?.dialect === 'mysql'
+      ? `${serverLabel('mysql', server.version)} ${server.version}`
+      : server
+        ? t('db.postgresql', { version: server.version })
+        : 'PostgreSQL',
   hint: server?.currentUser,
 });
 
 export default function Explorer(p: ExplorerProps) {
   const { tabId, server } = p;
+  const dialect: Dialect = server?.dialect === 'mysql' ? 'mysql' : 'postgres';
+  const my = dialect === 'mysql';
+  const quoteIdent = (name: string) => quoteIdentFor(dialect, name);
+  const qualified = (schema: string, name: string) => qualifiedFor(dialect, schema, name);
+  /** Node holding the objects of a schema (MySQL: the database itself). */
+  const objectsNodeId = (db: string, schema: string) => (my ? databaseId(db) : schemaId(db, schema));
   const ask = useAsk();
   const [tree, setTree] = useState<Tree>({ nodes: { [ROOT_ID]: serverNode(server) }, children: {} });
   const [loading, setLoading] = useState<Record<string, boolean>>({});
@@ -155,12 +168,69 @@ export default function Explorer(p: ExplorerProps) {
 
   // ------------------------------------------------------------ loading
 
+  /** Tables, views, routines, types of a schema (MySQL: of a database). */
+  const objectsOf = async (n: { id: string; db: string; schema: string }): Promise<Fetched> => {
+        const objs = await dbapi.objects(tabId, n.db, n.schema);
+        const rels = list(objs.relations).sort((a, b) => a.name.localeCompare(b.name));
+        const routines = list(objs.routines).sort((a, b) => a.name.localeCompare(b.name) || a.arguments.localeCompare(b.arguments));
+        const types = list(objs.types).sort();
+        const nodes: TreeNode[] = [];
+        const children: Record<string, string[]> = { [n.id]: [] };
+        const group = (g: GroupKind, always: boolean, make: (gid: string) => TreeNode[]) => {
+          const gid = groupId(n.id, g);
+          const kids = make(gid);
+          if (!kids.length && !always) return;
+          nodes.push({ id: gid, parent: n.id, kind: 'group', group: g, db: n.db, schema: n.schema, label: groupLabel(g), count: kids.length }, ...kids);
+          children[n.id].push(gid);
+          children[gid] = kids.map((k) => k.id);
+        };
+        const relGroup = (g: GroupKind, kinds: RelationKind[], always: boolean) =>
+          group(g, always, (gid) =>
+            rels
+              .filter((r) => kinds.includes(r.kind))
+              .map((r) => ({
+                id: childId(gid, `r:${r.name}`),
+                parent: gid,
+                kind: 'relation' as const,
+                db: n.db,
+                schema: n.schema,
+                data: r,
+                label: r.name,
+                hint: [formatRows(r.rowEstimate), formatSize(r.sizeBytes)].filter(Boolean).join(' · '),
+                title: [relationKindLabel(r.kind), r.comment].filter(Boolean).join('\n'),
+                leaf: !hasDetails(r.kind),
+              })),
+          );
+        relGroup('tables', ['table', 'partitioned', 'foreign'], true);
+        relGroup('views', ['view'], false);
+        relGroup('matviews', ['matview'], false);
+        relGroup('sequences', ['sequence'], false);
+        group('functions', false, (gid) =>
+          routines.map((r) => ({
+            id: childId(gid, `f:${routineSignature(r)}`),
+            parent: gid,
+            kind: 'routine' as const,
+            db: n.db,
+            schema: n.schema,
+            data: r,
+            label: routineSignature(r),
+            hint: r.returns ? `→ ${r.returns}` : r.kind,
+            title: [r.comment, `${r.kind} · ${r.language}`].filter(Boolean).join('\n'),
+            leaf: true,
+          })),
+        );
+        group('types', false, (gid) =>
+          types.map((name) => ({ id: childId(gid, `t:${name}`), parent: gid, kind: 'type' as const, db: n.db, schema: n.schema, name, label: name, leaf: true })),
+        );
+        return { nodes, children };
+  };
+
   const fetchChildren = useCallback(
     async (n: TreeNode): Promise<Fetched> => {
       switch (n.kind) {
         case 'server': {
           const dbs: TreeNode = { id: DATABASES_ID, parent: n.id, kind: 'databases', label: t('common.databases') };
-          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: t('db.roles') };
+          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: my ? t('db.accounts') : t('db.roles') };
           return { nodes: [dbs, roles], children: { [n.id]: [DATABASES_ID, ROLES_ID] } };
         }
         case 'databases': {
@@ -179,6 +249,8 @@ export default function Explorer(p: ExplorerProps) {
           return { nodes, children: { [n.id]: nodes.map((x) => x.id) } };
         }
         case 'database': {
+          // MySQL: the objects sit directly under the database.
+          if (my) return objectsOf({ id: n.id, db: n.db, schema: n.db });
           const id = schemasId(n.db);
           const node: TreeNode = { id, parent: n.id, kind: 'schemas', db: n.db, label: t('db.schemas') };
           return { nodes: [node], children: { [n.id]: [id] }, expand: [id] };
@@ -197,61 +269,8 @@ export default function Explorer(p: ExplorerProps) {
           }));
           return { nodes, children: { [n.id]: nodes.map((x) => x.id) } };
         }
-        case 'schema': {
-          const objs = await dbapi.objects(tabId, n.db, n.schema);
-          const rels = list(objs.relations).sort((a, b) => a.name.localeCompare(b.name));
-          const routines = list(objs.routines).sort((a, b) => a.name.localeCompare(b.name) || a.arguments.localeCompare(b.arguments));
-          const types = list(objs.types).sort();
-          const nodes: TreeNode[] = [];
-          const children: Record<string, string[]> = { [n.id]: [] };
-          const group = (g: GroupKind, always: boolean, make: (gid: string) => TreeNode[]) => {
-            const gid = groupId(n.id, g);
-            const kids = make(gid);
-            if (!kids.length && !always) return;
-            nodes.push({ id: gid, parent: n.id, kind: 'group', group: g, db: n.db, schema: n.schema, label: groupLabel(g), count: kids.length }, ...kids);
-            children[n.id].push(gid);
-            children[gid] = kids.map((k) => k.id);
-          };
-          const relGroup = (g: GroupKind, kinds: RelationKind[], always: boolean) =>
-            group(g, always, (gid) =>
-              rels
-                .filter((r) => kinds.includes(r.kind))
-                .map((r) => ({
-                  id: childId(gid, `r:${r.name}`),
-                  parent: gid,
-                  kind: 'relation' as const,
-                  db: n.db,
-                  schema: n.schema,
-                  data: r,
-                  label: r.name,
-                  hint: [formatRows(r.rowEstimate), formatSize(r.sizeBytes)].filter(Boolean).join(' · '),
-                  title: [relationKindLabel(r.kind), r.comment].filter(Boolean).join('\n'),
-                  leaf: !hasDetails(r.kind),
-                })),
-            );
-          relGroup('tables', ['table', 'partitioned', 'foreign'], true);
-          relGroup('views', ['view'], false);
-          relGroup('matviews', ['matview'], false);
-          relGroup('sequences', ['sequence'], false);
-          group('functions', false, (gid) =>
-            routines.map((r) => ({
-              id: childId(gid, `f:${routineSignature(r)}`),
-              parent: gid,
-              kind: 'routine' as const,
-              db: n.db,
-              schema: n.schema,
-              data: r,
-              label: routineSignature(r),
-              hint: r.returns ? `→ ${r.returns}` : r.kind,
-              title: [r.comment, `${r.kind} · ${r.language}`].filter(Boolean).join('\n'),
-              leaf: true,
-            })),
-          );
-          group('types', false, (gid) =>
-            types.map((name) => ({ id: childId(gid, `t:${name}`), parent: gid, kind: 'type' as const, db: n.db, schema: n.schema, name, label: name, leaf: true })),
-          );
-          return { nodes, children };
-        }
+        case 'schema':
+          return objectsOf(n);
         case 'relation': {
           const d = await dbapi.tableDetails(tabId, n.db, n.schema, n.data.name);
           details.current[n.id] = d;
@@ -335,12 +354,17 @@ export default function Explorer(p: ExplorerProps) {
         case 'roles': {
           const roles = list(await dbapi.roles(tabId)).sort((a, b) => Number(a.system) - Number(b.system) || a.name.localeCompare(b.name));
           const nodes: TreeNode[] = roles.map((r) => ({
-            id: childId(n.id, `role:${r.name}`),
+            id: childId(n.id, `role:${roleKey(r)}`),
             parent: n.id,
             kind: 'role',
             data: r,
-            label: r.name,
-            hint: [r.superuser ? t('db.superuser') : '', r.login ? '' : t('db.group')].filter(Boolean).join(' · '),
+            label: roleKey(r),
+            hint: [
+              r.superuser ? t('db.superuser') : '',
+              my ? (r.isRole ? t('db.mysql_role') : r.login ? '' : t('db.locked')) : r.login ? '' : t('db.group'),
+            ]
+              .filter(Boolean)
+              .join(' · '),
             title: [r.comment, list(r.memberOf).length ? t('db.member_2', { roles: list(r.memberOf).join(', ') }) : ''].filter(Boolean).join('\n'),
             leaf: true,
           }));
@@ -350,7 +374,7 @@ export default function Explorer(p: ExplorerProps) {
           return { nodes: [], children: { [n.id]: [] } };
       }
     },
-    [tabId],
+    [tabId, my],
   );
 
   const load = useCallback(
@@ -539,6 +563,8 @@ export default function Explorer(p: ExplorerProps) {
 
   /** Database where server-level statements run (not the one being dropped). */
   const serverDb = (exclude?: string) => {
+    // MySQL: server-level statements need no database.
+    if (my) return server?.defaultDatabase && server.defaultDatabase !== exclude ? server.defaultDatabase : '';
     const def = server?.defaultDatabase || 'postgres';
     if (def !== exclude) return def;
     const other = (treeRef.current.children[DATABASES_ID] || []).map((id) => treeRef.current.nodes[id]).find((n) => n?.kind === 'database' && n.db !== exclude);
@@ -567,7 +593,7 @@ export default function Explorer(p: ExplorerProps) {
   };
 
   const openDdl = (n: TreeNode) => {
-    const d = ddlTarget(n);
+    const d = ddlTarget(n, dialect);
     if (d) p.onOpenDdl({ ...d, db: d.db || serverDb() });
   };
 
@@ -585,7 +611,7 @@ export default function Explorer(p: ExplorerProps) {
         openDdl(n);
         return;
       case 'role':
-        p.onOpenRole(n.data.name);
+        p.onOpenRole(roleKey(n.data));
         return;
       case 'column':
       case 'constraint':
@@ -602,7 +628,7 @@ export default function Explorer(p: ExplorerProps) {
       case 'database':
         return () =>
           admin(
-            { kind: 'drop', db: serverDb(n.db), op: { kind: 'drop_database', name: n.db }, title: t('db.drop_database'), message: t('db.database_and_all_data', { name: n.db }), force: true },
+            { kind: 'drop', db: serverDb(n.db), op: { kind: 'drop_database', name: n.db }, title: t('db.drop_database'), message: t('db.database_and_all_data', { name: n.db }), force: !my },
             DATABASES_ID,
           );
       case 'schema':
@@ -628,7 +654,7 @@ export default function Explorer(p: ExplorerProps) {
               op: { kind: kinds[n.data.kind], database: n.db, schema: n.schema, name: n.data.name },
               title: dropTitle(n.data.kind),
               message: t('db.will_permanently_deleted', { name: qualified(n.schema, n.data.name) }),
-              cascade: true,
+              cascade: !my,
             },
             n.parent || ROOT_ID,
           );
@@ -639,12 +665,12 @@ export default function Explorer(p: ExplorerProps) {
             {
               kind: 'drop',
               db: n.db,
-              op: { kind: 'drop_function', database: n.db, schema: n.schema, name: routineSignature(n.data) },
+              op: { kind: 'drop_function', database: n.db, schema: n.schema, name: routineSignature(n.data), target: n.data.kind },
               title: t('db.drop_function'),
               message: t('db.function_will_dropped', { name: routineSignature(n.data) }),
-              cascade: true,
+              cascade: !my,
             },
-            schemaId(n.db, n.schema),
+            objectsNodeId(n.db, n.schema),
           );
       case 'column':
         return () =>
@@ -655,20 +681,20 @@ export default function Explorer(p: ExplorerProps) {
               op: { kind: 'drop_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name },
               title: t('db.drop_column'),
               message: t('db.column_and_data_will', { column: n.data.name, table: n.table }),
-              cascade: true,
+              cascade: !my,
             },
             n.id,
           );
       case 'index':
         return () =>
           admin(
-            { kind: 'drop', db: n.db, op: { kind: 'drop_index', database: n.db, schema: n.schema, name: n.data.name }, title: t('db.drop_index'), message: t('db.index_will_dropped', { name: n.data.name }), cascade: true },
+            { kind: 'drop', db: n.db, op: { kind: 'drop_index', database: n.db, schema: n.schema, table: n.table, name: n.data.name }, title: t('db.drop_index'), message: t('db.index_will_dropped', { name: n.data.name }), cascade: !my },
             n.id,
           );
       case 'role':
         return () =>
           admin(
-            { kind: 'drop', db: serverDb(), op: { kind: 'drop_role', name: n.data.name }, title: t('db.drop_role'), message: t('db.role_will_dropped_must', { name: n.data.name }) },
+            { kind: 'drop', db: serverDb(), op: { kind: 'drop_role', name: roleKey(n.data) }, title: t('db.drop_role'), message: t('db.role_will_dropped_must', { name: roleKey(n.data) }) },
             ROLES_ID,
           );
       default:
@@ -679,6 +705,7 @@ export default function Explorer(p: ExplorerProps) {
   const renameRequest = (n: TreeNode): (() => void) | null => {
     switch (n.kind) {
       case 'database':
+        if (my) return null; // no RENAME DATABASE in MySQL
         return () => renameFlow(t('db.rename_database'), n.db, (newName) => ({ db: serverDb(n.db), op: { kind: 'rename_database', name: n.db, newName } }), DATABASES_ID);
       case 'schema':
         return () => renameFlow(t('db.rename_schema'), n.schema, (newName) => ({ db: n.db, op: { kind: 'rename_schema', database: n.db, name: n.schema, newName } }), schemasId(n.db));
@@ -690,7 +717,7 @@ export default function Explorer(p: ExplorerProps) {
         return () =>
           renameFlow(t('db.rename_column'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name, newName } }), n.id);
       case 'role':
-        return () => renameFlow(t('db.rename_role'), n.data.name, (newName) => ({ db: serverDb(), op: { kind: 'rename_role', name: n.data.name, newName } }), ROLES_ID);
+        return () => renameFlow(t('db.rename_role'), roleKey(n.data), (newName) => ({ db: serverDb(), op: { kind: 'rename_role', name: roleKey(n.data), newName } }), ROLES_ID);
       default:
         return null;
     }
@@ -711,16 +738,28 @@ export default function Explorer(p: ExplorerProps) {
         return [
           { label: t('db.new_console'), icon: <SquareTerminal size={I} />, onClick: () => p.onOpenConsole(serverDb()) },
           { label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) },
-          { label: t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
+          { label: my ? t('db.new_account') : t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
           sep,
           refresh,
         ];
       case 'databases':
         return [{ label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) }, sep, refresh];
       case 'database':
+        if (my)
+          return [
+            { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
+            { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
+            sep,
+            { label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.db }, n.id) },
+            ddl,
+            sep,
+            ...dropItem,
+            sep,
+            refresh,
+          ];
         return [
           { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
-          { label: t('db.open_psql_here'), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
+          { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
           sep,
           { label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, schemasId(n.db)) },
           ...renameItem,
@@ -819,7 +858,7 @@ export default function Explorer(p: ExplorerProps) {
                     op: { kind: 'truncate_table', database: n.db, schema: n.schema, name: n.data.name },
                     title: t('db.truncate_table'),
                     message: t('db.all_rows_will_permanently', { name: qn }),
-                    cascade: true,
+                    cascade: !my,
                     confirmLabel: t('db.truncate'),
                   },
                   n.parent || ROOT_ID,
@@ -874,14 +913,21 @@ export default function Explorer(p: ExplorerProps) {
           refresh,
         ];
       case 'routine':
-        return [ddl, { label: t('db.copy_signature'), icon: <Copy size={I} />, onClick: () => api.copy(`${quoteIdent(n.schema)}.${routineSignature(n.data)}`) }, sep, ...dropItem, sep, refresh];
+        return [
+          ddl,
+          { label: t('db.copy_signature'), icon: <Copy size={I} />, onClick: () => api.copy(my ? qualified(n.schema, n.data.name) : `${quoteIdent(n.schema)}.${routineSignature(n.data)}`) },
+          sep,
+          ...dropItem,
+          sep,
+          refresh,
+        ];
       case 'type':
         return [{ label: t('db.copy_name'), icon: <Copy size={I} />, onClick: () => api.copy(qualified(n.schema, n.name)) }, sep, refresh];
       case 'roles':
-        return [{ label: t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
+        return [{ label: my ? t('db.new_account') : t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
       case 'role':
         return [
-          { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(n.data.name) },
+          { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(roleKey(n.data)) },
           ...renameItem,
           ddl,
           sep,

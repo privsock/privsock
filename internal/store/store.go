@@ -65,6 +65,7 @@ type Settings struct {
 	DBSSLMode         string `json:"dbSslMode"`         // "verify-full" or "require"
 	DBMaxRows         int    `json:"dbMaxRows"`         // rows kept per result set in consoles
 	PsqlPath          string `json:"psqlPath"`          // psql client of the CLI tabs
+	MySQLPath         string `json:"mysqlPath"`         // mysql client of the CLI tabs (MySQL / MariaDB)
 
 	// Diagnostic logs (RDP trace, SFTP starts), off by default.
 	Diagnostics bool `json:"diagnostics"`
@@ -177,6 +178,7 @@ func DefaultSettings() Settings {
 		DBSSLMode:            "verify-full",
 		DBMaxRows:            500,
 		PsqlPath:             "psql",
+		MySQLPath:            "mysql",
 		SSHMode:              "embedded",
 		SSHEngine:            "openssh",
 		SSHPath:              "ssh",

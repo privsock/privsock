@@ -3,7 +3,10 @@ import { Clipboard, Events } from '@wailsio/runtime';
 import * as Go from '../bindings/privsock/app';
 import type { CustomTheme } from './terminal/themes';
 
-export type Protocol = 'rdp' | 'ssh' | 'postgres';
+export type Protocol = 'rdp' | 'ssh' | 'postgres' | 'mysql';
+
+/** Database protocols (opened in a database tab). */
+export const isDatabase = (p: Protocol) => p === 'postgres' || p === 'mysql';
 
 export interface Connection {
   id: string;
@@ -83,6 +86,8 @@ export interface Settings {
   dbSslMode: string;
   dbMaxRows: number;
   psqlPath: string;
+  /** mysql client of the CLI tabs (MySQL / MariaDB). */
+  mysqlPath: string;
   language: string;
   theme: 'dark' | 'light';
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';

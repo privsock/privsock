@@ -1,5 +1,6 @@
 // Shared helpers of the database tab: formatting, errors, tree node model.
 import { locale, t } from '../i18n';
+import { roleKey } from './dbapi';
 import type { Column, Constraint, Database, Index, QueryError, QueryResult, Relation, RelationKind, Role, Routine, Schema, Trigger } from './dbapi';
 
 /** Size in bytes with French units (o, Ko, Mo…); '' when unknown. */
@@ -185,7 +186,7 @@ export function constraintKindLabel(k: Constraint['kind']): string {
 }
 
 /** Arguments of the DDL call for a node: [kind, schema, name], or null. */
-export function ddlTarget(n: TreeNode): { db: string; kind: string; schema: string; name: string } | null {
+export function ddlTarget(n: TreeNode, dialect: 'postgres' | 'mysql' = 'postgres'): { db: string; kind: string; schema: string; name: string } | null {
   switch (n.kind) {
     case 'database':
       return { db: n.db, kind: 'database', schema: '', name: n.db };
@@ -194,11 +195,13 @@ export function ddlTarget(n: TreeNode): { db: string; kind: string; schema: stri
     case 'relation':
       return { db: n.db, kind: n.data.kind, schema: n.schema, name: n.data.name };
     case 'routine':
-      return { db: n.db, kind: 'function', schema: n.schema, name: routineSignature(n.data) };
+      // MySQL: SHOW CREATE FUNCTION or PROCEDURE.
+      return { db: n.db, kind: dialect === 'mysql' ? n.data.kind : 'function', schema: n.schema, name: routineSignature(n.data) };
     case 'index':
-      return { db: n.db, kind: 'index', schema: n.schema, name: n.data.name };
+      // MySQL: an index belongs to its table.
+      return { db: n.db, kind: 'index', schema: n.schema, name: dialect === 'mysql' ? `${n.table}.${n.data.name}` : n.data.name };
     case 'role':
-      return { db: '', kind: 'role', schema: '', name: n.data.name };
+      return { db: '', kind: 'role', schema: '', name: roleKey(n.data) };
     default:
       return null;
   }

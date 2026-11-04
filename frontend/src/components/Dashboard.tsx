@@ -13,7 +13,7 @@ import {
   X,
   Database as DatabaseIcon,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, isDatabase } from '../api';
 import type { AppState, Connection, ExternalSession } from '../api';
 import type { FolderNode } from '../tree';
 import { folderConnections } from '../tree';
@@ -172,7 +172,7 @@ export default function Dashboard(p: Props) {
             <Prop label={t('common.target_account')} value={c.targetUser || (c.accessMethod === 'zsp' ? t('dashboard.ephemeral_account_zsp') : '')} mono />
             <Prop label={t('common.domain')} value={c.domain} />
             <Prop label={t("dashboard.access_method")} value={accessLabel(c)} />
-            <Prop label={t('dashboard.authentication')} value={c.protocol === 'rdp' ? t('dashboard.pam_mfa_caching_password') : c.protocol === 'postgres' ? t('dashboard.database_mfa_caching_token') : t('dashboard.pam_mfa_caching_ssh')} />
+            <Prop label={t('dashboard.authentication')} value={c.protocol === 'rdp' ? t('dashboard.pam_mfa_caching_password') : isDatabase(c.protocol) ? t('dashboard.database_mfa_caching_token') : t('dashboard.pam_mfa_caching_ssh')} />
           </section>
           <section className="card">
             <h3>PAM</h3>
@@ -198,6 +198,7 @@ export default function Dashboard(p: Props) {
             <div className="muted">
               {list.length > 1 ? t('common.entries', { n: list.length }) : t('dashboard.entry', { n: list.length })} · {list.filter((x) => x.protocol === 'rdp').length} RDP ·{' '}
               {list.filter((x) => x.protocol === 'ssh').length} SSH · {list.filter((x) => x.protocol === 'postgres').length} PostgreSQL
+              {list.some((x) => x.protocol === 'mysql') ? ` · ${list.filter((x) => x.protocol === 'mysql').length} MySQL` : ''}
             </div>
           </div>
         </div>
@@ -228,7 +229,7 @@ export default function Dashboard(p: Props) {
       <div className="stats">
         <div className="stat"><Monitor size={18} /><strong>{p.connections.filter((x) => x.protocol === 'rdp').length}</strong><span>{t('dashboard.rdp_machines')}</span></div>
         <div className="stat"><SquareTerminal size={18} /><strong>{p.connections.filter((x) => x.protocol === 'ssh').length}</strong><span>{t('dashboard.ssh_machines')}</span></div>
-        <div className="stat"><DatabaseIcon size={18} /><strong>{p.connections.filter((x) => x.protocol === 'postgres').length}</strong><span>{t('dashboard.postgresql_databases')}</span></div>
+        <div className="stat"><DatabaseIcon size={18} /><strong>{p.connections.filter((x) => isDatabase(x.protocol)).length}</strong><span>{t('dashboard.databases')}</span></div>
         <div className="stat"><Star size={18} /><strong>{p.connections.filter((x) => x.favorite).length}</strong><span>{t('common.favourites')}</span></div>
         <div className="stat"><Clock size={18} /><strong>{p.sessions.length + p.sshTabs.length}</strong><span>{t('dashboard.active_sessions')}</span></div>
       </div>

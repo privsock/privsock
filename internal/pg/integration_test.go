@@ -251,7 +251,7 @@ UPDATE tq SET b = 'y'`, 100)
 	if sel.Command != "SELECT 2" || len(sel.Rows) != 2 || len(sel.Columns) != 4 {
 		t.Fatalf("select = %+v", sel)
 	}
-	wantCols := []ResultColumn{{"a", "int4", true}, {"b", "text", false}, {"c", "numeric", true}, {"d", "status", false}}
+	wantCols := []ResultColumn{{Name: "a", Type: "int4", Numeric: true}, {Name: "b", Type: "text"}, {Name: "c", Type: "numeric", Numeric: true}, {Name: "d", Type: "status"}}
 	if !slices.Equal(sel.Columns, wantCols) {
 		t.Errorf("columns = %+v", sel.Columns)
 	}

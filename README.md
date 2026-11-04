@@ -14,6 +14,7 @@ handling connection strings or tokens.
 | **SSH** (Linux, Unix) | Built-in terminal |
 | **SFTP** | Two-pane file transfer (your computer / the server) |
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
+| **MySQL / MariaDB** | The same database tab: explorer, SQL editor, data editing, account management, `mysql` console |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and
 Italian. Website and downloads: **https://privsock.gitlab.io/privsock/**
@@ -137,17 +138,23 @@ Tabs can be reordered by drag and drop.
   - folders are copied with their content, and the application asks before overwriting a
     file.
 
-## Databases (PostgreSQL)
+## Databases (PostgreSQL, MySQL, MariaDB)
 
-Double-clicking a PostgreSQL database opens a tab with:
+Double-clicking a PostgreSQL, MySQL or MariaDB database opens a tab with:
 
-- the **explorer**: databases, schemas, tables, views, functions, columns, indexes, roles…
-  Right-click for administration actions; the SQL is always shown before it runs;
+- the **explorer**: databases, schemas (PostgreSQL), tables, views, functions and
+  procedures, columns, indexes, roles or accounts… Right-click for administration actions;
+  the SQL is always shown before it runs;
 - **SQL consoles** with syntax highlighting, completion and results in a grid, in
   auto-commit or manual transaction mode;
 - the **data editor**: filter, sort, edit cells, add or delete rows, then save everything at
-  once;
-- the **psql console** (right-click → psql console), if `psql` 16 or later is installed.
+  once (MySQL: tables with a primary key);
+- the **command-line console** (right-click → psql console / mysql console), if `psql` 16 or
+  later, or the `mysql` client of MySQL 5.7+ or MariaDB, is installed.
+
+MySQL accounts (`user@host`) are edited with their password, lock, global privileges and
+roles. MySQL has no schemas, sequences or materialized views: those actions are only offered
+for PostgreSQL.
 
 ## MFA caching
 

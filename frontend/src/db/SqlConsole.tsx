@@ -13,7 +13,8 @@ import type { Completion } from './dbapi';
 type CM = typeof import('./console-editor');
 import HistoryButton, { HistoryEntry } from './console-history';
 import ConsoleResults, { defaultTab, fmtMs, OutputEntry, RunResult, setMessage } from './console-results';
-import { charPosToOffset, splitStatements, Statement, statementAt } from './console-split';
+import { charPosToOffset, splitStatements, Statement, statementAt, withDelimiter } from './console-split';
+import { useDialect } from './dialect';
 import { isolateKeys } from './grid-keys';
 import './console.css';
 
@@ -73,6 +74,10 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
 
   // ------------------------------------------------------------ editor
   const cmds = useRef<EditorCommands>({ run: () => {}, runAll: () => {}, explain: () => {} });
+  const dialect = useDialect();
+  const dialectRef = useRef(dialect);
+  dialectRef.current = dialect;
+  const splitSql = (text: string) => splitStatements(text, dialect);
   const cm = useRef<CM | null>(null);
   const completion = useRef<Completion | null>(null);
   const activeRef = useRef(active);
@@ -84,7 +89,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       .then((m) => {
         if (!alive || !host.current) return;
         cm.current = m;
-        v = m.createEditor(host.current, initialSql || '', cmds);
+        v = m.createEditor(host.current, initialSql || '', cmds, dialectRef.current);
         view.current = v;
         if (initialSql) v.dispatch({ selection: { anchor: v.state.doc.length } });
         if (completion.current) m.setCompletion(v, completion.current);
@@ -204,14 +209,17 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     if (!v) return null;
     const sel = v.state.selection.main;
     if (!sel.empty) return { text: v.state.sliceDoc(sel.from, sel.to), base: sel.from };
-    const st = statementAt(splitStatements(v.state.doc.toString()), sel.head);
-    return st ? { text: st.text, base: st.from } : null;
+    const st = statementAt(splitSql(v.state.doc.toString()), sel.head);
+    if (!st) return null;
+    // MySQL routine body of a DELIMITER block: sent with its delimiter.
+    const w = withDelimiter(st);
+    return { text: w.text, base: st.from - w.prefix };
   };
 
   const runCurrent = () => {
     const c = current();
     if (!c) return toast('info', t('db.no_query_to_execute'));
-    const stmts = splitStatements(c.text);
+    const stmts = splitSql(c.text);
     execute(c.text, c.base, { statements: stmts.length > 1 ? stmts : undefined });
   };
 
@@ -219,14 +227,14 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const v = view.current;
     if (!v) return;
     const text = v.state.doc.toString();
-    execute(text, 0, { statements: splitStatements(text) });
+    execute(text, 0, { statements: splitSql(text) });
   };
 
   const explain = async () => {
     const c = current();
     if (!c || !c.text.trim()) return toast('info', t('db.no_query_to_execute'));
     // Only the first statement: EXPLAIN takes one.
-    const st = splitStatements(c.text)[0];
+    const st = splitSql(c.text)[0];
     const text = st ? st.text : c.text;
     const base = st ? c.base + st.from : c.base;
     if (analyze && /^\s*(insert|update|delete|merge|create|drop|alter|truncate)\b/i.test(text)) {
@@ -238,7 +246,8 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       });
       if (!ok) return;
     }
-    execute(text, base, { prefix: analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ', historyText: (analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ') + text });
+    const prefix = analyze ? (dialect === 'mysql' ? 'EXPLAIN ANALYZE ' : 'EXPLAIN (ANALYZE, BUFFERS) ') : 'EXPLAIN ';
+    execute(text, base, { prefix, historyText: prefix + text });
   };
 
   cmds.current = { run: runCurrent, runAll, explain };

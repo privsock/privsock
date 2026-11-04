@@ -20,6 +20,7 @@ import (
 	"privsock/internal/clipboard"
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
+	"privsock/internal/mysql"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
@@ -38,6 +39,8 @@ type App struct {
 	rdp     *rdpembed.Manager
 	fx      fileTabs // SFTP tabs and their transfers
 	pg      *pg.Manager
+	my      *mysql.Manager
+	dbs     dbTabs // engine of each database tab
 
 	benchURL string
 
@@ -147,6 +150,8 @@ func NewApp(st *store.Store, dataDir string) *App {
 	a.viewers = map[string]ViewerInfo{}
 	a.stopCtx, a.stop = context.WithCancel(context.Background())
 	a.pg = pg.NewManager()
+	a.my = mysql.NewManager()
+	a.dbs.tabs = map[string]dbEngine{}
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
 	return a
@@ -259,7 +264,7 @@ func (a *App) shutdown() {
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
-	a.pg.CloseAll()
+	a.closeAllDB()
 	launch.CleanupTempFiles()
 }
 
@@ -528,7 +533,7 @@ func (a *App) Logout() {
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
-	a.pg.CloseAll()
+	a.closeAllDB()
 	a.mu.Lock()
 	a.tenants = nil
 	a.mu.Unlock()
@@ -660,7 +665,7 @@ func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
 	if e.Address == "" {
 		return e, i18n.Error("app.address_required")
 	}
-	if e.Protocol != "rdp" && e.Protocol != "ssh" && e.Protocol != "postgres" {
+	if e.Protocol != "rdp" && e.Protocol != "ssh" && e.Protocol != "postgres" && e.Protocol != "mysql" {
 		return e, i18n.Error("app.invalid_protocol")
 	}
 	if e.Name == "" {
@@ -751,7 +756,7 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 			return ConnectResult{Action: "ssh-external", Name: c.Name}, nil
 		}
 		return ConnectResult{Action: "ssh-embedded", SessionID: newID("ssh-"), Name: c.Name}, nil
-	case "postgres":
+	case "postgres", "mysql":
 		// The database tab connects itself (DBOpen).
 		return ConnectResult{Action: "db", SessionID: newID("db-"), Name: c.Name}, nil
 	}
@@ -873,6 +878,18 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 		return ConnectionInfo{
 			Protocol: "postgres", Host: host, Port: launch.DBProxyPort, Username: user,
 			Command: fmt.Sprintf("psql %s", launch.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=require", host, launch.DBProxyPort, user, a.store.Settings().DBDefaultDatabase))),
+		}, nil
+	}
+	if c.Protocol == "mysql" {
+		host, user := launch.MySQLProxy(claims.Subdomain, claims.PlatformDomain), launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName)
+		args := launch.MySQLCommand("mysql", host, user, "")
+		quoted := make([]string, len(args))
+		for i, a := range args {
+			quoted[i] = launch.ShellQuote(a)
+		}
+		return ConnectionInfo{
+			Protocol: "mysql", Host: host, Port: launch.MySQLProxyPort, Username: user,
+			Command: strings.Join(quoted, " ") + " -p",
 		}, nil
 	}
 	if c.Protocol == "ssh" {

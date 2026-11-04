@@ -147,10 +147,12 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
               ? t('dialogs.use_these_settings_with')
               : info.protocol === 'postgres'
                 ? t('dialogs.use_these_settings_with_postgresql')
-                : t('dialogs.use_these_settings_with_rdp')}
+                : info.protocol === 'mysql'
+                  ? t('dialogs.use_these_settings_with_mysql')
+                  : t('dialogs.use_these_settings_with_rdp')}
           </p>
-          {info.protocol === 'postgres' ? (
-            <CopyField label={t('dialogs.pam_postgresql_proxy')} value={`${info.host}:${info.port}`} />
+          {info.protocol === 'postgres' || info.protocol === 'mysql' ? (
+            <CopyField label={info.protocol === 'mysql' ? t('dialogs.pam_mysql_proxy') : t('dialogs.pam_postgresql_proxy')} value={`${info.host}:${info.port}`} />
           ) : info.protocol === 'ssh' ? (
             <CopyField label={t('dialogs.pam_ssh_gateway')} value={info.port ? `${info.host}:${info.port}` : info.host} />
           ) : (
@@ -206,6 +208,9 @@ export function EntryDialog({ entry, folders, tenants, onClose, onSaved }: { ent
         </button>
         <button className={e.protocol === 'postgres' ? 'on' : ''} onClick={() => set('protocol', 'postgres')}>
           <DatabaseIcon size={16} /> PostgreSQL
+        </button>
+        <button className={e.protocol === 'mysql' ? 'on' : ''} onClick={() => set('protocol', 'mysql')}>
+          <DatabaseIcon size={16} /> MySQL
         </button>
       </div>
       <div className="form-grid">
@@ -640,6 +645,11 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
                 <input className="mono" value={s.psqlPath} onChange={(e) => set('psqlPath', e.target.value)} placeholder="psql" spellCheck={false} />
               </label>
               <p className="hint">{t('dialogs.psql_16_or_later')}</p>
+              <label className="field">
+                <span>{t('dialogs.mysql_client')}</span>
+                <input className="mono" value={s.mysqlPath || ''} onChange={(e) => set('mysqlPath', e.target.value)} placeholder="mysql" spellCheck={false} />
+              </label>
+              <p className="hint">{t('dialogs.mysql_client_hint')}</p>
             </>
           )}
 

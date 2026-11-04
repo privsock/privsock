@@ -7,6 +7,8 @@ const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
 export type Cell = string | null;
 
 export interface ServerInfo {
+  /** "postgres" or "mysql" (MySQL / MariaDB). */
+  dialect: 'postgres' | 'mysql';
   version: string;
   currentUser: string;
   defaultDatabase: string;
@@ -120,7 +122,16 @@ export interface Role {
   members: string[] | null;
   comment: string;
   system: boolean;
+  /** MySQL accounts ('user'@'host'). */
+  host: string;
+  /** MySQL global privileges (ON *.*). */
+  privileges: string[] | null;
+  /** MySQL 8 role. */
+  isRole: boolean;
 }
+
+/** Key of a role: its name (PostgreSQL), user@host (MySQL). */
+export const roleKey = (r: { name: string; host?: string }) => (r.host ? `${r.name}@${r.host}` : r.name);
 
 export interface Completion {
   schemas: string[] | null;
@@ -203,6 +214,10 @@ export interface RoleDef {
   password: string;
   memberOf: string[];
   comment: string;
+  /** MySQL: host of the account ('%' when empty). */
+  host?: string;
+  /** MySQL: global privileges (ON *.*). */
+  privileges?: string[];
 }
 
 export type OperationKind =
@@ -226,7 +241,12 @@ export interface Operation {
   force?: boolean;
   owner?: string;
   template?: string;
+  /** PostgreSQL encoding, MySQL character set. */
   encoding?: string;
+  /** MySQL collation (create_database). */
+  collation?: string;
+  /** MySQL: table of the index (drop_index). */
+  table?: string;
   comment?: string;
   target?: string;
   columns?: ColumnDef[];

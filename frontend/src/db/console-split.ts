@@ -1,5 +1,6 @@
 // SQL script helpers of the console: statement splitting (on ';' outside
-// quotes, dollar-quotes and comments) and error position mapping.
+// quotes, dollar-quotes and comments; MySQL: backticks, # comments, backslash
+// escapes and the DELIMITER directive) and error position mapping.
 
 export interface Statement {
   /** Offsets in the script: from the first significant character to the end
@@ -7,6 +8,18 @@ export interface Statement {
   from: number;
   to: number;
   text: string;
+  /** MySQL: the statement ended with a DELIMITER other than ';' (a routine
+   *  body with ';' inside); sent alone it must be wrapped (withDelimiter). */
+  delimiter?: string;
+}
+
+/** MySQL statement of a DELIMITER block, ready to be sent alone: the server
+ *  side splits on ';' otherwise. Returns the text and the length of the
+ *  prefix added before the statement. */
+export function withDelimiter(st: Statement): { text: string; prefix: number } {
+  if (!st.delimiter) return { text: st.text, prefix: 0 };
+  const head = `DELIMITER ${st.delimiter}\n`;
+  return { text: `${head}${st.text}${st.delimiter}\nDELIMITER ;`, prefix: head.length };
 }
 
 const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
@@ -16,7 +29,8 @@ const identChar = /[A-Za-z0-9_\u0080-￿]/;
 /** Splits a script into statements. Statements made only of comments or
  *  blanks are dropped. BEGIN ... END blocks of SQL-standard function bodies
  *  are not detected (use dollar quotes). */
-export function splitStatements(src: string): Statement[] {
+export function splitStatements(src: string, dialect: 'postgres' | 'mysql' = 'postgres'): Statement[] {
+  if (dialect === 'mysql') return splitMySQL(src);
   const out: Statement[] = [];
   const n = src.length;
   let first = -1; // first significant (non blank, non comment) character
@@ -141,4 +155,67 @@ export function charPosToOffset(text: string, pos: number): number {
     count++;
   }
   return text.length;
+}
+
+/** Splits a MySQL script as the mysql client does: ';' (or the DELIMITER in
+ *  force) outside '…', "…", `…` and comments (-- , #, /* *\/). */
+function splitMySQL(src: string): Statement[] {
+  const out: Statement[] = [];
+  const n = src.length;
+  let delim = ';';
+  let first = -1;
+  let lastSig = -1;
+  let lineStart = true;
+  let i = 0;
+  const mark = (from: number, to: number) => {
+    if (first < 0) first = from;
+    lastSig = to;
+  };
+  const flush = () => {
+    if (first >= 0) out.push({ from: first, to: lastSig, text: src.slice(first, lastSig), ...(delim !== ';' ? { delimiter: delim } : {}) });
+    first = -1;
+    lastSig = -1;
+  };
+  while (i < n) {
+    const c = src[i];
+    if (lineStart && first < 0) {
+      const m = /^[ \t]*DELIMITER[ \t]+(\S+)[^\n]*/i.exec(src.slice(i, i + 200));
+      if (m) {
+        delim = m[1];
+        i += m[0].length;
+        continue;
+      }
+    }
+    lineStart = c === '\n';
+    if (isSpace(c)) {
+      i++;
+    } else if (c === '#' || (c === '-' && src[i + 1] === '-' && (i + 2 >= n || isSpace(src[i + 2])))) {
+      const e = src.indexOf('\n', i);
+      i = e < 0 ? n : e;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const e = src.indexOf('*/', i + 2);
+      const end = e < 0 ? n : e + 2;
+      if (src[i + 2] === '!') mark(i, end); // executable comment: part of the statement
+      i = end;
+    } else if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      while (j < n) {
+        if (src[j] === '\\' && c !== '`') j += 2;
+        else if (src[j] === c) {
+          if (src[j + 1] === c) j += 2;
+          else break;
+        } else j++;
+      }
+      mark(i, Math.min(j + 1, n));
+      i = j + 1;
+    } else if (src.startsWith(delim, i)) {
+      flush();
+      i += delim.length;
+    } else {
+      mark(i, i + 1);
+      i++;
+    }
+  }
+  flush();
+  return out;
 }

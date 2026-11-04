@@ -3,7 +3,8 @@ import { ReactNode, useEffect, useState } from 'react';
 import { Check, Copy, FileCode, KeyRound, Link2, Loader2, RefreshCw, SquareTerminal, Table2 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { t } from '../i18n';
-import { dbapi, qualified, TableDetails } from './dbapi';
+import { dbapi, TableDetails } from './dbapi';
+import { qualifiedFor, useDialect } from './dialect';
 import { constraintKindLabel, list, relationKindLabel } from './explorer-model';
 import './explorer.css';
 
@@ -111,6 +112,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
 const yes = (b: boolean) => (b ? <Check size={13} className="ok" /> : null);
 
 export function PropertiesView({ tabId, db, schema, table, active, onOpenData, onOpenDdl }: PropertiesViewProps) {
+  const dialect = useDialect();
   const [d, setD] = useState<TableDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -153,7 +155,7 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
         <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={14} />
         </button>
-        <button className="btn small" onClick={() => copy(qualified(schema, table))}>
+        <button className="btn small" onClick={() => copy(qualifiedFor(dialect, schema, table))}>
           {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('db.copy_name')}
         </button>
         <button className="btn small" disabled={!d} onClick={() => d && onOpenDdl(d.kind)}>
