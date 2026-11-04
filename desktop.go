@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"privsock/internal/i18n"
+	"privsock/internal/store"
 )
 
 // Icons of the system tray: a template image on macOS (drawn by the system in
@@ -96,9 +97,12 @@ func runDesktop(core *App, about string) error {
 		d.mu.Lock()
 		quitting := d.quitting
 		d.mu.Unlock()
-		if !quitting && core.store.Settings().CloseToTray {
+		if s := core.store.Settings(); !quitting && s.CloseToTray {
 			e.Cancel()
 			d.main.Hide()
+			if !s.TrayNoticeDismissed {
+				d.backgroundNotice()
+			}
 			return
 		}
 		d.app.Quit()
@@ -117,6 +121,31 @@ func runDesktop(core *App, about string) error {
 
 	core.start(d)
 	return d.app.Run()
+}
+
+// backgroundNotice tells, when the window is closed (until "Don't show
+// again"), that the application keeps running, and offers to quit on close
+// instead. Shown on its own, after the window is hidden: a window cannot be
+// hidden while a dialog is attached to it.
+func (d *desktop) backgroundNotice() {
+	msg := i18n.T("tray.notice_message_tray")
+	if runtime.GOOS == "darwin" {
+		msg = i18n.T("tray.notice_message_mac")
+	}
+	update := func(fn func(*store.Settings)) {
+		_ = d.core.store.UpdateSettings(fn)
+		d.core.emit("settings:changed")
+	}
+	q := d.app.Dialog.Question().SetTitle(i18n.T("tray.notice_title")).SetMessage(msg).SetIcon(appIcon)
+	q.AddButton(i18n.T("tray.notice_ok")).SetAsDefault().SetAsCancel()
+	q.AddButton(i18n.T("tray.notice_dont_show")).OnClick(func() {
+		update(func(s *store.Settings) { s.TrayNoticeDismissed = true })
+	})
+	q.AddButton(i18n.T("tray.notice_quit_on_close")).OnClick(func() {
+		update(func(s *store.Settings) { s.CloseToTray = false })
+		d.app.Quit()
+	})
+	q.Show()
 }
 
 func (d *desktop) showMain() {

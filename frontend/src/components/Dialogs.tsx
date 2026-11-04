@@ -369,6 +369,11 @@ export function SettingsDialog({ settings, version, rdpEmbedded, onClose, onSave
               <label className="check">
                 <input type="checkbox" checked={!!s.closeToTray} onChange={(e) => set('closeToTray', e.target.checked)} /> {t('dialogs.close_to_tray')}
               </label>
+              {s.closeToTray && (
+                <label className="check sub">
+                  <input type="checkbox" checked={!s.trayNoticeDismissed} onChange={(e) => set('trayNoticeDismissed', !e.target.checked)} /> {t('dialogs.tray_notice')}
+                </label>
+              )}
               <h4>{t('dialogs.pam_tenant')}</h4>
               <label className="field">
                 <span>{t('dialogs.tenant_subdomain_optional')}</span>

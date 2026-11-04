@@ -139,6 +139,12 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
 - **Closing the main window** hides it and the application keeps running in the tray
   ("Closing the window keeps the application…" setting, `Settings.CloseToTray`, on by
   default); Quit (tray, ⌘Q) closes the sessions. On macOS the Dock icon shows the window again.
+  Each close then shows a native notice (`backgroundNotice`: still running, reopen / quit
+  from the Dock or the tray), on its own after the window is hidden (a window cannot be
+  hidden while a dialog is attached to it): OK, "Don't show again"
+  (`Settings.TrayNoticeDismissed`, the "Notify…" option of the settings) and "Quit on close"
+  (turns `CloseToTray` off and quits). The interface reloads its settings on
+  `settings:changed`.
 - **Single instance**: launching the application again shows the running one.
 - **Files dropped from the system**: Wails reports drops on elements marked
   `data-file-drop-target`; `desktop.go` forwards them to the window that received them
@@ -346,7 +352,7 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
 |---|---|
 | Go | ≥ 1.25 |
 | Node.js | ≥ 20 |
-| Wails CLI | `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` (same version as `go.mod`) |
+| Wails CLI | `CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` (same version as `go.mod`; without cgo, otherwise its diagnostics need GTK 4 / WebKitGTK 6 on Linux) |
 | Linux | `libgtk-3-dev libwebkit2gtk-4.1-dev` (build with `-tags gtk3`: Wails v3 targets GTK 4 / WebKitGTK 6 otherwise, missing from Ubuntu 22.04) |
 
 ### Embedded FreeRDP (recommended)

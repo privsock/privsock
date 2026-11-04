@@ -557,6 +557,7 @@
   "dialogs.tenant_subdomain_optional": "Sottodominio del tenant (facoltativo)",
   "dialogs.theme": "Tema",
   "dialogs.tls_without_verification": "TLS senza verifica",
+  "dialogs.tray_notice": "Avvisare alla chiusura della finestra che l'applicazione è ancora in esecuzione",
   "dialogs.use_these_settings_with": "Usare queste impostazioni con il client SSH e la chiave SSH MFA caching.",
   "dialogs.use_these_settings_with_postgresql": "Usare questi parametri con il client PostgreSQL; la password è il token MFA caching del database.",
   "dialogs.use_these_settings_with_rdp": "Usare queste impostazioni con il client RDP e la password MFA caching.",

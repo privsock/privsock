@@ -185,6 +185,8 @@ export default function App() {
       api.on('rdp:attached', (id: string) => {
         setTabs((t) => t.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
       }),
+      // Settings changed outside the settings dialog (background notice).
+      api.on('settings:changed', () => api.settings().then(setSettings)),
       // System tray menu: a tab to show, a favorite to open.
       api.on('tray:activate', (tabId: string) => setActiveTab(tabId)),
       api.on('tray:connect', (id: string) => {

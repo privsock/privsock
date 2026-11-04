@@ -164,6 +164,12 @@
   "ssh.unable_to_create_pseudo": "création du pseudo-terminal impossible : %w",
   "ssh.unable_to_launch_ssh": "lancement de ssh impossible : %w",
   "tray.favourites": "Favoris",
+  "tray.notice_dont_show": "Ne plus afficher",
+  "tray.notice_message_mac": "L'application continue de tourner en arrière-plan, avec vos sessions. Rouvrez la fenêtre depuis le Dock ou l'icône de la barre des menus, et quittez-la depuis l'une ou l'autre (ou ⌘Q).",
+  "tray.notice_message_tray": "L'application continue de tourner en arrière-plan, avec vos sessions. Rouvrez la fenêtre ou quittez l'application depuis son icône dans la zone de notification.",
+  "tray.notice_ok": "OK",
+  "tray.notice_quit_on_close": "Quitter à la fermeture",
+  "tray.notice_title": "Privilege Socket reste ouvert",
   "tray.open_sessions": "Sessions ouvertes",
   "tray.quit": "Quitter",
   "tray.show_window": "Afficher Privilege Socket"

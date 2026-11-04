@@ -75,6 +75,8 @@ type Settings struct {
 	GroupBy  string `json:"groupBy"`  // "domain", "platform", "access", "network", "none"
 	// Closing the main window keeps the application in the system tray.
 	CloseToTray bool `json:"closeToTray"`
+	// The notice shown when the window is first closed ("still running") is not wanted.
+	TrayNoticeDismissed bool `json:"trayNoticeDismissed"`
 }
 
 // Resolution returns the resolution mode of embedded sessions.

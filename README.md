@@ -71,8 +71,9 @@ The PAM session is not kept: you authenticate again each time the application st
 The application stays available in the menu bar (macOS) or the notification area (Windows,
 Linux): show the window, jump to an open session, open a favorite, or quit. Closing the
 window keeps the application running there, with its sessions; use **Quit** to close
-everything. To quit when the window is closed instead, uncheck the option under **Settings →
-General**.
+everything. When you close the window, a message reminds you of it: choose **Don't show
+again**, or **Quit on close** to quit whenever the window is closed. Both options are
+also under **Settings → General**.
 
 ### Several tenants
 

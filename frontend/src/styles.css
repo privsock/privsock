@@ -368,6 +368,10 @@ code {
   margin-bottom: 9px;
   cursor: pointer;
 }
+/* Option depending on the one above it. */
+.check.sub {
+  margin-left: 23px;
+}
 .check input {
   accent-color: var(--accent);
   width: 15px;

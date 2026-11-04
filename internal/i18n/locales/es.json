@@ -164,6 +164,12 @@
   "ssh.unable_to_create_pseudo": "no se puede crear el pseudoterminal: %w",
   "ssh.unable_to_launch_ssh": "no se puede iniciar ssh: %w",
   "tray.favourites": "Favoritos",
+  "tray.notice_dont_show": "No volver a mostrar",
+  "tray.notice_message_mac": "La aplicación sigue ejecutándose en segundo plano, con sus sesiones. Vuelva a abrir la ventana desde el Dock o el icono de la barra de menús, y salga desde cualquiera de ellos (o ⌘Q).",
+  "tray.notice_message_tray": "La aplicación sigue ejecutándose en segundo plano, con sus sesiones. Vuelva a abrir la ventana o salga de la aplicación desde su icono en el área de notificación.",
+  "tray.notice_ok": "Aceptar",
+  "tray.notice_quit_on_close": "Salir al cerrar",
+  "tray.notice_title": "Privilege Socket sigue abierto",
   "tray.open_sessions": "Sesiones abiertas",
   "tray.quit": "Salir",
   "tray.show_window": "Mostrar Privilege Socket"

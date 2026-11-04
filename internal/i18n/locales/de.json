@@ -164,6 +164,12 @@
   "ssh.unable_to_create_pseudo": "Pseudoterminal kann nicht erstellt werden: %w",
   "ssh.unable_to_launch_ssh": "ssh kann nicht gestartet werden: %w",
   "tray.favourites": "Favoriten",
+  "tray.notice_dont_show": "Nicht mehr anzeigen",
+  "tray.notice_message_mac": "Die Anwendung läuft mit Ihren Sitzungen im Hintergrund weiter. Öffnen Sie das Fenster über das Dock oder das Symbol in der Menüleiste erneut und beenden Sie sie dort (oder mit ⌘Q).",
+  "tray.notice_message_tray": "Die Anwendung läuft mit Ihren Sitzungen im Hintergrund weiter. Öffnen Sie das Fenster erneut oder beenden Sie die Anwendung über ihr Symbol im Infobereich.",
+  "tray.notice_ok": "OK",
+  "tray.notice_quit_on_close": "Beim Schließen beenden",
+  "tray.notice_title": "Privilege Socket läuft weiter",
   "tray.open_sessions": "Offene Sitzungen",
   "tray.quit": "Beenden",
   "tray.show_window": "Privilege Socket anzeigen"

@@ -88,6 +88,8 @@ export interface Settings {
   groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
   /** Closing the main window keeps the application in the system tray. */
   closeToTray: boolean;
+  /** The "still running in the background" notice is not shown any more. */
+  trayNoticeDismissed: boolean;
 }
 
 export interface TenantInfo {
