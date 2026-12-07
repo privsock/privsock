@@ -70,8 +70,8 @@ func AnnouncedKeyboardLayout(s store.Settings) uint32 {
 // KeyboardArg is the FreeRDP keyboard option: the announced layout (0 =
 // none) and, for the embedded engine, Unicode input. FreeRDP disables Unicode
 // keyboard events unless requested: without it the capability is not
-// negotiated and every character of the "unicode" mode (and "Taper le
-// presse-papiers") is silently dropped. It changes nothing for physical keys.
+// negotiated and every character of the "unicode" mode (and of "Type
+// clipboard") is silently dropped. It changes nothing for physical keys.
 func KeyboardArg(layout uint32, unicode bool) string {
 	var opts []string
 	if layout != 0 {

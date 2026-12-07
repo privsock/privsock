@@ -1,5 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { FolderDown, Loader2, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
+import { FolderDown, RotateCw, Unplug } from 'lucide-react';
+import { ConnectCard } from '../components/ConnectStepper';
+import type { Progress } from '../components/connectStages';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { t } from '../i18n';
 import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, wheelFlags } from './keymap';
@@ -20,6 +22,8 @@ interface Props {
   url: string;
   title: string;
   active: boolean;
+  /** Connection steps of the session (connect:stage events), shown while it connects. */
+  progress?: Progress;
   onState?: (state: RdpState, message: string) => void;
   onInfo?: (message: string) => void;
   onReconnect?: () => void;
@@ -37,6 +41,8 @@ interface Props {
   onGraphics?: (graphics: 'gfx' | 'legacy') => void;
   /** What is already known of the server (automatic resolution). */
   initialGraphics?: 'gfx' | 'legacy';
+  /** Whether the display control channel (dynamic resolution) is open. */
+  onDisplay?: (available: boolean) => void;
 }
 
 /**
@@ -56,7 +62,7 @@ function cursorStyle(png: string, x: number, y: number, dpr: number): string {
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0, resolution = 'auto', onGraphics, initialGraphics }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, progress, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0, resolution = 'auto', onGraphics, initialGraphics, onDisplay }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -72,8 +78,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     setDragOver(false);
     onFiles(paths);
   }));
-  const callbacks = useRef({ onState, onInfo, onStats, onGraphics, resolution });
-  callbacks.current = { onState, onInfo, onStats, onGraphics, resolution };
+  const callbacks = useRef({ onState, onInfo, onStats, onGraphics, onDisplay, resolution });
+  callbacks.current = { onState, onInfo, onStats, onGraphics, onDisplay, resolution };
 
   const send = useCallback((msg: object) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
@@ -149,6 +155,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         sock.send(JSON.stringify({ t: 'ack', b: drawn }));
       }
     };
+    // The capabilities come again on each change: the Unicode notice once per stream.
+    let unicodeNoticed = false;
     // Statistics: rectangles drawn, bytes, main-thread time spent drawing.
     let statFrames = 0, statRects = 0, statBytes = 0, statDrawMs = 0, statStart = performance.now();
     const statTimer = window.setInterval(() => {
@@ -260,10 +268,10 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
               }
             }
           }
-          if (!m.unicode) {
-            callbacks.current.onInfo?.(
-              t('rdp.server_or_gateway_does'),
-            );
+          if (typeof m.display === 'boolean') callbacks.current.onDisplay?.(m.display);
+          if (!m.unicode && !unicodeNoticed) {
+            unicodeNoticed = true;
+            callbacks.current.onInfo?.(t('rdp.server_or_gateway_does'));
           }
           break;
         case 'info':
@@ -352,7 +360,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     >
       {dragOver && (
         <div className="drop-overlay">
-          <FolderDown size={30} />
+          <FolderDown size={20} />
           <strong>{t('rdp.drop_to_copy_into')}</strong>
           <span>
             {(() => {
@@ -389,20 +397,11 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         // copied elsewhere while the session was not focused.
         onFocus={() => send({ t: 'clip' })}
       />
-      {state === 'connecting' && (
-        <div className="terminal-overlay">
-          <div className="overlay-card">
-            <Loader2 className="spin" size={26} />
-            <div>
-              <strong>{t('rdp.connecting_to', { title })}</strong>
-              <p className="muted">
-                <ShieldCheck size={13} /> {t('rdp.pam_gateway_mfa_caching')}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-      {(state === 'closed' || streamLost) && (
+      {state === 'connecting' && <ConnectingOverlay title={title} progress={progress} />}
+      {state === 'closed' && progress?.error ? (
+        // Ended before connecting: the step that failed, with Reconnect.
+        <ConnectCard title={title} kind="rdp" progress={progress} error={message || undefined} onRetry={onReconnect} retryLabel={t('common.reconnect')} />
+      ) : (state === 'closed' || streamLost) && (
         <div className="terminal-banner rdp-banner error">
           <Unplug size={16} />
           <span>{state === 'closed' ? message || t('rdp.session_ended') : t('rdp.display_stream_interrupted')}</span>
@@ -424,3 +423,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
 });
 
 export default RdpView;
+
+/** Card shown over a remote desktop while it connects: the connection steps. */
+export function ConnectingOverlay({ title, progress }: { title: string; progress?: Progress }) {
+  return <ConnectCard title={title} kind="rdp" progress={progress} />;
+}

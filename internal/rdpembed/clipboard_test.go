@@ -16,6 +16,7 @@ type fakeClipboard struct {
 	count uint64 // change counter, incremented at each copy
 	reads int
 	wrote chan string
+	delay func(text string) // before a write (tests of the write order)
 }
 
 func (c *fakeClipboard) ChangeCount() (uint64, bool) {
@@ -36,6 +37,9 @@ func (c *fakeClipboard) Text() (string, error) {
 }
 
 func (c *fakeClipboard) SetText(text string) error {
+	if c.delay != nil {
+		c.delay(text)
+	}
 	c.mu.Lock()
 	c.text = text
 	c.count++

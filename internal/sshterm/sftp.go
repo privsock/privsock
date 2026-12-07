@@ -4,17 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 
 	"privsock/internal/i18n"
 )
@@ -56,15 +53,7 @@ func OpenSSHSFTPArgs(keyPath, knownHosts, user, host string, port int) []string 
 var sftpOpenTimeout = 30 * time.Second
 
 func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
-	sshPath := p.SSHPath
-	if sshPath == "" {
-		sshPath = "ssh"
-	}
-	resolved, err := exec.LookPath(sshPath)
-	if err != nil {
-		return nil, i18n.Errorf("ssh.openssh_client_not_found", sshPath)
-	}
-	keyPath, err := writeKey(p.PrivateKey)
+	resolved, keyPath, cleanup, err := prepareOpenSSH(p)
 	if err != nil {
 		return nil, err
 	}
@@ -78,17 +67,17 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		os.Remove(keyPath)
+		cleanup()
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		os.Remove(keyPath)
+		cleanup()
 		return nil, err
 	}
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
-		os.Remove(keyPath)
+		cleanup()
 		return nil, i18n.Errorf("ssh.unable_to_launch_ssh", err)
 	}
 	var once sync.Once
@@ -96,7 +85,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 		once.Do(func() {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			os.Remove(keyPath)
+			cleanup()
 		})
 	}
 	// The first bytes the gateway sends tell what went wrong when they are
@@ -137,6 +126,7 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	}
 	m.logSFTP(p, args, started, nil, stderr.String(), nil)
 	stderr.Stop() // the session is up: stop collecting ssh's debug output
+	p.stage(StageReady)
 	return &SFTP{Client: res.c, closeFn: func() {
 		res.c.Close()
 		stop()
@@ -198,13 +188,13 @@ func (m *Manager) logSFTP(p Params, args []string, started time.Time, err error,
 	defer f.Close()
 	status := "OK"
 	if err != nil {
-		status = "ÉCHEC : " + err.Error()
+		status = "FAILED: " + err.Error()
 	}
 	fmt.Fprintf(f, "==== %s  %s (%s)\nssh %s\n", started.Format(time.RFC3339), status, time.Since(started).Round(time.Millisecond), strings.Join(args, " "))
 	if len(head) > 0 {
-		fmt.Fprintf(f, "--- premiers octets reçus : %q\n", head)
+		fmt.Fprintf(f, "--- first bytes received: %q\n", head)
 	}
-	fmt.Fprintf(f, "--- sortie d'erreur de ssh :\n%s\n", stderr)
+	fmt.Fprintf(f, "--- ssh error output:\n%s\n", stderr)
 }
 
 // capped keeps the first max bytes written (thread safe).
@@ -240,23 +230,9 @@ func (c *capped) Bytes() []byte {
 }
 
 func (m *Manager) openSFTPNative(p Params) (*SFTP, error) {
-	signer, err := ssh.ParsePrivateKey(p.PrivateKey)
-	if err != nil {
-		return nil, i18n.Errorf("ssh.invalid_mfa_caching_ssh", err)
-	}
-	hostKeys, err := m.hostKeyCallback()
+	conn, err := m.dialNative(p)
 	if err != nil {
 		return nil, err
-	}
-	addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
-	conn, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            p.User,
-		Auth:            gatewayAuth(signer),
-		HostKeyCallback: hostKeys,
-		Timeout:         20 * time.Second,
-	})
-	if err != nil {
-		return nil, i18n.Errorf("ssh.unable_to_connect_to", addr, err)
 	}
 	type result struct {
 		c   *sftp.Client
@@ -280,6 +256,7 @@ func (m *Manager) openSFTPNative(p Params) (*SFTP, error) {
 		conn.Close()
 		return nil, i18n.Errorf("ssh.sftp_session_refused", err)
 	}
+	p.stage(StageReady)
 	return &SFTP{Client: client, closeFn: func() {
 		client.Close()
 		conn.Close()

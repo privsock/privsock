@@ -1,0 +1,122 @@
+// Access requests (dual control): which connections need one, statuses,
+// default periods and datetime-local values.
+import type { AccessRequest, AccessStatus, Connection } from '../api';
+import { locale, t } from '../i18n';
+
+/** Approval state of a portal connection, from its dual control status. */
+export type ApprovalState = 'none' | 'required' | 'pending' | 'approved' | 'rejected' | 'expired';
+
+/**
+ * Reads the portal's dual control status ("Not_Required", "Pending",
+ * "Approved"… only "Not_Required" was seen on a tenant): any other value
+ * means an approval is required.
+ */
+export function approvalState(status: string): ApprovalState {
+  const s = (status || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!s || s === 'notrequired' || s === 'none' || s === 'disabled') return 'none';
+  if (s.includes('required') || s.includes('needed')) return 'required';
+  if (s.includes('pend') || s.includes('wait') || s.includes('progress')) return 'pending';
+  if (s.includes('reject') || s.includes('denied') || s.includes('declin')) return 'rejected';
+  if (s.includes('expir')) return 'expired';
+  if (s.includes('approved') || s.includes('confirmed') || s.includes('granted') || s.includes('active')) return 'approved';
+  return 'required';
+}
+
+/** Connection access can be requested for: a vaulted account or a ZSP machine (RDP, SSH). */
+export const canRequestAccess = (c: Connection) =>
+  c.source === 'pam' &&
+  ((c.accessMethod === 'vaulted' && /^[0-9]+_[0-9]+$/.test(c.assetId)) || (c.accessMethod === 'zsp' && (c.protocol === 'rdp' || c.protocol === 'ssh')));
+
+/** The connection requires an approval it does not have (yet). */
+export const needsAccessRequest = (c: Connection) => {
+  const s = approvalState(c.approvalStatus);
+  return s !== 'none' && s !== 'approved' && canRequestAccess(c);
+};
+
+/** The most relevant request of a connection: pending first, then the latest. */
+export function requestFor(list: AccessRequest[], connectionId: string): AccessRequest | undefined {
+  const own = list.filter((r) => r.connectionId === connectionId);
+  return own.find((r) => r.status === 'pending') ?? own.find((r) => r.status === 'approved') ?? own[0];
+}
+
+export function statusLabel(s: AccessStatus | ApprovalState): string {
+  switch (s) {
+    case 'pending':
+      return t('access.status_pending');
+    case 'approved':
+      return t('access.status_approved');
+    case 'rejected':
+      return t('access.status_rejected');
+    case 'expired':
+      return t('access.status_expired');
+    case 'canceled':
+      return t('access.status_canceled');
+    case 'failed':
+      return t('access.status_failed');
+    case 'required':
+      return t('access.status_required');
+    default:
+      return t('access.status_unknown');
+  }
+}
+
+/** Colour of a status badge. */
+export function statusTone(s: AccessStatus | ApprovalState): 'ok' | 'warn' | 'danger' | 'muted' {
+  switch (s) {
+    case 'approved':
+      return 'ok';
+    case 'pending':
+    case 'required':
+      return 'warn';
+    case 'rejected':
+    case 'failed':
+      return 'danger';
+    default:
+      return 'muted';
+  }
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Value of a datetime-local input (local time, minutes). */
+export const toLocalInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** Value of a date input. */
+export const toDateInput = (d: Date) => toLocalInput(d).slice(0, 10);
+
+/** Value of a datetime-local input → Date (null when invalid). */
+export function fromLocalInput(v: string): Date | null {
+  if (!v) return null;
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** Default period of a request: now (to the minute) → two hours later. */
+export function defaultPeriod(now = new Date()): { from: string; to: string } {
+  const from = new Date(now);
+  from.setSeconds(0, 0);
+  return { from: toLocalInput(from), to: toLocalInput(new Date(from.getTime() + 2 * 3600_000)) };
+}
+
+/** Problem with a period ('' when valid): the end after the start, and not over. */
+export function periodError(from: string, to: string, now = new Date()): string {
+  const f = fromLocalInput(from);
+  const e = fromLocalInput(to);
+  if (!f || !e || e.getTime() <= f.getTime() || e.getTime() <= now.getTime()) return t('access.invalid_period');
+  return '';
+}
+
+/** Date and time of an RFC 3339 value, in the interface's language ('' if empty). */
+export function formatDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString(locale(), { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Period of a request, as text. */
+export function formatPeriod(r: Pick<AccessRequest, 'from' | 'to'>): string {
+  if (r.from && r.to) return `${formatDate(r.from)} → ${formatDate(r.to)}`;
+  if (r.to) return `→ ${formatDate(r.to)}`;
+  return formatDate(r.from);
+}

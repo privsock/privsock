@@ -1,10 +1,16 @@
 // Database tab: explorer on the left, inner tabs (SQL consoles, data editors,
 // DDL, table properties, role editor) on the right, like the Database tool
 // window of IntelliJ IDEA.
-import { MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { FileCode, Info, Loader2, Plus, RefreshCw, RotateCw, SquareTerminal, Table2, TableProperties, Terminal, Unplug, User, X } from 'lucide-react';
+import { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, FileCode, KeyRound, Plus, RefreshCw, SquareTerminal, Table2, TableProperties, Terminal, User, X } from 'lucide-react';
 import { errorMessage } from '../api';
-import { Modal } from '../components/Dialogs';
+import { useAsk } from '../components/Ask';
+import { ConnectCard } from '../components/ConnectStepper';
+import { connectStages, useTabProgress } from '../components/connectStages';
+import { IconButton } from '../components/IconButton';
+import { PopoverButton } from '../components/Popover';
+import SessionBar from '../components/SessionBar';
+import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
 import { Database, dbapi, RelationKind, ServerInfo } from './dbapi';
 import Explorer, { DdlTarget, ExplorerHandle } from './Explorer';
@@ -14,7 +20,7 @@ import RoleEditor, { RoleEditorProps } from './RoleEditor';
 import AccountEditor from './AccountEditor';
 import { DdlView, PropertiesView } from './explorer-views';
 import { formatSize } from './explorer-model';
-import { cliName, Dialect, DialectContext, serverLabel } from './dialect';
+import { cliName, Dialect, DialectContext, dialectOf, serverLabel } from './dialect';
 import './explorer.css';
 
 export interface DbTabProps {
@@ -25,6 +31,8 @@ export interface DbTabProps {
   onStatus: (tabId: string, status: string) => void;
   /** Opens the command-line client (psql, mysql) on a database of the target, in a terminal tab. */
   onOpenPsql: (db: string) => void;
+  /** Reports whether a data editor of the tab has pending changes. */
+  onDirty?: (dirty: boolean) => void;
 }
 
 type InnerTab =
@@ -38,8 +46,9 @@ type Status = 'connecting' | 'connected' | 'closed';
 
 let consoleSeq = 0;
 
-export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql }: DbTabProps) {
+export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql, onDirty }: DbTabProps) {
   const [status, setStatus] = useState<Status>('connecting');
+  const progress = useTabProgress(tabId);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [server, setServer] = useState<ServerInfo | null>(null);
@@ -48,33 +57,58 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const [tabs, setTabs] = useState<InnerTab[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [width, setWidth] = useState(300);
-  const [showInfo, setShowInfo] = useState(false);
   const consoleCount = useRef(0);
   const explorer = useRef<ExplorerHandle | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const tabBar = useRef<HTMLDivElement>(null);
 
   // ------------------------------------------------------------ connection
+  const ask = useAsk();
+  const [protocol, setProtocol] = useState('');
+  const [service, setService] = useState('');
+
+  /** Asks for the Oracle service name and remembers it; false when canceled. */
+  const askService = async (initial: string): Promise<boolean> => {
+    const v = await ask.prompt({ title: t('db.oracle_service_title'), label: t('db.oracle_service_label'), initial, placeholder: 'FREEPDB1', confirmLabel: t('db.connect') });
+    const name = v?.trim();
+    if (!name) return false;
+    await dbapi.setService(connectionId, name);
+    setService(name);
+    return true;
+  };
+
   useEffect(() => {
     let cancelled = false;
     setStatus('connecting');
     setError('');
     onStatus(tabId, 'connecting');
-    dbapi
-      .open(tabId, connectionId)
-      .then((info) => {
-        if (cancelled) return;
-        setServer(info);
-        setStatus('connected');
-        onStatus(tabId, 'connected');
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setServer(null);
-        setStatus('closed');
-        setError(errorMessage(e));
-        onStatus(tabId, 'closed');
-      });
+    connectStages.reset({ tabId });
+    const fail = (e: unknown) => {
+      if (cancelled) return;
+      const msg = errorMessage(e);
+      connectStages.fail({ tabId }, msg);
+      setServer(null);
+      setStatus('closed');
+      setError(msg);
+      onStatus(tabId, 'closed');
+    };
+    (async () => {
+      // Oracle needs a service name, asked the first time.
+      const target = await dbapi.target(connectionId).catch(() => ({ protocol: '', service: '' }));
+      if (cancelled) return;
+      setProtocol(target.protocol);
+      setService(target.service);
+      if (target.protocol === 'oracle' && !target.service && !(await askService(''))) {
+        fail(t('db.oracle_service_required'));
+        return;
+      }
+      if (cancelled) return;
+      const info = await dbapi.open(tabId, connectionId);
+      if (cancelled) return;
+      setServer(info);
+      setStatus('connected');
+      onStatus(tabId, 'connected');
+    })().catch(fail);
     return () => {
       cancelled = true;
     };
@@ -85,9 +119,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const retry = () => setAttempt((a) => a + 1);
 
   const dbNames = databases.map((d) => d.name);
-  const dialect: Dialect = server?.dialect === 'mysql' ? 'mysql' : 'postgres';
+  const dialect: Dialect = dialectOf(server?.dialect || protocol);
   const serverName = serverLabel(dialect, server?.version);
-  const currentDb = selectedDb || server?.defaultDatabase || dbNames[0] || (dialect === 'mysql' ? '' : 'postgres');
+  const currentDb = selectedDb || server?.defaultDatabase || dbNames[0] || (dialect === 'postgres' ? 'postgres' : '');
 
   // ------------------------------------------------------------ inner tabs
   const show = (tab: InnerTab) => {
@@ -113,10 +147,36 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
 
-  const closeTab = (id: string) => {
+  // Inner tabs with pending changes (data editors).
+  const [dirty, setDirty] = useState<Set<string>>(new Set());
+  const markDirty = useCallback((id: string, d: boolean) => {
+    setDirty((cur) => {
+      if (cur.has(id) === d) return cur;
+      const next = new Set(cur);
+      if (d) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
+  const anyDirty = dirty.size > 0;
+  useEffect(() => onDirtyRef.current?.(anyDirty), [anyDirty]);
+
+  const closeTab = async (id: string) => {
+    if (dirty.has(id)) {
+      const ok = await ask.confirm({
+        title: t('db.uncommitted_changes'),
+        message: t('db.pending_changes_will_lost'),
+        confirmLabel: t('db.discard_changes'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const l = tabsRef.current;
     const i = l.findIndex((x) => x.id === id);
     if (i < 0) return;
+    markDirty(id, false);
     const tab = l[i];
     if (tab.kind === 'console') dbapi.closeConsole(tabId, tab.consoleId).catch(() => {});
     const next = l.filter((x) => x.id !== id);
@@ -159,31 +219,78 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const tabIcon = (x: InnerTab) => {
     switch (x.kind) {
       case 'console':
-        return <SquareTerminal size={13} className="db-ico-console" />;
+        return <SquareTerminal size={14} className="db-ico-console" />;
       case 'data':
-        return <Table2 size={13} className="db-ico-table" />;
+        return <Table2 size={14} className="db-ico-table" />;
       case 'ddl':
-        return <FileCode size={13} className="db-ico-ddl" />;
+        return <FileCode size={14} className="db-ico-ddl" />;
       case 'props':
-        return <TableProperties size={13} className="db-ico-table" />;
+        return <TableProperties size={14} className="db-ico-table" />;
       case 'role':
-        return <User size={13} className="db-ico-role" />;
+        return <User size={14} className="db-ico-role" />;
     }
   };
 
-  // ------------------------------------------------------------ splitter
-  const startSplit = (e: ReactMouseEvent) => {
+  // Keyboard of the inner tabs: arrows / Home / End move, Delete closes.
+  const focusInner = (id: string) => {
+    setCurrent(id);
+    requestAnimationFrame(() => tabBar.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)?.focus());
+  };
+  const onTabKey = (e: ReactKeyboardEvent, id: string) => {
+    if (e.target !== e.currentTarget) return;
+    const ids = tabs.map((x) => x.id);
+    const i = ids.indexOf(id);
+    switch (e.key) {
+      case 'ArrowRight':
+        focusInner(ids[(i + 1) % ids.length]);
+        break;
+      case 'ArrowLeft':
+        focusInner(ids[(i - 1 + ids.length) % ids.length]);
+        break;
+      case 'Home':
+        focusInner(ids[0]);
+        break;
+      case 'End':
+        focusInner(ids[ids.length - 1]);
+        break;
+      case 'Delete':
+        closeTab(id);
+        break;
+      default:
+        return;
+    }
     e.preventDefault();
+  };
+
+  // Server information (popover of the title).
+  const serverInfo = () =>
+    server && (
+      <dl className="kv">
+        <dt>{t('db.server_version')}</dt>
+        <dd>
+          {serverName} {server.version}
+        </dd>
+        <dt>{t('db.current_user')}</dt>
+        <dd>
+          {server.currentUser}
+          {server.superuser && <span className="db-badge warn">{t('db.superuser')}</span>}
+        </dd>
+        <dt>{t('db.selected_database')}</dt>
+        <dd>{currentDb || '—'}</dd>
+        <dt>{t('db.default_database')}</dt>
+        <dd>{server.defaultDatabase || '—'}</dd>
+        <dt>{t('common.databases')}</dt>
+        <dd>
+          {databases.length ? databases.map((d) => `${d.name}${d.sizeBytes >= 0 ? ` (${formatSize(d.sizeBytes)})` : ''}`).join(', ') : '—'}
+        </dd>
+      </dl>
+    );
+
+  // ------------------------------------------------------------ splitter
+  const drag = useDragResize();
+  const startSplit = (e: ReactMouseEvent) => {
     const box = body.current!.getBoundingClientRect();
-    const move = (ev: MouseEvent) => setWidth(Math.max(180, Math.min(box.width * 0.7, ev.clientX - box.left)));
-    const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-      document.body.classList.remove('resizing');
-    };
-    document.body.classList.add('resizing');
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    drag(e, (ev) => setWidth(Math.max(180, Math.min(box.width * 0.7, ev.clientX - box.left))));
   };
 
   const connected = status === 'connected';
@@ -191,48 +298,84 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   return (
     <DialectContext.Provider value={dialect}>
     <div className="db-tab" style={{ display: active ? 'flex' : 'none' }}>
-      <div className="rdp-toolbar db-toolbar">
-        <span className={`tab-dot status-${status}`} />
-        <span className="rdp-title">{title}</span>
-        {server && <span className="db-chip" title={t('db.server_version')}>{serverName} {server.version}</span>}
-        {server && (
-          <span className="db-chip" title={t('db.current_user')}>
-            <User size={11} /> {server.currentUser}
-          </span>
-        )}
-        <span className="db-toolbar-sep" />
-        <button className="icon-btn small" title={t('db.refresh_explorer_shift_f5')} disabled={!connected} onClick={() => explorer.current?.refreshAll()}>
-          <RefreshCw size={14} />
-        </button>
-        <button className="btn small ghost" disabled={!connected} onClick={() => openConsole(currentDb)} title={t('db.new_sql_console_in', { db: currentDb })}>
-          <SquareTerminal size={14} /> {t('db.console')}
-        </button>
-        <button className="btn small ghost" disabled={!connected} onClick={() => onOpenPsql(currentDb)} title={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })}>
-          <Terminal size={14} /> {cliName(dialect)}
-        </button>
-        <span className="spacer" />
-        <span className="muted db-current-db" title={t('db.selected_database')}>{connected ? currentDb : ''}</span>
-        <button className="icon-btn small" title={t('db.server_information')} disabled={!server} onClick={() => setShowInfo(true)}>
-          <Info size={14} />
-        </button>
-        {status === 'closed' && (
-          <button className="btn small ghost" onClick={retry}>
-            <RotateCw size={14} /> {t('common.reconnect')}
-          </button>
-        )}
-      </div>
-
-      {status === 'closed' && (
-        <div className="terminal-banner sftp-banner error">
-          <Unplug size={16} />
-          <span>{error || t('db.database_connection_closed')}</span>
-          <button className="btn small" onClick={retry}>
-            <RotateCw size={14} /> {t('common.retry')}
-          </button>
-        </div>
-      )}
+      <SessionBar
+        kind="db"
+        status={status}
+        protocol={dialect}
+        titleText={title}
+        title={
+          <PopoverButton className="db-title-btn" label={t('db.server_information')} title={title} disabled={!server} content={serverInfo}>
+            <span className="db-title-text">{title}</span>
+            <ChevronDown size={14} />
+          </PopoverButton>
+        }
+        center={
+          <div
+            className="db-tabbar"
+            role="tablist"
+            aria-label={t('db.open_tabs')}
+            ref={tabBar}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+            }}
+          >
+            {tabs.map((x) => {
+              const { label, hint } = tabLabel(x);
+              const on = current === x.id;
+              return (
+                <div
+                  key={x.id}
+                  data-tab={x.id}
+                  role="tab"
+                  aria-selected={on}
+                  tabIndex={on ? 0 : -1}
+                  className={`db-itab ${on ? 'on' : ''}`}
+                  title={hint ? `${label} — ${hint}` : label}
+                  onKeyDown={(e) => onTabKey(e, x.id)}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      closeTab(x.id);
+                    } else if (e.button === 0) setCurrent(x.id);
+                  }}
+                >
+                  {tabIcon(x)}
+                  <span className="db-itab-label">{label}</span>
+                  {hint && <span className="db-itab-hint">{hint}</span>}
+                  <button
+                    className="db-itab-close"
+                    tabIndex={-1}
+                    title={t('common.close')}
+                    aria-label={t('common.close')}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => closeTab(x.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        }
+      >
+        <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5')} disabled={!connected} onClick={() => explorer.current?.refreshAll()} />
+        <IconButton icon={<Plus size={16} />} label={t('db.new_sql_console_in', { db: currentDb })} disabled={!connected} onClick={() => openConsole(currentDb)} />
+        <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })} disabled={!connected} onClick={() => onOpenPsql(currentDb)} />
+      </SessionBar>
 
       <div className="db-body" ref={body}>
+        {/* The connection steps, then the failed step with Retry (the tab only
+            closes when it fails to connect). */}
+        {status === 'connecting' && <ConnectCard title={title} kind="db" progress={progress} />}
+        {status === 'closed' && (
+          <ConnectCard title={title} kind="db" progress={progress} error={error || t('db.database_connection_closed')} onRetry={retry}>
+            {protocol === 'oracle' && (
+              <button className="btn small ghost" onClick={async () => (await askService(service)) && retry()} title={service ? t('db.oracle_service_current', { s: service }) : undefined}>
+                <KeyRound size={14} /> {t('db.oracle_change_service')}
+              </button>
+            )}
+          </ConnectCard>
+        )}
         <div className="db-left" style={{ width }}>
           <Explorer
             tabId={tabId}
@@ -247,62 +390,13 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
             onOpenPsql={onOpenPsql}
             onOpenRole={openRole}
           />
-          {status === 'connecting' && (
-            <div className="db-connecting">
-              <Loader2 size={20} className="spin" />
-              <strong>{t('db.connecting_to_database')}</strong>
-              <span className="muted">{t('db.mfa_caching_token_pam')}</span>
-            </div>
-          )}
         </div>
         <div className="db-splitter" onMouseDown={startSplit} />
         <div className="db-right">
-          {tabs.length > 0 && (
-            <div
-              className="db-tabbar"
-              ref={tabBar}
-              onWheel={(e) => {
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-              }}
-            >
-              {tabs.map((x) => {
-                const { label, hint } = tabLabel(x);
-                return (
-                  <div
-                    key={x.id}
-                    data-tab={x.id}
-                    className={`db-itab ${current === x.id ? 'on' : ''}`}
-                    title={hint ? `${label} — ${hint}` : label}
-                    onMouseDown={(e) => {
-                      if (e.button === 1) {
-                        e.preventDefault();
-                        closeTab(x.id);
-                      } else if (e.button === 0) setCurrent(x.id);
-                    }}
-                  >
-                    {tabIcon(x)}
-                    <span className="db-itab-label">{label}</span>
-                    {hint && <span className="db-itab-hint">{hint}</span>}
-                    <button
-                      className="db-itab-close"
-                      title={t('common.close')}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={() => closeTab(x.id)}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-              <button className="icon-btn small db-tabbar-add" title={t('db.new_console')} disabled={!connected} onClick={() => openConsole(currentDb)}>
-                <Plus size={14} />
-              </button>
-            </div>
-          )}
           <div className="db-pages">
             {tabs.length === 0 && (
               <div className="db-welcome">
-                <SquareTerminal size={30} />
+                <SquareTerminal size={20} />
                 <strong>{t('db.no_open_tabs')}</strong>
                 <span className="muted">{t('db.double_click_table_to')}</span>
                 <button className="btn small primary" disabled={!connected} onClick={() => openConsole(currentDb)}>
@@ -333,7 +427,16 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                     />
                   )}
                   {x.kind === 'data' && (
-                    <DataEditor tabId={tabId} db={x.db} schema={x.schema} table={x.table} kind={x.relKind} active={on} onOpenConsole={(sql) => openConsole(x.db, sql)} />
+                    <DataEditor
+                      tabId={tabId}
+                      db={x.db}
+                      schema={x.schema}
+                      table={x.table}
+                      kind={x.relKind}
+                      active={on}
+                      onOpenConsole={(sql) => openConsole(x.db, sql)}
+                      onDirty={(d) => markDirty(x.id, d)}
+                    />
                   )}
                   {x.kind === 'ddl' && (
                     <DdlView tabId={tabId} db={x.target.db} kind={x.target.kind} schema={x.target.schema} name={x.target.name} active onOpenConsole={openConsole} />
@@ -375,43 +478,13 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         </div>
       </div>
 
-      {showInfo && server && (
-        <Modal
-          title={t('db.server_info_title', { name: serverName })}
-          onClose={() => setShowInfo(false)}
-          footer={
-            <>
-              <span className="spacer" />
-              <button className="btn primary" onClick={() => setShowInfo(false)}>{t('common.close')}</button>
-            </>
-          }
-        >
-          <dl className="db-info">
-            <dt>{t('db.version')}</dt>
-            <dd>{server.version}</dd>
-            <dt>{t('db.current_user')}</dt>
-            <dd>
-              {server.currentUser}
-              {server.superuser && <span className="db-chip warn">{t('db.superuser')}</span>}
-            </dd>
-            <dt>{t('db.default_database')}</dt>
-            <dd>{server.defaultDatabase || '—'}</dd>
-            <dt>{t('common.databases')}</dt>
-            <dd>
-              {databases.length
-                ? databases.map((d) => `${d.name}${d.sizeBytes >= 0 ? ` (${formatSize(d.sizeBytes)})` : ''}`).join(', ')
-                : '—'}
-            </dd>
-          </dl>
-        </Modal>
-      )}
     </div>
     </DialectContext.Provider>
   );
 }
 
-/** Role editor of the dialect: PostgreSQL roles, MySQL accounts. */
+/** Role editor of the dialect: PostgreSQL roles, MySQL / Oracle accounts. */
 function RoleEditorFor(p: RoleEditorProps & { dialect: Dialect }) {
   const { dialect, ...props } = p;
-  return dialect === 'mysql' ? <AccountEditor {...props} /> : <RoleEditor {...props} />;
+  return dialect !== 'postgres' ? <AccountEditor {...props} /> : <RoleEditor {...props} />;
 }

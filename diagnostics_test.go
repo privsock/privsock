@@ -64,7 +64,7 @@ func TestDiagnosticLogs(t *testing.T) {
 			t.Fatalf("%s written while diagnostics are disabled", filepath.Base(f))
 		}
 	}
-	if pg.Trace != nil {
+	if pg.Tracing() {
 		t.Fatal("database trace installed while disabled")
 	}
 
@@ -95,9 +95,9 @@ func TestDiagnosticLogs(t *testing.T) {
 
 	// The setting is applied at startup.
 	setDiagnostics(t, a, true)
-	pg.Trace = nil
+	pg.SetTrace(nil)
 	b := openApp(t)
-	if pg.Trace == nil {
+	if !pg.Tracing() {
 		t.Fatal("diagnostics not applied at startup")
 	}
 
@@ -175,8 +175,8 @@ func TestDiagnosticReport(t *testing.T) {
 	for _, want := range []string{
 		"Privilege Socket " + Version + "\n",
 		runtime.GOOS + "/" + runtime.GOARCH,
-		"Langue : fr",
-		"RDP intégré : false",
+		"Language: fr",
+		"Embedded RDP: false",
 		`"rdpGatewayHost": "{subdomain}.rdp.{platformDomain}"`,
 		`"diagnostics": false`,
 	} {

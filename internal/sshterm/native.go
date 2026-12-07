@@ -87,7 +87,9 @@ func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
 	}, nil
 }
 
-func (m *Manager) openNative(id string, p Params) (backend, error) {
+// dialNative connects to the gateway with the native engine (terminal and
+// SFTP sessions).
+func (m *Manager) dialNative(p Params) (*ssh.Client, error) {
 	signer, err := ssh.ParsePrivateKey(p.PrivateKey)
 	if err != nil {
 		return nil, i18n.Errorf("ssh.invalid_mfa_caching_ssh", err)
@@ -109,6 +111,15 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 			return nil, i18n.Errorf("ssh.connection_to_refused_key", addr, signer.PublicKey().Type(), err)
 		}
 		return nil, i18n.Errorf("ssh.unable_to_connect_to", addr, err)
+	}
+	p.stage(StageSession)
+	return client, nil
+}
+
+func (m *Manager) openNative(ms *session, p Params) (backend, error) {
+	client, err := m.dialNative(p)
+	if err != nil {
+		return nil, err
 	}
 	sess, err := client.NewSession()
 	if err != nil {
@@ -139,10 +150,11 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 	if err := sess.Shell(); err != nil {
 		return fail(i18n.Errorf("ssh.shell_request_refused", err))
 	}
+	p.stage(StageReady)
 
 	s := &nativeSession{client: client, session: sess, stdin: stdin, done: make(chan struct{})}
-	go m.pump(id, stdout)
-	go m.pump(id, stderr)
+	go m.pump(ms, stdout)
+	go m.pump(ms, stderr)
 
 	// Keepalives prevent idle disconnections by NAT/firewalls.
 	go func() {
@@ -169,18 +181,19 @@ func (m *Manager) openNative(id string, p Params) (backend, error) {
 		} else if err != nil {
 			reason = i18n.Tf("ssh.connection_lost", err.Error())
 		}
-		m.finished(id, reason)
+		m.finished(ms, reason)
 	}()
 	return s, nil
 }
 
-// pump forwards a stream to the UI until it ends.
-func (m *Manager) pump(id string, r io.Reader) {
+// pump forwards a stream to the UI until it ends. Output of a session that
+// is no longer the live one of its ID (closed, or replaced) is dropped.
+func (m *Manager) pump(s *session, r io.Reader) {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := r.Read(buf)
-		if n > 0 {
-			m.events.Data(id, append([]byte(nil), buf[:n]...))
+		if n > 0 && m.current(s) {
+			m.events.Data(s.id, append([]byte(nil), buf[:n]...))
 		}
 		if err != nil {
 			return

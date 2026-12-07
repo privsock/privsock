@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Connection } from './api';
-import { setLanguage } from './i18n';
+import { setLanguage, t } from './i18n';
 import { buildTree, ConnNode, findFolder, folderConnections, FolderNode, matches, ROOT_LOCAL, ROOT_PAM, TreeNode, visibleRows } from './tree';
 
 let seq = 0;
@@ -16,6 +16,7 @@ function conn(c: Partial<Connection>): Connection {
     targetUser: '',
     domain: '',
     networkName: '',
+    networkSource: '',
     accessMethod: 'vaulted',
     platformId: '',
     platformType: '',
@@ -26,6 +27,10 @@ function conn(c: Partial<Connection>): Connection {
     lastUsed: '',
     tenant: '',
     assetId: '',
+    service: '',
+    requireReason: false,
+    approvalStatus: '',
+    ticketingSystems: null,
     ...c,
   };
 }
@@ -123,7 +128,7 @@ describe('buildTree — all connections', () => {
       conn({ name: 'z', accessMethod: 'zsp' }),
     ];
     const [byAccess] = buildTree(list, 'access', 'all', '');
-    expect(names(byAccess.children)).toEqual(['[Compte vaulté]', '[Zero Standing Privileges]']);
+    expect(names(byAccess.children)).toEqual(['[Compte vaulté]', `[${t('icons.zero_standing_privileges')}]`]);
     const [byNet] = buildTree(list, 'network', 'all', '');
     expect(names(byNet.children)).toEqual(['[dmz]', '[Réseau par défaut]']);
   });

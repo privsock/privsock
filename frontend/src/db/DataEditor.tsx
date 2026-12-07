@@ -23,7 +23,7 @@ import { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
 import { locale, t } from '../i18n';
 import { Cell, dbapi, RelationKind, TableData } from './dbapi';
-import { qualifiedFor, useDialect } from './dialect';
+import { qualifiedFor, rowIdName, useDialect } from './dialect';
 import { buildChanges, changeCount, NewCell, newRow, noChanges, Pending, view } from './grid-changes';
 import { CellEditor, ChangesPreview, Move } from './grid-editor';
 import { isolateKeys } from './grid-keys';
@@ -39,6 +39,8 @@ export interface DataEditorProps {
   active: boolean;
   /** Opens a console with this SQL (e.g. the current SELECT). */
   onOpenConsole: (sql: string) => void;
+  /** Reports whether changes are pending (closing the tab asks first). */
+  onDirty?: (dirty: boolean) => void;
 }
 
 const PAGE_SIZES = [100, 500, 1000];
@@ -50,7 +52,7 @@ interface Query {
   offset: number;
 }
 
-export default function DataEditor({ tabId, db, schema, table, active, onOpenConsole }: DataEditorProps) {
+export default function DataEditor({ tabId, db, schema, table, active, onOpenConsole, onDirty }: DataEditorProps) {
   const toast = useToast();
   const ask = useAsk();
   const grid = useRef<GridHandle>(null);
@@ -73,6 +75,9 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const origRows = data?.result.rows || [];
   const nIns = pending.inserts.length;
   const dirty = changeCount(pending) > 0;
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
+  useEffect(() => onDirtyRef.current?.(dirty), [dirty]);
 
   // ------------------------------------------------------------ loading
   useEffect(() => {
@@ -363,17 +368,17 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     <div className="dbe" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
         <div className="dbe-paging">
-          <button className="icon-btn small" title={t('db.first_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: 0 })}>
+          <button className="icon-btn small" title={t('db.first_page')} aria-label={t('db.first_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: 0 })}>
             <ChevronFirst size={14} />
           </button>
-          <button className="icon-btn small" title={t('db.previous_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: Math.max(0, query.offset - query.limit) })}>
+          <button className="icon-btn small" title={t('db.previous_page')} aria-label={t('db.previous_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: Math.max(0, query.offset - query.limit) })}>
             <ChevronLeft size={14} />
           </button>
           <span className="dbe-range">{rangeLabel}</span>
-          <button className="icon-btn small" title={t('db.next_page')} disabled={loading || !hasNext} onClick={() => go({ offset: query.offset + query.limit })}>
+          <button className="icon-btn small" title={t('db.next_page')} aria-label={t('db.next_page')} disabled={loading || !hasNext} onClick={() => go({ offset: query.offset + query.limit })}>
             <ChevronRight size={14} />
           </button>
-          <button className="icon-btn small" title={t('db.last_page')} disabled={loading || total < 0 || query.offset >= lastOffset} onClick={() => go({ offset: lastOffset })}>
+          <button className="icon-btn small" title={t('db.last_page')} aria-label={t('db.last_page')} disabled={loading || total < 0 || query.offset >= lastOffset} onClick={() => go({ offset: lastOffset })}>
             <ChevronLast size={14} />
           </button>
           <select className="dbe-select" value={query.limit} title={t('db.rows_per_page')} onChange={(e) => go({ limit: Number(e.target.value), offset: 0 })}>
@@ -384,29 +389,29 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             ))}
           </select>
         </div>
-        <button className="icon-btn small" title={t('common.refresh_f5')} disabled={loading} onClick={refresh}>
+        <button className="icon-btn small" title={t('common.refresh_f5')} aria-label={t('common.refresh_f5')} disabled={loading} onClick={refresh}>
           <RefreshCw size={14} className={loading ? 'spin' : ''} />
         </button>
         <span className="dbc-sep" />
         {editable ? (
           <>
-            <button className="icon-btn small" title={t('db.add_row')} onClick={addRow} disabled={loading}>
-              <Plus size={15} />
+            <button className="icon-btn small" title={t('db.add_row')} aria-label={t('db.add_row')} onClick={addRow} disabled={loading}>
+              <Plus size={14} />
             </button>
-            <button className="icon-btn small" title={t('db.duplicate_row')} onClick={() => duplicate(selRows)} disabled={loading || !selRows.length}>
+            <button className="icon-btn small" title={t('db.duplicate_row')} aria-label={t('db.duplicate_row')} onClick={() => duplicate(selRows)} disabled={loading || !selRows.length}>
               <CopyPlus size={14} />
             </button>
-            <button className="icon-btn small" title={t('db.delete_rows')} onClick={() => toggleDelete(selRows)} disabled={loading || !selRows.length}>
+            <button className="icon-btn small" title={t('db.delete_rows')} aria-label={t('db.delete_rows')} onClick={() => toggleDelete(selRows)} disabled={loading || !selRows.length}>
               <Trash2 size={14} />
             </button>
             <span className="dbc-sep" />
             <button className="btn small primary" onClick={submit} disabled={!dirty || loading} title={t('db.submit_changes')}>
-              <Upload size={13} />
+              <Upload size={14} />
               {t('common.submit')}
               {nChanges > 0 && <span className="dbe-count">{nChanges}</span>}
             </button>
             <button className="btn small" onClick={revertAll} disabled={!dirty}>
-              <RotateCcw size={13} />
+              <RotateCcw size={14} />
               {t('db.revert_changes')}
             </button>
           </>
@@ -420,7 +425,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
         )}
         <span className="spacer" />
         <button className="btn small ghost" onClick={() => data && onOpenConsole(data.sql)} disabled={!data}>
-          <SquareTerminal size={13} />
+          <SquareTerminal size={14} />
           {t('db.open_in_console')}
         </button>
       </div>
@@ -481,7 +486,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             footer={
               <>
                 {loading && <Loader2 size={12} className="spin" />}
-                {data.keyColumns?.length ? <span className="muted">{t('db.key', { k: data.hiddenCtid ? 'ctid' : data.keyColumns.join(', ') })}</span> : null}
+                {data.keyColumns?.length ? <span className="muted">{t('db.key', { k: data.hiddenCtid ? rowIdName(dialect) : data.keyColumns.join(', ') })}</span> : null}
               </>
             }
           />

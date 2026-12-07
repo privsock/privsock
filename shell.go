@@ -18,6 +18,8 @@ type shell interface {
 	// OpenViewer shows an embedded RDP session in a window of its own;
 	// onClosed is called when that window closes.
 	OpenViewer(info ViewerInfo, onClosed func()) error
+	// FocusViewer brings the detached window of a session forward.
+	FocusViewer(sessionID string)
 	CloseViewer(sessionID string)
 	// SetTray updates the system tray menu (sessions, favorites).
 	SetTray(state TrayState)

@@ -588,3 +588,76 @@ func TestTerminalThemes(t *testing.T) {
 		t.Fatalf("after reload: %q %+v", st.TerminalTheme, st.TerminalThemes)
 	}
 }
+
+// Deleting an entry also forgets the Oracle service name chosen for it.
+func TestDeleteEntryClearsDBService(t *testing.T) {
+	t.Parallel()
+	s, path := openTemp(t)
+	if err := s.SaveEntry(Entry{ID: "local-1", Protocol: "oracle", Address: "db"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, svc := range map[string]string{"local-1": "PDB1", "pam:acme:ora": "PDB2"} {
+		if err := s.SetDBService(id, svc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteEntry("local-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s.DBService("local-1") != "" || s.DBService("pam:acme:ora") != "PDB2" {
+		t.Fatal("deleting an entry must remove only its service name")
+	}
+	if d := readDoc(t, path); !reflect.DeepEqual(d.DBServices, map[string]string{"pam:acme:ora": "PDB2"}) {
+		t.Fatalf("service names on disk = %v", d.DBServices)
+	}
+}
+
+// A change that cannot be saved is not kept in memory either: what the
+// store returns is always what is on disk.
+func TestFailedSaveKeepsState(t *testing.T) {
+	t.Parallel()
+	s, _ := openTemp(t)
+	if err := s.SaveEntry(Entry{ID: "local-1", Protocol: "ssh", Address: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ToggleFavorite("local-1"); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Settings()
+	s.mu.Lock()
+	s.path = filepath.Join(t.TempDir(), "missing", "config.json") // its folder does not exist
+	s.mu.Unlock()
+
+	changed := before
+	changed.Theme = "light"
+	if err := s.SaveSettings(changed); err == nil {
+		t.Fatal("save to a missing folder succeeded")
+	}
+	if err := s.UpdateSettings(func(st *Settings) { st.Theme = "light" }); err == nil {
+		t.Fatal("update to a missing folder succeeded")
+	}
+	if !reflect.DeepEqual(s.Settings(), before) {
+		t.Fatalf("settings changed by a failed save: %+v", s.Settings())
+	}
+	if err := s.SaveEntry(Entry{ID: "local-2", Protocol: "ssh", Address: "b"}); err == nil {
+		t.Fatal("entry saved")
+	}
+	if err := s.DeleteEntry("local-1"); err == nil {
+		t.Fatal("entry deleted")
+	}
+	if len(s.Entries()) != 1 {
+		t.Fatalf("entries changed by a failed save: %+v", s.Entries())
+	}
+	if on, err := s.ToggleFavorite("local-1"); err == nil || !on || !s.IsFavorite("local-1") {
+		t.Fatalf("favorite toggled by a failed save: %v %v", on, err)
+	}
+	if err := s.Touch("local-1"); err == nil {
+		t.Fatal("touch saved")
+	}
+	if _, ok := s.LastUsed("local-1"); ok {
+		t.Fatal("recent kept after a failed save")
+	}
+	if err := s.SetDBService("local-1", "PDB"); err == nil || s.DBService("local-1") != "" {
+		t.Fatal("service name kept after a failed save")
+	}
+}

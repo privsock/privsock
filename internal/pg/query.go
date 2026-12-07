@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ import (
 type console struct {
 	mu     sync.Mutex // held while a statement runs
 	conn   *pgx.Conn
-	db     string
+	db     string // written with c.mu and cancelMu held (read with either)
 	auto   bool
 	closed bool
 
@@ -59,6 +60,20 @@ func (c *console) setCancel(f context.CancelFunc) {
 	c.cancelMu.Lock()
 	c.cancel = f
 	c.cancelMu.Unlock()
+}
+
+// setDB records the database of the connection (c.mu held).
+func (c *console) setDB(db string) {
+	c.cancelMu.Lock()
+	c.db = db
+	c.cancelMu.Unlock()
+}
+
+// boundTo reports whether the console is connected to db (any goroutine).
+func (c *console) boundTo(db string) bool {
+	c.cancelMu.Lock()
+	defer c.cancelMu.Unlock()
+	return c.db == db
 }
 
 func (c *console) cancelRunning() {
@@ -120,8 +135,9 @@ func (c *console) dropConn() {
 }
 
 // ensureConn connects the console to db (c.mu held), reconnecting when the
-// database changed or the connection was lost.
-func (c *console) ensureConn(t *tab, db string) error {
+// database changed or the connection was lost. The connection attempt ends
+// with ctx (Cancel of the console) or after the connection timeout.
+func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	if c.closed {
 		return errNotConnected()
 	}
@@ -141,14 +157,14 @@ func (c *console) ensureConn(t *tab, db string) error {
 	}
 	configureConn(cfg)
 	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { c.addNotice(n) }
-	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout+10*time.Second)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	c.conn = conn
-	c.db = db
+	c.setDB(db)
 	return nil
 }
 
@@ -184,15 +200,16 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, sql string, m
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.ensureConn(t, db); err != nil {
-		return QueryResult{}, err
-	}
+	// Cancel stops the connection attempt too.
 	ctx, cancel := context.WithCancel(ctx)
 	c.setCancel(cancel)
 	defer func() {
 		c.setCancel(nil)
 		cancel()
 	}()
+	if err := c.ensureConn(ctx, t, db); err != nil {
+		return QueryResult{}, err
+	}
 	c.takeNotices()
 
 	res := QueryResult{Sets: []ResultSet{}}
@@ -473,13 +490,24 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 	if auto && !c.auto && c.conn != nil && c.conn.PgConn().TxStatus() != 'I' {
 		ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
 		defer cancel()
-		_, qerr, err := runSQL(ctx, c.conn.PgConn(), "COMMIT", 0)
+		// In a failed transaction COMMIT is answered by a ROLLBACK, without
+		// error: roll back explicitly and say so (the console stays in manual
+		// mode, the interface keeps the mode on error).
+		failed := c.conn.PgConn().TxStatus() == 'E'
+		cmd := "COMMIT"
+		if failed {
+			cmd = "ROLLBACK"
+		}
+		_, qerr, err := runSQL(ctx, c.conn.PgConn(), cmd, 0)
 		if err != nil {
 			_, err = c.lost(err)
 			return err
 		}
 		if qerr != nil {
 			return errors.New(qerr.Message)
+		}
+		if failed {
+			return i18n.Error("pg.failed_transaction_rolled_back")
 		}
 	}
 	c.auto = auto
@@ -541,24 +569,55 @@ func (m *Manager) CloseConsole(tabID, consoleID string) {
 	}
 }
 
-var reDatabaseDDL = regexp.MustCompile(`(?i)\b(DROP|ALTER)\s+DATABASE\b`)
+var (
+	reDatabaseDDL = regexp.MustCompile(`(?i)\b(DROP|ALTER)\s+DATABASE\b`)
+	// The database a DROP / ALTER DATABASE statement names.
+	reDatabaseTarget = regexp.MustCompile(`(?i)\b(?:DROP|ALTER)\s+DATABASE\s+(?:IF\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_\x80-\x{10FFFF}][\w$\x80-\x{10FFFF}]*)`)
+)
+
+// databaseTargets lists the databases named by the DROP / ALTER DATABASE
+// statements of a script (unquoted names folded to lower case).
+func databaseTargets(sql string) []string {
+	var out []string
+	for _, m := range reDatabaseTarget.FindAllStringSubmatch(sql, -1) {
+		name := m[1]
+		if strings.HasPrefix(name, `"`) {
+			name = strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+		} else {
+			name = strings.ToLower(name)
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// Administration SQL: a statement waiting for a lock gives up after
+// execLockTimeout (lock_timeout), a script after execTimeout. Variables for
+// the tests.
+var (
+	execLockTimeout = 30 * time.Second
+	execTimeout     = 30 * time.Minute
+)
 
 // Exec runs administration SQL in auto-commit, statement by statement (CREATE
 // DATABASE cannot run in a transaction block, which a multi-statement simple
-// query is).
+// query is). Before DROP / ALTER DATABASE, the connections of the tab to that
+// database (pools, consoles) are closed: the server refuses while they exist.
 func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	t, err := m.tab(tabID)
 	if err != nil {
 		return QueryResult{}, err
 	}
+	var closedNotices []string
 	if reDatabaseDDL.MatchString(sql) {
-		t.closeOtherPools(db)
+		closedNotices = t.closeDatabases(db, databaseTargets(sql))
 	}
 	pool, err := t.pool(db)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	ctx := context.Background()
+	ctx, cancelExec := context.WithTimeout(context.Background(), execTimeout)
+	defer cancelExec()
 	acq, cancel := context.WithTimeout(ctx, connectTimeout+10*time.Second)
 	conn, err := pool.Acquire(acq)
 	cancel()
@@ -570,6 +629,16 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	pc := conn.Conn().PgConn()
 	sink := t.collectNotices(pc)
 	defer t.stopNotices(pc)
+	// Session setting of a pooled connection: reset before it goes back.
+	if _, qerr, err := runSQL(ctx, pc, "SET lock_timeout = '"+strconv.Itoa(int(execLockTimeout/time.Millisecond))+"ms'", 0); err == nil && qerr == nil {
+		defer func() {
+			if !pc.IsClosed() {
+				rctx, rcancel := context.WithTimeout(context.Background(), closeTimeout)
+				_, _, _ = runSQL(rctx, pc, "RESET lock_timeout", 0)
+				rcancel()
+			}
+		}()
+	}
 	for _, st := range splitStatements(sql) {
 		sets, qerr, err := runSQL(ctx, pc, st.SQL, defaultPageSize)
 		if err != nil {
@@ -585,11 +654,14 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 		}
 	}
 	if pc.TxStatus() != 'I' {
-		// A script that left a transaction open does not leak it to the pool.
-		_, _, _ = runSQL(ctx, pc, "ROLLBACK", 0)
+		// A script that left a transaction open does not leak it to the pool
+		// (own context: the script's may be over).
+		rctx, rcancel := context.WithTimeout(context.Background(), closeTimeout)
+		_, _, _ = runSQL(rctx, pc, "ROLLBACK", 0)
+		rcancel()
 	}
 	t.nameTypes(db, res.Sets)
-	res.Notices = sink.take()
+	res.Notices = append(closedNotices, sink.take()...)
 	res.TxStatus = "idle"
 	return res, nil
 }

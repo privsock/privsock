@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"runtime/cgo"
 	"sync"
+	"time"
 	"unsafe"
 
 	"privsock/internal/i18n"
@@ -57,7 +58,6 @@ func (e *freerdpEngine) unicode(code uint16) {
 
 func (e *freerdpEngine) mouse(flags, x, y uint16) {
 	e.with(func(ctx unsafe.Pointer) { C.srdp_mouse(ctx, C.uint16_t(flags), C.uint16_t(x), C.uint16_t(y)) })
-	tracef("mouse-sent x=%d y=%d", x, y)
 }
 
 func (e *freerdpEngine) resize(w, h, scale int) error {
@@ -91,12 +91,18 @@ func (e *freerdpEngine) stop() {
 	e.with(func(ctx unsafe.Pointer) { C.srdp_stop(ctx) })
 }
 
-func startEngine(s *Session, args []string) error {
+// globalInit prepares libfreerdp once.
+func globalInit() {
 	initOnce.Do(func() {
 		configureTrustStore()
 		C.srdp_global_init()
 	})
+}
 
+// newContext creates a FreeRDP client context from command line arguments
+// (without argv[0]); nil and the parser's status on failure.
+func newContext(handle C.uintptr_t, args []string) (unsafe.Pointer, C.int) {
+	globalInit()
 	argv := append([]string{"privsock"}, args...)
 	cargs := make([]*C.char, len(argv))
 	for i, a := range argv {
@@ -107,10 +113,14 @@ func startEngine(s *Session, args []string) error {
 			C.free(unsafe.Pointer(p))
 		}
 	}()
-
-	h := cgo.NewHandle(s)
 	var status C.int
-	ctx := C.srdp_new(C.uintptr_t(h), C.int(len(cargs)), &cargs[0], &status)
+	ctx := C.srdp_new(handle, C.int(len(cargs)), &cargs[0], &status)
+	return ctx, status
+}
+
+func startEngine(s *Session, args []string) error {
+	h := cgo.NewHandle(s)
+	ctx, status := newContext(C.uintptr_t(h), args)
 	if ctx == nil {
 		h.Delete()
 		return i18n.Errorf("rdp.invalid_freerdp_settings_code", int(status))
@@ -120,7 +130,10 @@ func startEngine(s *Session, args []string) error {
 	s.eng = e
 	s.mu.Unlock()
 
+	ended := make(chan struct{})
+	go watchStages(s, e, ended)
 	go func() {
+		defer close(ended)
 		code := uint32(C.srdp_run(ctx))
 		e.mu.Lock()
 		e.ctx = nil
@@ -128,7 +141,7 @@ func startEngine(s *Session, args []string) error {
 		C.srdp_free(ctx)
 		h.Delete()
 
-		// A normal end has no message (the viewer shows "Session terminée");
+		// A normal end has no message (the viewer shows its "session ended" text);
 		// codes of a user-requested disconnection are not errors.
 		msg := ""
 		if code != 0 && code != 0x0002000B /* ERRCONNECT_CONNECT_CANCELLED */ {
@@ -137,6 +150,35 @@ func startEngine(s *Session, args []string) error {
 		s.setState(StateClosed, msg)
 	}()
 	return nil
+}
+
+// stagePollInterval is how often the connection progress of a connecting
+// session is read.
+const stagePollInterval = 100 * time.Millisecond
+
+// watchStages reports the connection stage of a session (gateway, then the
+// session negotiation) until it is connected or ended: FreeRDP has no
+// callback for its connection progress, its state is read instead.
+func watchStages(s *Session, e *freerdpEngine, ended <-chan struct{}) {
+	tick := time.NewTicker(stagePollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ended:
+			return
+		case <-tick.C:
+		}
+		stage := -1
+		e.with(func(ctx unsafe.Pointer) { stage = int(C.srdp_connect_stage(ctx)) })
+		switch stage {
+		case 0:
+			s.setStage(StageGateway)
+		case 1:
+			s.setStage(StageSession)
+		default: // active, or over
+			return
+		}
+	}
 }
 
 // Profile bits reported by sessionProfile (see srdp_profile).
@@ -176,18 +218,7 @@ func sessionCacheFlags(args []string) uint32 {
 
 // withParsedArgs creates a FreeRDP context from arguments (not connected).
 func withParsedArgs(args []string, fn func(ctx unsafe.Pointer)) {
-	initOnce.Do(func() {
-		configureTrustStore()
-		C.srdp_global_init()
-	})
-	argv := append([]string{"privsock"}, args...)
-	cargs := make([]*C.char, len(argv))
-	for i, a := range argv {
-		cargs[i] = C.CString(a)
-		defer C.free(unsafe.Pointer(cargs[i]))
-	}
-	var status C.int
-	ctx := C.srdp_new(0, C.int(len(cargs)), &cargs[0], &status)
+	ctx, _ := newContext(0, args)
 	if ctx == nil {
 		return
 	}
@@ -248,9 +279,20 @@ func goEvent(h C.uintptr_t, kind C.int, msg *C.char) {
 		s.setUnicode(false)
 	case C.SRDP_EVENT_GRAPHICS:
 		s.setGraphics(text == "gfx")
+	case C.SRDP_EVENT_DISPLAY:
+		s.setDisplay(text == "on")
 	default:
 		s.info(text)
 	}
+}
+
+//export goCertRejected
+func goCertRejected(h C.uintptr_t, changed C.int, host *C.char, port C.int, fingerprint *C.char) {
+	fp := ""
+	if fingerprint != nil {
+		fp = C.GoString(fingerprint)
+	}
+	session(h).certRejected(changed != 0, C.GoString(host), int(port), fp)
 }
 
 //export goClipEvent

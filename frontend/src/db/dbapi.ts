@@ -7,8 +7,8 @@ const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
 export type Cell = string | null;
 
 export interface ServerInfo {
-  /** "postgres" or "mysql" (MySQL / MariaDB). */
-  dialect: 'postgres' | 'mysql';
+  /** "postgres", "mysql" (MySQL / MariaDB) or "oracle". */
+  dialect: 'postgres' | 'mysql' | 'oracle';
   version: string;
   currentUser: string;
   defaultDatabase: string;
@@ -45,7 +45,7 @@ export interface Relation {
 
 export interface Routine {
   name: string;
-  kind: 'function' | 'procedure' | 'aggregate' | 'window';
+  kind: 'function' | 'procedure' | 'aggregate' | 'window' | 'package';
   arguments: string;
   returns: string;
   language: string;
@@ -124,9 +124,9 @@ export interface Role {
   system: boolean;
   /** MySQL accounts ('user'@'host'). */
   host: string;
-  /** MySQL global privileges (ON *.*). */
+  /** MySQL global privileges (ON *.*), Oracle system privileges. */
   privileges: string[] | null;
-  /** MySQL 8 role. */
+  /** MySQL 8 role, Oracle role (otherwise an Oracle user). */
   isRole: boolean;
 }
 
@@ -216,8 +216,10 @@ export interface RoleDef {
   comment: string;
   /** MySQL: host of the account ('%' when empty). */
   host?: string;
-  /** MySQL: global privileges (ON *.*). */
+  /** MySQL: global privileges (ON *.*); Oracle: system privileges. */
   privileges?: string[];
+  /** Oracle: CREATE ROLE instead of CREATE USER. */
+  isRole?: boolean;
 }
 
 export type OperationKind =
@@ -259,6 +261,10 @@ export interface Operation {
 
 export const dbapi = {
   open: (tab: string, conn: string) => cast<ServerInfo>(Go.DBOpen(tab, conn)),
+  /** What the tab connects to (protocol; Oracle: the remembered service name). */
+  target: (conn: string) => cast<{ protocol: string; service: string }>(Go.DBTarget(conn)),
+  /** Remembers the Oracle service name of a connection. */
+  setService: (conn: string, service: string) => Go.SetDBService(conn, service),
   close: (tab: string) => Go.DBClose(tab),
   databases: (tab: string) => cast<Database[] | null>(Go.DBDatabases(tab)),
   schemas: (tab: string, db: string) => cast<Schema[] | null>(Go.DBSchemas(tab, db)),

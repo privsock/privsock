@@ -6,31 +6,44 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// A symbolic link to a parent folder must not be copied endlessly: the copy
-// stops with an error before writing anything.
-func TestSymlinkLoop(t *testing.T) {
+// Symbolic links inside a copied folder are not followed: a link to a parent
+// folder would loop, a link to the home folder would send all of it. A source
+// chosen by the user is followed.
+func TestSymlinksInsideFoldersSkipped(t *testing.T) {
 	t.Parallel()
-	src, dst := t.TempDir(), t.TempDir()
-	dir := filepath.Join(src, "loop")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("..", filepath.Join(dir, "parent")); err != nil {
-		t.Fatal(err)
-	}
-	err := Copy(context.Background(), Local{}, []string{dir}, Local{}, dst, nil)
-	// The error names the deepest folder, under the copied one.
-	if err == nil || !strings.Contains(err.Error(), filepath.Join("loop", "parent", "loop", "parent")) {
-		t.Fatalf("Copy = %v, want a folder depth error", err)
-	}
-	if entries, _ := os.ReadDir(dst); len(entries) != 0 {
-		t.Fatalf("nothing must be written, got %d entries", len(entries))
+	for _, s := range sides(t) {
+		t.Run(s.name, func(t *testing.T) {
+			src, outside, dst := t.TempDir(), t.TempDir(), t.TempDir()
+			dir := filepath.Join(src, "loop")
+			write(t, filepath.Join(dir, "a.txt"), []byte("a"))
+			write(t, filepath.Join(outside, "secret.txt"), []byte("secret"))
+			for name, target := range map[string]string{"parent": "..", "home": outside, "file": filepath.Join(outside, "secret.txt")} {
+				if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Copy(context.Background(), s.fs, []string{s.path(dir)}, Local{}, dst, nil); err != nil {
+				t.Fatal(err)
+			}
+			got := readTree(t, dst)
+			if len(got) != 2 || got["loop/a.txt"].content != "a" || !got["loop"].dir {
+				t.Fatalf("copied tree %+v", got)
+			}
+
+			// The user's own choice of a link is followed.
+			link := filepath.Join(src, "chosen")
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			if err := Copy(context.Background(), s.fs, []string{s.path(link)}, Local{}, dst, nil); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dst, "chosen", "secret.txt")); string(b) != "secret" {
+				t.Fatalf("chosen link not followed: %q", b)
+			}
+		})
 	}
 }

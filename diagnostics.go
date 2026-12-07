@@ -13,6 +13,7 @@ import (
 
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
+	"privsock/internal/oracle"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
 	"privsock/internal/sshterm"
@@ -20,8 +21,9 @@ import (
 )
 
 // Diagnostic logs, enabled on demand (settings → Diagnostic) to investigate a
-// problem or share it: the RDP pipeline trace and the SFTP starts. They never
-// contain passwords or keys, but user, machine and gateway names.
+// problem or share it: the RDP pipeline trace (rdp-trace.log), the SFTP
+// starts (sftp.log) and the database connection stages (db-trace.log). They
+// never contain passwords or keys, but user, machine and gateway names.
 
 const (
 	rdpTraceName = "rdp-trace.log"
@@ -55,9 +57,11 @@ func (a *App) applyDiagnostics(s store.Settings) {
 	_ = rdpembed.SetTrace(path)
 	a.ssh.SetDiagnostics(s.Diagnostics)
 	if s.Diagnostics {
-		pg.Trace = a.dbTrace
+		pg.SetTrace(a.dbTrace)
+		oracle.SetTrace(a.dbTrace)
 	} else {
-		pg.Trace = nil
+		pg.SetTrace(nil)
+		oracle.SetTrace(nil)
 	}
 }
 
@@ -109,7 +113,8 @@ func (a *App) writeReport(path string) error {
 
 	st := a.GetState()
 	settings, _ := json.MarshalIndent(a.store.Settings(), "", "  ")
-	info := fmt.Sprintf("Privilege Socket %s\nSystème : %s/%s\nLangue : %s\nFreeRDP : %s%s\nRDP intégré : %v\nDate : %s\n\nParamètres :\n%s\n",
+	// For the developers: in English, whatever the language of the interface.
+	info := fmt.Sprintf("Privilege Socket %s\nSystem: %s/%s\nLanguage: %s\nFreeRDP: %s%s\nEmbedded RDP: %v\nDate: %s\n\nSettings:\n%s\n",
 		Version, runtime.GOOS, runtime.GOARCH, st.Language, st.FreeRDP, st.FreeRDPError, st.RDPEmbedded,
 		time.Now().Format(time.RFC3339), settings)
 	if err := addZip(z, "info.txt", []byte(info)); err != nil {

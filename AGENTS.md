@@ -74,6 +74,7 @@ Connection manager backed by the **PAM access gateway**:
   PAM database proxy (see "PostgreSQL databases");
 - **MySQL / MariaDB**: the same database tab, through the PAM MySQL proxy (see "MySQL /
   MariaDB databases");
+- **Oracle**: the same database tab, through the PAM Oracle proxy (see "Oracle databases");
 - RDP: **exchange folder** fed by drag and drop, and **shared folders** (drive redirection,
   `\\tsclient\<name>` in the session);
 - local entries (known targets missing from the portal), folders, favorites, recents,
@@ -81,6 +82,94 @@ Connection manager backed by the **PAM access gateway**:
 
 Runs on macOS, Windows and Linux (Wails v3 + React). The application lives in the system
 tray (see "Desktop: windows and system tray").
+
+## Interface
+
+Clean and functional: a slim header (brand, "+ New entry", Refresh, Settings, one account
+menu with the tenants, their token expiry, add tenant, MFA caching tokens, sign out), the
+sidebar tree (search field with favourites / recents toggles, skeleton rows while loading,
+inline banner with Retry when the inventory fails), tabs (one kind icon tinted by status;
+closing a connected session asks first), a minimal status bar. The home lists active
+sessions, favourites and recents; a connection shows one "Open" button, a "⋯" menu
+(`connectionMenu`, shared with the context menu) and one key/value list. Design tokens in
+`styles.css`: font sizes `--fs-*` (11/12/13/15/20), radii `--r-*` (4/6/10), 4 px spacing,
+status colours only for status, one `:focus-visible` ring.
+
+- **Protocol colours** (`--proto-rdp|ssh|sftp|pg|mysql|oracle` and `--folder`, one value per
+  theme; `.proto-<protocol>` classes set `--proto`): indigo RDP, teal SSH, sky SFTP, violet
+  PostgreSQL, lime MySQL, rose Oracle, warm yellow folders — saturated, away from the status
+  colours (red / amber / green) and from the accent blue (PostgreSQL is violet for that
+  reason). `ProtocolIcon`: the glyph on a 17 % tint of its colour. `SessionIcon` (tab bar,
+  session bars, dashboard): the kind glyph in its protocol's colour (database and CLI tabs:
+  their engine, `SessionTab.protocol`) with the status as a dot — green connected, pulsing
+  amber connecting, red failed (glyph red too), an ended session greyed without dot.
+- **Notifications history** (`components/notifications.ts`, `NotificationsPanel.tsx`): every
+  toast (`toast(kind, title, detail, { source })`) is also kept in memory for the session
+  (`notices`, at most 500, oldest dropped) with its time and source — the connection / tab:
+  explicit, or the `ToastSource` context App puts around each session tab. The bell of the
+  header shows the unread count (entries added while the panel is closed) and toggles a
+  360 px panel over the right of the window (fixed between the header and the status bar:
+  it overlays the tabs, so a remote desktop keeps its size; the toasts move left of it):
+  filters all / errors / warnings / info + success, search (title, detail, source), copy an
+  entry or the shown list (oldest first, `[date time] KIND source — title` + detail), clear
+  (`ask.confirm`). It is a layer (`useLayer`): Escape clears the search first, then closes it,
+  a confirmation over it takes Escape first; global shortcuts are quiet while it is open.
+- **Connection stepper** (`ConnectStepper` / `ConnectCard`, `components/connectStages.ts`):
+  the tab overlays (RDP, SSH, SFTP remote pane, database) and the connection detail show the
+  steps left to right — Authentication (credentials from the PAM platform), PAM gateway, then
+  the session (Remote desktop / Shell / SFTP session / Database): passed steps checked, the
+  current one pulsing with a line moving towards the next, a failed one red with the message
+  and Retry (database: also "Service name…"); the tree rows keep a small spinner. Driven by
+  the backend's `connect:stage` event (`stages.go`, one `ConnectStage` `{tabId?,
+  connectionId?, stage, error?}`; `stage` = `credentials`, `gateway`, `session`, `done`):
+  stages only move forward (a skipped stage is implied by the next one, a late event is
+  ignored), a failure is reported at the stage reached and ends the attempt; the interface
+  resets the progress at each attempt and marks the current step failed when a call fails
+  without event. Progress is kept per tab and per connection: an embedded RDP tab opened
+  before its session exists (`pending-…`) follows its connection. A terminal tab keeps the
+  card until the stage is done or the session prints something (OpenSSH). The psql / CLI
+  tab keeps a simple notice (local program). Hook points:
+  - **RDP** (`Connect` → `connectRDP` → `startRDP`): credentials around
+    `MFACachingPassword` / `RDPFile` (connection only), gateway when the client starts
+    (embedded: the tab ID is the session's from then on, `rdpConns` maps it back to the
+    connection), then the embedded engine (`rdpembed`, `StateEvent.Stage`): a watcher reads
+    FreeRDP's connection state every 100 ms (`srdp_connect_stage`: up to
+    `CONNECTION_STATE_NEGO` = gateway — TCP, TLS, gateway tunnel and the negotiation with the
+    target through it —, after it = session), connected = done, closed before connecting =
+    failed at the stage reached (`App.rdpStage`). External FreeRDP: done once started.
+  - **PSM** (`ConnectPSMTicket`): credentials around `PSMConnect`; HTML5 gateway: done once
+    the browser opens; RDP file: as RDP from the gateway stage.
+  - **SSH** (`SSHStart`; external terminal in `Connect`): credentials around
+    `MFACachingSSHKey`, gateway before the dial, then `sshterm.Params.OnStage`: native engine
+    session once the gateway accepted the key (after `ssh.Dial`) and ready = done once the
+    shell runs; OpenSSH authenticates inside the client, so no session stage: done at its
+    first output. External terminal: done once launched.
+  - **SFTP** (`SFTPOpen`): the same; OpenSSH: done once the SFTP handshake answered.
+  - **Databases** (`DBOpen`): credentials around the token / Oracle wallet (`dbParams`),
+    gateway before the engine's `Open`, then `sqldb.ConnParams.OnStage` (scoped to `Open`,
+    `sqldb.ScopeStage`): PostgreSQL session after TCP + TLS (`AfterNetConnect` of the stage
+    tracker), Oracle after the TLS handshake of `proxyDialer` (TCP without TLS); MySQL has no
+    hook (the driver does TLS and login together): gateway then done.
+- **macOS header**: the window uses a hidden-inset title bar with a compact toolbar
+  (`macTitleBar` in `desktop.go`: 40 pt, the header's height, so the traffic lights are
+  centred on the brand; the automatic style is 52 pt or more and put them lower); the header
+  reserves 88 px on the left (the buttons end at 72 px). Windows / Linux unchanged.
+
+Shared components: `Modal` (stack: only the top layer handles Escape, focus trap, sizes
+sm / md / lg), `Menu` / `MenuButton`, `SessionBar`, `IconButton`, `PopoverButton`,
+`CopyButton`, `ClosedBanner`, `ConnRow`, `useDragResize`, `treeNav` (tree keyboard model
+shared by the navigation tree, the custom views and the database explorer); `Menu` items can
+have a `submenu`.
+
+**Custom views**: a view selector above the search: All targets (the tree) or custom views —
+named lists of connections in a manual order, grouped in sections (`frontend/src/app/views`:
+pure reorder model `viewModel.ts`, `useViews` (optimistic saves sent in order),
+`ViewSelector`, `ViewList`; drag and drop, Alt+↑/↓ moves a connection, Alt+Shift+↑/↓ its
+section; "Add to view ▸" in `connectionMenu`; missing connections greyed as unavailable,
+except while the inventory is loading or failed). Saved in `Data.Views`, the current one in
+`Settings.CurrentView` (`views_app.go`: `ListViews`, `SaveView` validates, limits and
+generates the view / section IDs, `DeleteView`, `SetCurrentView`); `DeleteEntry` removes the
+entry from the views.
 
 ## Architecture
 
@@ -98,6 +187,7 @@ frontend/src/sftp           File transfer tab (two panes, transfer queue)
 internal/sqldb              Types shared by the database engines (explorer, results, operations)
 internal/pg                 PostgreSQL engine (pgx): introspection, queries, DDL, data editing
 internal/mysql              MySQL / MariaDB engine (go-sql-driver/mysql), same API as internal/pg
+internal/oracle             Oracle engine (go-ora, pure Go), same API as internal/pg
 frontend/src/db             Database tab: explorer, SQL consoles, data editor, administration
 internal/i18n               Go translations and system language detection
 internal/store              Settings and local entries (JSON in the config folder)
@@ -118,15 +208,51 @@ dialog, `Login` with `onClose`); signing in again to the same tenant replaces it
 - The tree has one root per tenant (`tenantRoot`) when several are signed in, a single "PAM"
   root otherwise.
 
+The access portal returns the assets by pages of at most 50 (a larger `limit` is refused
+with HTTP 400 "The provided input doesn't match the expected schema"; the SDK sends 1000
+and reads one page): `internal/pam/assets_list.go` follows `nextToken`, passed back as the
+`token` parameter.
+
 The SDK refreshes the platform token by itself during calls (refresh token): `App.watchToken`
 checks the expiries every 15 s and emits `auth:tenants` (the signed-in tenants) to the UI
-when one changes (status bar "Token valid until…").
+when one changes (account menu; the status bar warns only when a token expires in less than
+15 min or has expired). Tenant claims are read once at sign-in
+(`tenant.claims`): `tenantInfos` (every 15 s and `GetState`) makes no network call, it
+only reads `ExpiresAt()`.
 
 The SDK (`github.com/cyberark/idsec-sdk-golang`) handles interactive MFA through terminal
 prompts, which cannot be used in a GUI. `internal/pam/identity.go` therefore replays the
-same authentication dialog as a state machine. The resulting platform token is then injected
-into `auth.IdsecISPAuth`, and every call goes through the SDK: `access/assets`, `sia/sso`
-and token refresh.
+same authentication dialog as a state machine. An expired password comes as a `RESET`
+mechanism after the password (step `new_password`: new password and confirmation, the
+rules of the identity service shown); the identity service confirms the change with
+`NoncommitalSuccess` without logging in, and the flow starts again with the new password.
+The resulting platform token is then injected into `auth.IdsecISPAuth`, and every call goes
+through the SDK: `access/assets`, `sia/sso` and token refresh.
+
+- `Flow` locking: `op` orders the dialog steps (held across identity calls); `mu` only
+  guards the cancel state, so `Cancel` never waits: it aborts the requests in flight (flow
+  context) and bumps a generation that drops stale poll results. `onSuccess` runs with no
+  lock held; the App records the tenant only if the flow is still `a.flow`, then drops the
+  flow (the password is cleared at sign-in).
+- Locking rule of the App: never call another component (flow, network, SDK) while holding
+  `App.mu`.
+- `resolveTarget(id)` gives the connection, its tenant's client and claims (Connect,
+  GetConnectionInfo, SSHStart); `sshEndpoint` / `dbUser` build the gateway user strings.
+- **PAM networks** (`#<network>` of the gateway strings): only the platform's administration
+  can change a target's network, so a network chosen in the application is local. Effective
+  network (`withNetwork`, in `decorate` and `findConnection`; `store.EffectiveNetwork`): the
+  target's own (portal asset, or the local entry's `NetworkName`), then the one chosen for the
+  connection (`Data.NetworkOverrides`, `SetNetworkOverride`; for a local entry it writes its
+  field; refused for a portal target that has a network), then the tenant's default
+  (`Settings.DefaultNetworks`, Settings → PAM networks, `SetDefaultNetwork`).
+  `Connection.NetworkSource` = `portal` / `override` / `default` / `""` (Network row of the
+  detail, "Set network…" menu, `NetworkDialog.tsx`). Names with spaces or `@ # / \ : ' "` are
+  refused. The list comes from the connector management service
+  (`<subdomain>.connectormanagement.<domain>`, separator "."): `api/pool-service/networks`
+  and `pools` (`continuationToken` pages, `internal/pam/networks.go`); readable with the
+  demo tenant's test account, it may be refused to other users (403): the dialog then takes
+  free text. Not applied to Oracle (unknown format) nor to the "RDP file generated by the PAM"
+  mode.
 
 ### MySQL / MariaDB databases
 
@@ -145,6 +271,10 @@ PostgreSQL.
   caching token (`DPA-DB`) as PostgreSQL. The proxy checks the token, so it travels in clear
   text (`mysql_clear_password`), over TLS only (verified against the system authorities;
   "no verification" setting = `require`). No default database: the explorer lists them all.
+  The proxy does not relay server-side prepared statements (it reports no parameter: "sql:
+  expected 0 arguments, got 1" on every query with arguments), so the driver escapes the
+  arguments into the statements (`InterpolateParams`). go-mysql-server, used by the tests,
+  does support them: the tests check the configuration (`TestConfigInterpolatesParams`).
 - **No schemas**: the objects sit directly under each database (`Schemas` returns the
   database itself, the explorer skips that level; the `schema` argument of the other calls
   is the database). No sequences, materialized views, types, database owner, database
@@ -168,12 +298,162 @@ PostgreSQL.
   INDEX … ON table`), comments (tables, columns, routines), accounts (`CREATE USER`, `ALTER
   USER` password / lock, global privileges `ON *.*`, `ALL PRIVILEGES … WITH GRANT OPTION`,
   granted roles; `AccountEditor.tsx`).
-- **CLI**: `mysql --enable-cleartext-plugin --ssl-mode=VERIFY_IDENTITY`, the token in
-  `MYSQL_PWD` (setting `MySQLPath`).
+- **CLI**: `mysql --enable-cleartext-plugin --ssl-mode=VERIFY_IDENTITY` (`REQUIRED` with
+  the "no verification" setting; neither flag on a development server without TLS), built by
+  `launch.MySQLCommand` + `MySQLOptions`, the token in `MYSQL_PWD` (setting `MySQLPath`);
+  the connection info follows the same setting.
+- **Robustness**: a console drops its connection only on a real connection failure (other
+  errors keep the session and its transaction); when a cancel closes the connection, the
+  console says the transaction was rolled back. Row counts are limited on the server
+  (`MAX_EXECUTION_TIME` hint for MySQL, `SET STATEMENT max_statement_time` for MariaDB);
+  administration SQL has `lock_wait_timeout` 30 s and a 30 min deadline. `alter_column`
+  keeps character set / collation, ON UPDATE, AUTO_INCREMENT and INVISIBLE and refuses
+  unknown EXTRA attributes; CREATE DATABASE character set / collation are validated;
+  grantees are split at the last `@` (proxy user names contain `@`).
 - **Development without the PAM proxy**: `go run ./tools/devmysql` starts a MySQL-compatible
   server in memory (go-mysql-server, `internal/mysql/mysqltest`) with sample data, then
   `PRIVSOCK_DB_DEV="dialect=mysql host=127.0.0.1 port=33306 user=root"` opens a database tab
   on it.
+
+### Oracle databases
+
+Oracle targets (portal assets whose protocol, connection component or platform mentions
+Oracle, and local entries of type Oracle) open in the same database tab (`internal/oracle`,
+`ServerInfo.Dialect = "oracle"`, driver `github.com/sijms/go-ora/v2`, pure Go: no Instant
+Client needed for the tab).
+
+- **Connection**: host `<subdomain>.oracle.<domain>`, port 2484, **TCPS with a client
+  certificate** (mutual TLS): the proxy resets connections that present none. The
+  certificate is the MFA caching **Oracle wallet** (`/api/adb/sso/acquire`, `token_type
+  oracle_wallet`, service `DPA-DB`): its PEM form (`pam.MFACachingOracleWallet`, kept in
+  memory) for the tab, with the system authorities plus the wallet's; the chain sent
+  follows the issuers (the intermediate authority must go with the client certificate,
+  otherwise the proxy answers "bad certificate"). The certificate also **authenticates the
+  user** (external TCPS authentication, `AUTH TYPE=TCPS`: no user, no password, no `DPA-DB`
+  token) and the target goes in the **service name** (`ConnParams.Target`,
+  `launch.OracleTarget` / `OracleService`), as in the `tnsnames.ora` the platform generates:
+  `<account>@<address>@<service>` for a vaulted account ("standing" access),
+  `<address>@<service>` for zero standing privileges ("dynamic"). Network names: not
+  handled (unknown format).
+- **TLS in our dialer** (`proxyDialer`): the TLS handshake is done there and go-ora speaks
+  TNS over it as over plain TCP, because go-ora keeps only the code of a TNS refusal
+  (ORA-12564, ORA-03135) and drops its text. `capturingConn` reads the `(CODE=…)` text of
+  the proxy's refusal (for example "Failed to connect to target, failed to initialize a
+  secure connection to the target" when the proxy cannot reach the database) and the error
+  shown is that text (`proxyRefusedError`).
+- **Diagnostics**: `db-trace.log` gets the TCP / TLS stages (with the authorities the proxy
+  accepts and the chain sent), the proxy's refusal text, the wallet certificate subjects and
+  the client configuration generated by the platform for both access methods
+  (`api/adb/guidance/generate`, `oracle_tns_assets`: tnsnames.ora), to compare host, port
+  and service name with ours (`internal/launch/db.go`).
+- **Service name**: required (Oracle has no default database). Local entries carry it
+  (`Entry.Service`); otherwise the tab asks for it (`DBTarget`, then `SetDBService`, kept in
+  `Data.DBServices` per connection ID) and checks it before fetching the token; the error
+  banner of the tab has a "Service name…" button to change it.
+- **Robustness**: errors are classified (server / connection / refused request / proxy
+  refusal); session-gone ORA codes (3113, 3135…) drop the console, other errors keep its
+  transaction. DDL (`DBMS_METADATA`) runs on a single connection; passwords containing `"`
+  are refused; `refresh_matview` quotes names; administration SQL has a 30 min deadline.
+  The CLI asks only for the SSO wallet and the tab only for the PEM wallet
+  (`resolveDBTarget` resolves the target without credentials; `dbParams` for tabs,
+  `dbCLICommand` for CLIs); on a development server: `tcp` when `sslmode=disable`, `tcps`
+  otherwise (`launch.OracleConnect(scheme, host, port, user, service)`).
+- **Model**: the "database" level is the service alone; schemas are the users (`ALL_USERS`,
+  Oracle-maintained ones flagged system). No create / drop / rename database, no create /
+  rename schema (a schema is created as a user, dropped with `DROP USER … CASCADE`).
+- **Session**: every connection runs `ALTER SESSION` NLS formats (ISO dates and timestamps,
+  `.` decimal separator) through a connector wrapper; values are sent and shown as text.
+- **Consoles**: own pool of one connection each; scripts split SQL*Plus-style (`split.go`,
+  mirrored by `splitOracle` in `console-split.ts`): `;` ends a SQL statement (dropped, the
+  server refuses it), PL/SQL blocks and units (`DECLARE`, `BEGIN`, `CREATE [OR REPLACE]
+  FUNCTION | PROCEDURE | PACKAGE | TRIGGER | TYPE…`) keep their `;` and end with a `/` line;
+  `q'[…]'` quotes. `DBMS_OUTPUT` is enabled and read after each statement (notices),
+  compilation errors (ORA-24344) are read from `USER_ERRORS` as notices. Manual mode =
+  `sql.Tx`; a `COMMIT` / `ROLLBACK` typed in the console starts a new transaction.
+  Cancellation = context cancel (go-ora sends a break). EXPLAIN = `EXPLAIN PLAN FOR …` then
+  `DBMS_XPLAN.DISPLAY` (no ANALYZE).
+- **Introspection** from the `ALL_*` views (and `DBA_*` for users / roles / privileges when
+  readable, `ALL_USERS` + `SESSION_ROLES` otherwise), DDL from `DBMS_METADATA.GET_DDL` (plus
+  `GET_GRANTED_DDL` for users).
+- **Data editor**: rows identified by the primary key, otherwise by `ROWID` (read first as
+  `ROWIDTOCHAR`, hidden; `CHARTOROWID(:n)` in the conditions); paging with `OFFSET … FETCH
+  NEXT`.
+- **Administration** (`sqlgen.go`): tables (`CASCADE CONSTRAINTS`), columns (`ADD (…)`,
+  `MODIFY`), indexes (B-tree or `BITMAP`, upper-case generated names), comments, users
+  (`CREATE USER … IDENTIFIED BY`, password required, `ACCOUNT LOCK`) and roles (`CREATE
+  ROLE`), system privileges (`CREATE SESSION` for users that can connect), granted roles,
+  DBA role = "superuser" (`AccountEditor.tsx`, Oracle variant). Names typed in upper case
+  need no quotes (`QuoteIdent` / `quoteIdentFor`).
+- **CLI**: `sqlplus -L /@PRIVSOCK` (or SQLcl, `sql`; setting `OraclePath`): the
+  auto-login form of the wallet (`SSO`, cwallet.sso) is written with a `sqlnet.ora` and a
+  `tnsnames.ora` (alias `PRIVSOCK` = descriptor of the proxy, `launch.OracleDescriptor`) to a
+  private temporary folder (`TNS_ADMIN`, 0700 / 0600), removed when the session ends
+  (`Command.Cleanup`). On a development server: user and password, the password typed at
+  the prompt (`sshterm.Command.Prompt` / `Answer`).
+- **Development without the PAM proxy**: a local Oracle Free container, e.g.
+  `docker run -d -p 1521:1521 -e ORACLE_PASSWORD=x -e APP_USER=shop -e APP_USER_PASSWORD=shop gvenzl/oracle-free:23-slim-faststart`
+  (≥ 4 GB of RAM for the Docker VM: `colima start --memory 4`), then
+  `PRIVSOCK_DB_DEV="dialect=oracle host=127.0.0.1 port=1521 user=shop password=shop service=FREEPDB1"`.
+  The integration tests of `internal/oracle` run against it with
+  `PRIVSOCK_ORACLE_TEST="host=127.0.0.1 port=1521 user=shop password=shop service=FREEPDB1"`
+  (skipped otherwise).
+
+### PSM connections (vaulted accounts)
+
+Vaulted RDP and SSH accounts of the portal (`canUsePSM`: access method `vaulted`, account
+ID `<safe>_<account>`) can also open through PSM: "Open through PSM" in the context menu
+and the dashboard (`ConnectPSM`, `internal/pam/psm.go`).
+
+- `POST /PasswordVault/API/Accounts/{id}/PSMConnect` on the vault host
+  (`<subdomain>.privilegecloud.<domain>`, the SDK's vault client with the platform token),
+  body `ConnectionComponent` (settings `PSMComponentRDP` / `PSMComponentSSH`, PSM-RDP /
+  PSM-SSH by default) and `reason` when the asset requires a justification
+  (`workflowStatus.require_reason` of the portal → `Connection.RequireReason`; the UI asks
+  for it). The connection method is chosen by the `Accept` header, the convention of the
+  vault's REST clients: `* / *` for the HTML5 gateway, `application/octet-stream` for the
+  RDP file.
+- **HTML5 gateway** (default, `PSMMode` "html5"): the answer is JSON
+  `{PSMGWURL, PSMGWRequest}`; the gateway URL must be https. The session opens in the
+  **default browser** from a private temporary page (`launch.PSMGatewayPage`, 0600, removed
+  after 2 minutes) that posts the one-time request, as the vault's web portal does. Not in
+  a window of the application: a remote page loaded in the webview could reach the
+  application's bindings.
+- **RDP file** (`PSMMode` "rdp", or when the platform has no HTML5 gateway: it then
+  answers with the RDP file whatever the `Accept` header, checked on the demo tenant): the
+  file points to the PSM server (often an internal host, reachable from the customer's
+  network only) and opens in the embedded RDP engine or FreeRDP like the "RDP file
+  generated by the PAM" mode (`startRDP`).
+- The portal's `workflowStatus.dual_control.status` is kept (`Connection.ApprovalStatus`)
+  for the access requests to come.
+
+### Access requests (dual control) and justification
+
+Targets whose portal `workflowStatus.dual_control.status` is neither empty nor `Not_Required`
+nor approved need an approved request before opening: the detail panel then shows "Request
+access" instead of Open (Open stays in the "⋯" menu) and an approval badge.
+
+- **Vaulted accounts**: the vault's `/PasswordVault/API/MyRequests` (GET list — checked with
+  an end-user token —, POST create with `accountId`, `reason`, `multipleAccessRequired`,
+  `fromDate` / `toDate` in epoch seconds, `additionalInfo`, ticket; DELETE `/{id}` cancel).
+- **ZSP machines** (RDP / SSH): the access requests service, host `uar` in production (`ars`
+  does not resolve; list checked with an end-user token): `/api/workflows/requests`
+  (+ `/{id}`, `/{id}/cancel`), form from
+  `/api/workflows/request-forms?targetCategory=VM&requestType=DUAL_CONTROL`; the period goes
+  into `request_details` as UTC date + time with `timezone` GMT.
+- Code: `internal/pam/access.go` (answers read defensively: keys matched ignoring case and
+  `_` / `-`, several date formats, statuses normalized to pending / approved / rejected /
+  expired / canceled / failed / unknown), bindings `access_app.go` (`ListAccessRequests`
+  returns the requests plus per-source errors; each service is queried only on tenants with
+  machines of its kind; requests matched to connections), UI `frontend/src/access/`. "My
+  access requests" (account menu) refreshes every 30 s while open; an approval shows a toast
+  and reloads the connections.
+- `workflowStatus.ticketing_systems` → `Connection.TicketingSystems`: PSM then asks for a
+  ticket (`ConnectPSMTicket`). A target with `require_reason` shows a notice: the gateway
+  cannot carry the justification, so PSM or a request is offered.
+- **Not verified on a tenant with approval enabled** (only empty lists seen): the field
+  names of vault requests, the portal's status values other than `Not_Required`, the ARS
+  period format (a period crossing midnight UTC may be refused), the format of
+  `ticketing_systems`.
 
 ### Desktop: windows and system tray
 
@@ -190,6 +470,8 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
 - **Closing the main window** hides it and the application keeps running in the tray
   ("Closing the window keeps the application…" setting, `Settings.CloseToTray`, on by
   default); Quit (tray, ⌘Q) closes the sessions. On macOS the Dock icon shows the window again.
+  External FreeRDP clients are closed too (`Processes.KillAll` at shutdown). Detaching an
+  already detached session brings its window forward (`shell.FocusViewer`).
   Each close then shows a native notice (`backgroundNotice`: still running, reopen / quit
   from the Dock or the tray), on its own after the window is hidden (a window cannot be
   hidden while a dialog is attached to it): OK, "Don't show again"
@@ -197,6 +479,9 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
   (turns `CloseToTray` off and quits). The interface reloads its settings on
   `settings:changed`.
 - **Single instance**: launching the application again shows the running one.
+- **Unreadable `config.json`**: a native error dialog (path and parse error,
+  `showFatalError`) then exit status 1. Settings mutations apply to a copy and are kept in
+  memory only once saved (`store.update`).
 - **Files dropped from the system**: Wails reports drops on elements marked
   `data-file-drop-target`; `desktop.go` forwards them to the window that received them
   (`files:dropped`: paths, `data-drop` zone, point), `frontend/src/filedrop.ts` calls the
@@ -268,12 +553,13 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   - **Logical**: always points (enlarged image, less sharp, fewer pixels).
   The "Resolution" button of the session bar sends the view's size again
   (`RdpViewHandle.refreshSize`, even if unchanged); it needs the display control channel
-  (dynamic resolution).
-- Session bar (`RdpToolbar`, tab and detached window): when the window is too narrow, the
-  session options (keyboard mode and server layout, resolution, type clipboard, exchange
-  folder) go into a "…" menu. They stay in the DOM, hidden and `inert`, so that their width
-  is always measured (`useCollapse`); in the full-screen bar, as wide as its content, the
-  room is the window's.
+  (dynamic resolution): the caps message carries `display`, and a refused resize sends an
+  info message. After the closed state the server closes the viewer streams; viewer
+  messages are limited to 4 MB and the stream token is compared in constant time.
+- Session bar (`RdpToolbar` on the shared `SessionBar`, tab and detached window):
+  Ctrl+Alt+Del, Detach / Reattach and Disconnect as icon buttons; the session options
+  (keyboard mode and server layout, resolution, type clipboard, exchange folder) are always
+  in the "⋯" menu (Resolution disabled when the caps say `display: false`).
 - Rendering:
   - FreeRDP draws directly into a buffer shared with Go;
   - the end-of-frame callback only passes on the exact list of changed rectangles (about
@@ -343,8 +629,8 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
 
 ### SFTP
 
-- Opening: right-click an SSH target → "File transfer (SFTP)", the "SFTP" ribbon button or
-  the dashboard button.
+- Opening: right-click an SSH target → "File transfer (SFTP)", or the "⋯" menu of the
+  connection detail.
 - Same engine and same MFA caching key as the terminal: with OpenSSH, the system client
   starts the `sftp` subsystem (`ssh -s … sftp`) and the protocol goes through its standard
   input / output (`github.com/pkg/sftp`). The native Go engine connects directly.
@@ -357,6 +643,11 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   - folders are copied recursively and modification times are preserved;
   - before overwriting existing items, the application asks for confirmation.
 - Transfer queue: progress, cancellation, concurrent SFTP requests for throughput.
+- Safety: files are written to a hidden `.name.part` sibling and renamed when complete, so
+  a failed or canceled overwrite keeps the original; symbolic links inside copied folders
+  are skipped (a chosen link is followed); entry names that are not a single path element
+  (`..`, `/`, `\`, NUL) are rejected (`childPath`). A stalled SFTP request cannot be
+  interrupted without closing the session (pkg/sftp waits in `File.Close`).
 - Right-click: open, upload / download, open with the default application (local), rename
   (F2), delete (⌦ or ⌘⌫, with confirmation), new folder, refresh (F5), copy path. ⌫ goes up
   to the parent folder.
@@ -390,7 +681,15 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
   primary key, or `ctid` without a key).
 - CLI client: `psql` in a terminal tab ("psql console" context menu or tab button), the
   token passing through `PGPASSWORD`. psql 16 or later for verified TLS
-  (`PGSSLROOTCERT=system`).
+  (`PGSSLROOTCERT=system`); the command shown in the connection info follows `DBSSLMode`.
+- Robustness: administration SQL has `lock_timeout` 30 s and a 30 min deadline; DROP /
+  ALTER DATABASE closes the tab's pools of that database (in the background) and the
+  consoles bound to it, with a notice; going back to auto-commit from a failed transaction
+  rolls back explicitly and reports it.
+- Shared engine helpers (`internal/sqldb/helpers.go`): `RequireAll` (labels `db.field_*`),
+  `NoChanges` (every engine answers "no changes" with the comment `-- <pg.no_changes>`),
+  `FormatValue`, `OrderedKeys`, `IsConnError`. Diagnostic trace: `pg.SetTrace` /
+  `oracle.SetTrace` (atomic), read with `Tracing()`.
 - Development without the PAM proxy: `go run ./tools/devpg` starts a local PostgreSQL with
   sample data, then `PRIVSOCK_DB_DEV="host=127.0.0.1 port=55432 user=postgres
   password=postgres dbname=shop"` opens a database tab on that server directly (no PAM
@@ -539,16 +838,18 @@ Functional tests, run by the CI `test` job on every push:
 
 | Area | Where | What |
 |---|---|---|
-| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components |
-| Bindings | `*_test.go` at the root (package `main`) | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection |
+| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source) |
+| Bindings | `*_test.go` at the root (package `main`) | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
 | Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents, concurrency |
 | Launch | `internal/launch` | FreeRDP arguments for every option, hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
-| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN) against a fake identity service, asset → connection mapping, protocol inference, token claims |
-| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace; shared clipboard (announcements, change counter, own writes) |
+| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
+| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
-| Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops |
+| Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops; connection stages of both engines |
 | PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
+| Oracle | `internal/oracle`, `oracle_app_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
 | MySQL | `internal/mysql`, `mysql_app_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server; statement splitting, quoting, error positions; the whole chain through the bindings |
+| Features | `views_app_test.go`, `network_app_test.go`, `access_app_test.go`, `internal/store/{views,networks}_test.go`, `internal/pam/{networks,access}_test.go`, `frontend/src/app/views/*.test.*`, `frontend/src/access/*.test.tsx`, `NetworkDialog.test.tsx` | custom views (validation, IDs, persistence, entry deletion, reorder model, drag and drop, submenus), networks (precedence portal / override / default in the SSH, DB and RDP strings, pagination of the list, free text when refused), access requests (vault and ZSP parsing, statuses, dates, errors, merge across tenants, matching, dialog defaults, polling) |
 | i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
 
 - The PostgreSQL tests start an embedded server (`fergusstrange/embedded-postgres`, binaries
@@ -608,6 +909,9 @@ To add a language: its code in `Supported` (`internal/i18n/i18n.go`), `LANGS`
 - **PostgreSQL**: see "PostgreSQL databases".
 - **MySQL / MariaDB**: same user string and token, host `<subdomain>.mysql.<domain>:3306`
   (see "MySQL / MariaDB databases").
+- **Oracle**: `tcps://<subdomain>.oracle.<domain>:2484`, client certificate of the MFA
+  caching wallet (no user, no password), service `[<account>@]<address>@<service>` (see
+  "Oracle databases").
 
 ## Diagnostics
 
@@ -622,6 +926,8 @@ Settings → General → Diagnostics, disabled by default:
   and settings, to attach to a bug report.
 
 The logs contain no password or key, but they do contain user, machine and gateway names.
+`rdp-trace.log` has no line per mouse event (mouse events per second in the stats line) and
+never contains typed characters; the report's `info.txt` and `sftp.log` are in English.
 
 ## Security
 
@@ -635,7 +941,8 @@ The logs contain no password or key, but they do contain user, machine and gatew
   process list after reading it). It is never written to disk.
 - MFA caching SSH key:
   - embedded **OpenSSH** engine (default): the key is written to a `0600` temporary file,
-    deleted when the session ends;
+    deleted when the session ends (leftover `pam_ssh_key_*` files older than 1 h are
+    deleted at startup);
   - **native Go** engine: the key stays in memory;
   - external terminal: the key is deleted after 2 minutes or when the application quits.
 - SSH gateway host keys are pinned (TOFU) in `<config>/privsock/known_hosts`. A key

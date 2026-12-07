@@ -29,10 +29,11 @@ const waitTimeout = 5 * time.Second
 // ---------------------------------------------------------------- fake engine
 
 type fakeEngine struct {
-	events   chan string
-	stopped  chan struct{}
-	stopOnce sync.Once
-	onStop   func()
+	resizeErr error // returned by resize (no display channel)
+	events    chan string
+	stopped   chan struct{}
+	stopOnce  sync.Once
+	onStop    func()
 }
 
 func newFakeEngine() *fakeEngine {
@@ -48,7 +49,7 @@ func (e *fakeEngine) mouse(flags, x, y uint16) {
 }
 func (e *fakeEngine) resize(w, h, scale int) error {
 	e.events <- fmt.Sprintf("resize %dx%d scale=%d", w, h, scale)
-	return nil
+	return e.resizeErr
 }
 func (e *fakeEngine) clipAnnounce(text bool) { e.events <- fmt.Sprintf("clip announce %v", text) }
 func (e *fakeEngine) clipRespond(data []byte, ok bool) {
@@ -966,6 +967,11 @@ func TestTrace(t *testing.T) {
 		s.handleInput(inputMessage{T: "k", C: 0x1E, D: true})
 		s.handleInput(inputMessage{T: "m", F: 0x800, X: 12, Y: 34})
 		s.setGraphics(true)
+		// Next stats line now: the mouse is counted there, not traced per event.
+		s.mu.Lock()
+		s.statStart = time.Now().Add(-4 * time.Second)
+		s.mu.Unlock()
+		s.dirty([]int32{0, 0, 10, 10})
 		for len(e.events) > 0 {
 			<-e.events
 		}
@@ -991,12 +997,12 @@ func TestTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := string(data)
-	for _, want := range []string{"mouse f=0x800 x=12 y=34", "graphics gfx"} {
+	for _, want := range []string{"mouse/s", "graphics gfx"} {
 		if !strings.Contains(log, want) {
 			t.Fatalf("trace lacks %q:\n%s", want, log)
 		}
 	}
-	for _, secret := range []string{"Secret", "Pa55", "0x53"} {
+	for _, secret := range []string{"Secret", "Pa55", "0x53", "x=12"} {
 		if strings.Contains(log, secret) {
 			t.Fatalf("trace contains typed text %q:\n%s", secret, log)
 		}

@@ -8,6 +8,7 @@
 package sshterm
 
 import (
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,24 @@ type Params struct {
 	Cols, Rows int
 	// Command runs another terminal program instead of ssh (e.g. psql).
 	Command *Command
+	// OnStage (optional) reports the progress of the connection:
+	// StageSession once the gateway accepted the key (native engine only:
+	// OpenSSH authenticates inside the client), then StageReady once the
+	// shell or the SFTP subsystem is usable (with OpenSSH, at the first
+	// output of the terminal). Not called for Command.
+	OnStage func(stage string)
+}
+
+// Connection stages reported through Params.OnStage.
+const (
+	StageSession = "session"
+	StageReady   = "ready"
+)
+
+func (p Params) stage(s string) {
+	if p.OnStage != nil {
+		p.OnStage(s)
+	}
 }
 
 // Command is a program run in a pseudo-terminal.
@@ -45,6 +64,12 @@ type Command struct {
 	Path string // looked up in the PATH
 	Args []string
 	Env  []string // added to the environment (secrets: never on the command line)
+	// Answer is typed once when the program prints Prompt (a password asked
+	// by a client that reads no environment variable, e.g. sqlplus): typed
+	// after the prompt, when the program has turned the echo off.
+	Prompt, Answer string
+	// Cleanup runs when the session ends (e.g. removes a temporary wallet).
+	Cleanup func()
 }
 
 // backend is one running session, whatever the engine.
@@ -55,8 +80,13 @@ type backend interface {
 	close()
 }
 
+// session is one entry of Manager.sessions. An ID can be reused by a new
+// session once the previous one ended: backends report on their own session
+// (pointer), never on the ID.
 type session struct {
-	b    backend
+	id   string
+	b    backend // guarded by Manager.mu; nil while opening
+	done bool    // guarded by Manager.mu: closed or ended
 	once sync.Once
 }
 
@@ -71,7 +101,10 @@ type Manager struct {
 }
 
 // NewManager creates a manager storing gateway host keys in dataDir/known_hosts.
+// It removes the key files left behind by a previous run that did not end
+// normally.
 func NewManager(dataDir string, events Events) *Manager {
+	sweepStaleKeys(os.TempDir(), staleKeyAge)
 	return &Manager{
 		sessions:   map[string]*session{},
 		events:     events,
@@ -87,32 +120,67 @@ func (m *Manager) Open(id string, p Params) error {
 	if p.Rows <= 0 {
 		p.Rows = 32
 	}
-	// The backend is registered before it starts producing output so that an
-	// immediate exit (e.g. authentication refused) is reported as Closed.
-	s := &session{}
+	// The session is registered before its backend starts producing output
+	// so that an immediate exit (e.g. authentication refused) is reported as
+	// Closed.
+	s := &session{id: id}
 	m.mu.Lock()
+	old := m.sessions[id]
 	m.sessions[id] = s
 	m.mu.Unlock()
+	if old != nil {
+		// The ID now belongs to the new session: the old one ends silently.
+		m.finished(old, "")
+	}
 
 	var b backend
 	var err error
 	if p.Command != nil {
-		b, err = m.openCommand(id, p)
+		b, err = m.openCommand(s, p)
 	} else if p.Engine == EngineNative {
-		b, err = m.openNative(id, p)
+		b, err = m.openNative(s, p)
 	} else {
-		b, err = m.openOpenSSH(id, p)
+		b, err = m.openOpenSSH(s, p)
 	}
 	if err != nil {
 		m.mu.Lock()
-		delete(m.sessions, id)
+		if m.sessions[id] == s {
+			delete(m.sessions, id)
+		}
+		s.done = true
 		m.mu.Unlock()
 		return err
 	}
+	if testHookOpened != nil {
+		testHookOpened(id)
+	}
 	m.mu.Lock()
-	s.b = b
+	alive := !s.done
+	if alive {
+		s.b = b
+	}
 	m.mu.Unlock()
+	if !alive {
+		// Closed while opening (or already ended, its end reported): the
+		// backend must not outlive it (process, connection, key file,
+		// Command.Cleanup).
+		b.close()
+	}
 	return nil
+}
+
+// testHookOpened runs between the creation of a backend and its
+// registration (tests: a session closed while opening).
+var testHookOpened func(id string)
+
+// closeBackend closes the backend of a session that is done.
+func (m *Manager) closeBackend(s *session) {
+	m.mu.Lock()
+	b := s.b
+	m.mu.Unlock()
+	if b != nil {
+		b.close()
+	}
 }
 
 func (m *Manager) get(id string) (backend, bool) {
@@ -123,6 +191,13 @@ func (m *Manager) get(id string) (backend, bool) {
 		return nil, false
 	}
 	return s.b, true
+}
+
+// current reports whether s is still the live session of its ID.
+func (m *Manager) current(s *session) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !s.done && m.sessions[s.id] == s
 }
 
 // Write sends user input to the session.
@@ -143,26 +218,34 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 	return b.resize(cols, rows)
 }
 
-// finished is called by the backends when the session ends on its own.
-func (m *Manager) finished(id, reason string) {
+// finished ends a session: closes its backend and reports its end, once.
+// Backends call it when the session ends on its own.
+func (m *Manager) finished(s *session, reason string) {
 	m.mu.Lock()
-	s, ok := m.sessions[id]
-	delete(m.sessions, id)
-	m.mu.Unlock()
-	if !ok {
-		return
+	// Not the live session of its ID any more: replaced by a newer session
+	// (whose tab must not receive this end), or already ended.
+	live := m.sessions[s.id] == s
+	if live {
+		delete(m.sessions, s.id)
 	}
+	s.done = true
+	m.mu.Unlock()
 	s.once.Do(func() {
-		if s.b != nil {
-			s.b.close()
+		m.closeBackend(s)
+		if live {
+			m.events.Closed(s.id, reason)
 		}
-		m.events.Closed(id, reason)
 	})
 }
 
 // Close terminates a session.
 func (m *Manager) Close(id string) {
-	m.finished(id, i18n.T("ssh.session_closed"))
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	m.mu.Unlock()
+	if ok {
+		m.finished(s, i18n.T("ssh.session_closed"))
+	}
 }
 
 // Count returns the number of open sessions.
@@ -175,12 +258,12 @@ func (m *Manager) Count() int {
 // CloseAll terminates every session.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
-	ids := make([]string, 0, len(m.sessions))
-	for id := range m.sessions {
-		ids = append(ids, id)
+	all := make([]*session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		all = append(all, s)
 	}
 	m.mu.Unlock()
-	for _, id := range ids {
-		m.Close(id)
+	for _, s := range all {
+		m.finished(s, i18n.T("ssh.session_closed"))
 	}
 }

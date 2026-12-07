@@ -227,8 +227,8 @@ func testSFTPTransfers(t *testing.T, engine string) {
 		if got, _ := os.ReadFile(filepath.Join(up, "projet été", "new", "renamed file.txt")); string(got) != "unicode" {
 			t.Fatalf("renamed file = %q", got)
 		}
-		if got := files.UniqueName(remote, dir, "big.bin"); got != dir+"/big (2).bin" {
-			t.Fatalf("UniqueName = %q", got)
+		if got, err := files.UniqueName(remote, dir, "big.bin"); err != nil || got != dir+"/big (2).bin" {
+			t.Fatalf("UniqueName = %q, %v", got, err)
 		}
 		if err := remote.RemoveAll(dir); err != nil {
 			t.Fatal(err)

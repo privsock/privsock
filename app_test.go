@@ -431,9 +431,23 @@ func TestConnectionInfoAndConnectWithSession(t *testing.T) {
 	if want := (ConnectionInfo{
 		Protocol: "postgres", Host: "acme.postgres.example.test", Port: 5432,
 		Username: "alice@corp.test#acme@app@db.corp.test#net1",
-		Command:  "psql 'host=acme.postgres.example.test port=5432 user=alice@corp.test#acme@app@db.corp.test#net1 dbname=postgres sslmode=require'",
+		Command:  "PGSSLROOTCERT=system psql 'host=acme.postgres.example.test port=5432 user=alice@corp.test#acme@app@db.corp.test#net1 dbname=postgres sslmode=verify-full'",
 	}); info != want {
 		t.Fatalf("postgres info\n%+v\nwant\n%+v", info, want)
+	}
+	// "No verification" setting: sslmode=require, no system authorities.
+	s := a.GetSettings()
+	s.DBSSLMode, s.DBDefaultDatabase = "require", "shop"
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := a.GetConnectionInfo(db.ID); err != nil ||
+		info.Command != "psql 'host=acme.postgres.example.test port=5432 user=alice@corp.test#acme@app@db.corp.test#net1 dbname=shop sslmode=require'" {
+		t.Fatalf("postgres command without verification %q %v", info.Command, err)
+	}
+	s.DBSSLMode, s.DBDefaultDatabase = "verify-full", "postgres"
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range []string{info.Command, info.Username} {
 		if strings.Contains(c, token) {
@@ -673,6 +687,8 @@ type fakeShell struct {
 	mu      sync.Mutex
 	events  []string
 	viewers map[string]func() // open detached windows and their close callbacks
+	opened  int               // detached windows opened
+	focused []string          // detached windows brought forward
 	tray    TrayState
 }
 
@@ -692,7 +708,13 @@ func (f *fakeShell) OpenViewer(info ViewerInfo, onClosed func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.viewers[info.SessionID] = onClosed
+	f.opened++
 	return nil
+}
+func (f *fakeShell) FocusViewer(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.focused = append(f.focused, id)
 }
 func (f *fakeShell) CloseViewer(id string) {
 	f.mu.Lock()
@@ -723,6 +745,15 @@ func TestDetachedViewer(t *testing.T) {
 	if err := a.RDPDetach("rdp-1", "Win", 1280, 800); err != nil {
 		t.Fatal(err)
 	}
+	// Detaching again shows the window already open, not a second one.
+	if err := a.RDPDetach("rdp-1", "Win", 1280, 800); err != nil {
+		t.Fatal(err)
+	}
+	ui.mu.Lock()
+	if ui.opened != 1 || !slices.Equal(ui.focused, []string{"rdp-1"}) {
+		t.Fatalf("opened %d windows, focused %v", ui.opened, ui.focused)
+	}
+	ui.mu.Unlock()
 	info, err := a.ViewerInfo("rdp-1")
 	if want := (ViewerInfo{SessionID: "rdp-1", URL: url, Title: "Win", Width: 1280, Height: 800}); err != nil || info != want {
 		t.Fatalf("viewer info %+v %v, want %+v", info, err, want)

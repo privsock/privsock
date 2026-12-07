@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -25,6 +26,8 @@ import (
 type FS interface {
 	ReadDir(dir string) ([]fs.FileInfo, error)
 	Stat(p string) (fs.FileInfo, error)
+	// Lstat does not follow a final symbolic link.
+	Lstat(p string) (fs.FileInfo, error)
 	MkdirAll(p string) error
 	Rename(oldPath, newPath string) error
 	RemoveAll(p string) error
@@ -53,6 +56,7 @@ func (Local) ReadDir(dir string) ([]fs.FileInfo, error) {
 	return out, nil
 }
 func (Local) Stat(p string) (fs.FileInfo, error)      { return os.Stat(p) }
+func (Local) Lstat(p string) (fs.FileInfo, error)     { return os.Lstat(p) }
 func (Local) MkdirAll(p string) error                 { return os.MkdirAll(p, 0o755) }
 func (Local) Rename(o, n string) error                { return os.Rename(o, n) }
 func (Local) RemoveAll(p string) error                { return os.RemoveAll(p) }
@@ -68,8 +72,8 @@ type Remote struct{ C *sftp.Client }
 
 func (r Remote) ReadDir(dir string) ([]fs.FileInfo, error) { return r.C.ReadDir(dir) }
 func (r Remote) Stat(p string) (fs.FileInfo, error)        { return r.C.Stat(p) }
+func (r Remote) Lstat(p string) (fs.FileInfo, error)       { return r.C.Lstat(p) }
 func (r Remote) MkdirAll(p string) error                   { return r.C.MkdirAll(p) }
-func (r Remote) Rename(o, n string) error                  { return r.C.PosixRename(o, n) }
 func (r Remote) RemoveAll(p string) error                  { return r.C.RemoveAll(p) }
 func (r Remote) Open(p string) (io.ReadCloser, error)      { return r.C.Open(p) }
 func (r Remote) Create(p string) (io.WriteCloser, error)   { return r.C.Create(p) }
@@ -77,6 +81,17 @@ func (r Remote) Chtimes(p string, t time.Time) error       { return r.C.Chtimes(
 func (Remote) Join(elem ...string) string                  { return path.Join(elem...) }
 func (Remote) Dir(p string) string                         { return path.Dir(p) }
 func (Remote) Base(p string) string                        { return path.Base(p) }
+
+// Rename replaces n if it exists (posix-rename extension). Servers without
+// the extension get the SFTP v3 rename, which fails if n exists.
+func (r Remote) Rename(o, n string) error {
+	err := r.C.PosixRename(o, n)
+	var st *sftp.StatusError
+	if errors.As(err, &st) && st.FxCode() == sftp.ErrSSHFxOpUnsupported {
+		return r.C.Rename(o, n)
+	}
+	return err
+}
 
 // Entry is a directory entry shown in a pane.
 type Entry struct {
@@ -89,8 +104,25 @@ type Entry struct {
 	ModTime int64  `json:"modTime"` // Unix milliseconds
 }
 
+// childPath joins a name read from a directory listing to its folder. The
+// name comes from the other side (an SFTP server may be hostile): it must be
+// a single path element, so that the result stays inside dir.
+func childPath(f FS, dir, name string) (string, error) {
+	bad := name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00")
+	if !bad && strings.Contains(f.Join("a", "b"), `\`) {
+		// Windows paths: \ is a separator, ':' a drive or a data stream.
+		bad = strings.ContainsAny(name, `\:`)
+	}
+	p := f.Join(dir, name)
+	if bad || f.Base(p) != name || f.Dir(p) != f.Dir(f.Join(dir, "x")) {
+		return "", i18n.Errorf("files.invalid_name", name)
+	}
+	return p, nil
+}
+
 // List returns the entries of dir, folders first. Symbolic links pointing to
-// a folder are listed as folders.
+// a folder are listed as folders. Entries whose name is not a valid single
+// path element (from a hostile server) are left out.
 func List(f FS, dir string) ([]Entry, error) {
 	infos, err := f.ReadDir(dir)
 	if err != nil {
@@ -98,7 +130,10 @@ func List(f FS, dir string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(infos))
 	for _, info := range infos {
-		p := f.Join(dir, info.Name())
+		p, err := childPath(f, dir, info.Name())
+		if err != nil {
+			continue
+		}
 		e := Entry{Name: info.Name(), Path: p, Size: info.Size(), Mode: info.Mode().String(), ModTime: info.ModTime().UnixMilli()}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			e.Link = true
@@ -136,9 +171,11 @@ type item struct {
 // Pair is a file or folder and the path it is copied to.
 type Pair struct{ Src, Dst string }
 
-// plan walks the sources (files or folders) and lists what to create.
-// maxDepth bounds the folder recursion: Stat follows symbolic links, so a
-// link to one of its parent folders would otherwise be copied endlessly.
+// plan walks the sources (files or folders) and lists what to create. A
+// source chosen by the user is followed if it is a symbolic link; inside the
+// copied folders, symbolic links are skipped: a link to the home folder would
+// otherwise send all of it, and a link to a parent folder would loop.
+// maxDepth bounds the folder recursion all the same.
 const maxDepth = 64
 
 func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
@@ -146,9 +183,16 @@ func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
 	var total int64
 	var walk func(s, d string, depth int) error
 	walk = func(s, d string, depth int) error {
-		info, err := src.Stat(s)
+		stat := src.Stat
+		if depth > 0 {
+			stat = src.Lstat
+		}
+		info, err := stat(s)
 		if err != nil {
 			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil
 		}
 		if info.IsDir() {
 			if depth >= maxDepth {
@@ -160,7 +204,15 @@ func plan(src FS, pairs []Pair, dst FS) ([]item, int64, error) {
 				return err
 			}
 			for _, c := range children {
-				if err := walk(src.Join(s, c.Name()), dst.Join(d, c.Name()), depth+1); err != nil {
+				cs, err := childPath(src, s, c.Name())
+				if err != nil {
+					return err
+				}
+				cd, err := childPath(dst, d, c.Name())
+				if err != nil {
+					return err
+				}
+				if err := walk(cs, cd, depth+1); err != nil {
 					return err
 				}
 			}
@@ -230,25 +282,62 @@ func CopyPairs(ctx context.Context, src FS, pairs []Pair, dst FS, progress Progr
 	return nil
 }
 
+// partName is the temporary sibling a file is written to before it replaces
+// the destination: an existing file is only overwritten by a complete copy.
+func partName(dst FS, p string) string {
+	return dst.Join(dst.Dir(p), "."+dst.Base(p)+".part")
+}
+
+// replace renames the complete copy tmp to p. Where the rename cannot
+// replace an existing file (SFTP server without posix-rename), the file is
+// removed first; never a folder.
+func replace(dst FS, tmp, p string) error {
+	err := dst.Rename(tmp, p)
+	if err == nil {
+		return nil
+	}
+	if info, serr := dst.Lstat(p); serr != nil || !info.Mode().IsRegular() || dst.RemoveAll(p) != nil {
+		return err
+	}
+	return dst.Rename(tmp, p)
+}
+
 func copyFile(ctx context.Context, src FS, it item, dst FS, add func(int64)) (err error) {
 	r, err := src.Open(it.src)
 	if err != nil {
 		return err
 	}
-	defer r.Close()
-	w, err := dst.Create(it.dst)
+	closeR := sync.OnceValue(r.Close)
+	defer closeR()
+	tmp := partName(dst, it.dst)
+	w, err := dst.Create(tmp)
 	if err != nil {
 		return err
 	}
+	closeW := sync.OnceValue(w.Close)
+	// Cancellation also interrupts a read or write in progress (a blocked
+	// local file system); not a pending SFTP request, which pkg/sftp
+	// serializes with Close.
+	stop := context.AfterFunc(ctx, func() {
+		closeR()
+		closeW()
+	})
 	defer func() {
-		if cerr := w.Close(); err == nil {
+		stop()
+		if cerr := closeW(); err == nil {
 			err = cerr
 		}
+		if cerr := ctx.Err(); cerr != nil {
+			err = cerr // the files were closed by the cancellation
+		}
 		if err == nil {
-			_ = dst.Chtimes(it.dst, it.mtime)
-		} else {
-			// Canceled or failed: do not leave a truncated file that looks complete.
-			_ = dst.RemoveAll(it.dst)
+			_ = dst.Chtimes(tmp, it.mtime)
+			err = replace(dst, tmp, it.dst)
+		}
+		if err != nil {
+			// Canceled or failed: the destination is untouched, and no
+			// truncated file is left that looks complete.
+			_ = dst.RemoveAll(tmp)
 		}
 	}()
 	// The counters keep the SFTP fast paths: a remote source writes with
@@ -296,22 +385,38 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// maxUnique bounds the names tried by UniqueName.
+const maxUnique = 10000
+
 // UniqueName returns a path in dir for name that does not exist yet:
-// "name", then "name (2).ext", "name (3).ext"…
-func UniqueName(f FS, dir, name string) string {
+// "name", then "name (2).ext", "name (3).ext"… It fails when a name cannot be
+// checked (other error than "does not exist") or none is free.
+func UniqueName(f FS, dir, name string) (string, error) {
+	free := func(p string) (bool, error) {
+		_, err := f.Stat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return true, nil
+		case err == nil, errors.Is(err, fs.ErrExist):
+			return false, nil
+		default:
+			return false, i18n.Errorf("files.path_error", p, err)
+		}
+	}
 	p := f.Join(dir, name)
-	if _, err := f.Stat(p); errors.Is(err, fs.ErrNotExist) {
-		return p
+	if ok, err := free(p); ok || err != nil {
+		return p, err
 	}
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	if stem == "" { // hidden file without extension: ".bashrc (2)", not " (2).bashrc"
 		stem, ext = name, ""
 	}
-	for i := 2; ; i++ {
+	for i := 2; i <= maxUnique; i++ {
 		p = f.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
-		if _, err := f.Stat(p); errors.Is(err, fs.ErrNotExist) {
-			return p
+		if ok, err := free(p); ok || err != nil {
+			return p, err
 		}
 	}
+	return "", i18n.Errorf("files.already_exists", name)
 }

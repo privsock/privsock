@@ -4,22 +4,28 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
+	"privsock/internal/oracle"
+	"privsock/internal/pam"
 	"privsock/internal/sqldb"
 	"privsock/internal/sshterm"
 )
 
-// Database tabs: PostgreSQL and MySQL / MariaDB through the PAM database
+// Database tabs: PostgreSQL, MySQL / MariaDB and Oracle through the PAM database
 // proxy (explorer, SQL consoles, data editors, administration) and the
-// command-line client (psql, mysql) in a terminal. Both engines have the same
-// API (internal/sqldb types): each tab remembers its engine.
+// command-line client (psql, mysql, sqlplus / SQLcl) in a terminal. The
+// engines have the same API (internal/sqldb types): each tab remembers its
+// engine.
 
-// dbEngine is a database engine of the tabs (internal/pg, internal/mysql).
+// dbEngine is a database engine of the tabs (internal/pg, internal/mysql,
+// internal/oracle).
 type dbEngine interface {
 	Open(tabID string, p sqldb.ConnParams) (sqldb.ServerInfo, error)
 	Close(tabID string)
@@ -64,6 +70,7 @@ func (a *App) db(tabID string) dbEngine {
 func (a *App) closeAllDB() {
 	a.pg.CloseAll()
 	a.my.CloseAll()
+	a.ora.CloseAll()
 	a.dbs.mu.Lock()
 	a.dbs.tabs = map[string]dbEngine{}
 	a.dbs.mu.Unlock()
@@ -71,7 +78,8 @@ func (a *App) closeAllDB() {
 
 // DevDBConnection is the connection of the development mode: PRIVSOCK_DB_DEV
 // holds libpq-style parameters of a local server (see tools/devpg; with
-// "dialect=mysql" a MySQL server, see tools/devmysql), opened without the PAM
+// "dialect=mysql" a MySQL server, see tools/devmysql; with "dialect=oracle"
+// an Oracle server, "service=" its service name), opened without the PAM
 // proxy nor login.
 const DevDBConnection = "dev:local"
 
@@ -92,14 +100,14 @@ func devDBParams(db string) (string, sqldb.ConnParams) {
 			p.User = v
 		case "password":
 			p.Password = v
-		case "dbname":
+		case "dbname", "service":
 			p.Database = v
 		case "sslmode":
 			p.SSLMode = v
 		}
 	}
 	if p.Port == 0 {
-		p.Port = map[string]int{sqldb.DialectMySQL: 3306}[dialect]
+		p.Port = map[string]int{sqldb.DialectMySQL: 3306, sqldb.DialectOracle: 1521}[dialect]
 		if p.Port == 0 {
 			p.Port = 5432
 		}
@@ -113,71 +121,214 @@ func devDBParams(db string) (string, sqldb.ConnParams) {
 	return dialect, p
 }
 
-// dbParams resolves the proxy connection of a database target (its dialect:
-// "postgres" or "mysql"), with a fresh MFA caching token (DPA-DB).
-func (a *App) dbParams(connectionID, db string) (string, sqldb.ConnParams, error) {
+// dbCredentialSource gives the MFA caching credentials of the database
+// proxy: a *pam.Client (a fake in the tests).
+type dbCredentialSource interface {
+	MFACachingDBPassword() (string, error)
+	MFACachingOracleWallet() (*pam.OracleWallet, error)
+	MFACachingOracleWalletFiles() (map[string][]byte, error)
+	OracleTNSAssets() (map[string]string, error)
+}
+
+// dbCredentials returns the credential source of a tenant's client.
+var dbCredentials = func(c *pam.Client) dbCredentialSource { return c }
+
+// dbTarget is a resolved database target, without its credentials.
+type dbTarget struct {
+	dialect string           // sqldb.DialectPostgres, DialectMySQL or DialectOracle
+	params  sqldb.ConnParams // proxy endpoint, user, database, Oracle target: no token nor certificate
+	creds   dbCredentialSource
+	// creds is nil for the development server, whose password is in params.
+}
+
+// password returns the password of a PostgreSQL or MySQL target: a fresh
+// MFA caching token (DPA-DB) through the proxy, the configured one on the
+// development server.
+func (t dbTarget) password() (string, error) {
+	if t.creds == nil {
+		return t.params.Password, nil
+	}
+	token, err := t.creds.MFACachingDBPassword()
+	if err != nil {
+		return "", i18n.Errorf("db.database_mfa_caching_token", err)
+	}
+	return token, nil
+}
+
+// resolveDBTarget resolves the proxy endpoint of a database target (its
+// dialect: PostgreSQL, MySQL or Oracle) and its user, without asking for
+// credentials: the database tab and the command-line clients each ask for
+// the ones they need.
+func (a *App) resolveDBTarget(connectionID, db string) (dbTarget, error) {
 	if connectionID == DevDBConnection && os.Getenv("PRIVSOCK_DB_DEV") != "" {
 		dialect, p := devDBParams(db)
-		return dialect, p, nil
+		return dbTarget{dialect: dialect, params: p}, nil
 	}
 	c, err := a.findConnection(connectionID)
 	if err != nil {
-		return "", sqldb.ConnParams{}, err
+		return dbTarget{}, err
 	}
-	if c.Protocol != "postgres" && c.Protocol != "mysql" {
-		return "", sqldb.ConnParams{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
+	if !isDBProtocol(c.Protocol) {
+		return dbTarget{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
 	}
-	client, err := a.clientFor(c)
+	// Oracle: a service name is needed (checked before asking for a token).
+	if c.Protocol == protoOracle && a.dbService(c) == "" {
+		return dbTarget{}, i18n.Error("oracle.service_required")
+	}
+	client, claims, err := a.session(c)
 	if err != nil {
-		return "", sqldb.ConnParams{}, err
-	}
-	claims, err := client.Claims()
-	if err != nil {
-		return "", sqldb.ConnParams{}, err
-	}
-	token, err := client.MFACachingDBPassword()
-	if err != nil {
-		return "", sqldb.ConnParams{}, i18n.Errorf("db.database_mfa_caching_token", err)
+		return dbTarget{}, err
 	}
 	s := a.store.Settings()
-	p := sqldb.ConnParams{
-		User:     launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName),
-		Password: token,
-		Database: db,
-		SSLMode:  s.DBSSLMode,
-	}
-	if c.Protocol == "mysql" {
+	t := dbTarget{creds: dbCredentials(client)}
+	p := sqldb.ConnParams{SSLMode: s.DBSSLMode}
+	switch c.Protocol {
+	case protoOracle:
+		// The proxy authenticates the user by the MFA caching certificate of
+		// the short-lived wallet (mutual TLS, external authentication: no
+		// user, no password; it resets TLS connections without one) and
+		// finds the target in the service name, "[<account>@]<address>@<service>",
+		// as in the client configuration the platform generates.
+		t.dialect = sqldb.DialectOracle
+		p.Database, p.Target = a.dbService(c), launch.OracleTarget(c.TargetUser, c.Address)
+		p.Host, p.Port = launch.OracleProxy(claims.Subdomain, claims.PlatformDomain), launch.OracleProxyPort
+	case protoMySQL:
 		// No default database: the explorer lists them all.
+		t.dialect = sqldb.DialectMySQL
+		p.User, p.Database = dbUser(claims, c), db
 		p.Host, p.Port = launch.MySQLProxy(claims.Subdomain, claims.PlatformDomain), launch.MySQLProxyPort
-		return sqldb.DialectMySQL, p, nil
+	default:
+		t.dialect = sqldb.DialectPostgres
+		p.User, p.Database = dbUser(claims, c), db
+		if p.Database == "" {
+			p.Database = s.DBDefaultDatabase
+		}
+		if p.Database == "" {
+			p.Database = "postgres"
+		}
+		p.Host, p.Port = launch.DBProxy(claims.Subdomain, claims.PlatformDomain), launch.DBProxyPort
 	}
-	if p.Database == "" {
-		p.Database = s.DBDefaultDatabase
-	}
-	if p.Database == "" {
-		p.Database = "postgres"
-	}
-	p.Host, p.Port = launch.DBProxy(claims.Subdomain, claims.PlatformDomain), launch.DBProxyPort
-	return sqldb.DialectPostgres, p, nil
+	t.params = p
+	return t, nil
 }
 
-// DBOpen connects a database tab to a PostgreSQL or MySQL target.
-func (a *App) DBOpen(tabID, connectionID string) (sqldb.ServerInfo, error) {
+// dbParams resolves the connection of a database tab with its credentials:
+// a fresh MFA caching token (DPA-DB) for PostgreSQL and MySQL, the PEM form
+// of the MFA caching wallet for Oracle.
+func (a *App) dbParams(connectionID, db string) (string, sqldb.ConnParams, error) {
+	t, err := a.resolveDBTarget(connectionID, db)
+	if err != nil {
+		return "", sqldb.ConnParams{}, err
+	}
+	p := t.params
+	if t.creds == nil {
+		return t.dialect, p, nil
+	}
+	if t.dialect == sqldb.DialectOracle {
+		wallet, err := t.creds.MFACachingOracleWallet()
+		if err != nil {
+			return "", sqldb.ConnParams{}, err
+		}
+		p.ClientCert, p.ExtraCAs = &wallet.Certificate, wallet.CAs
+		if oracle.Tracing() {
+			a.traceOracleAssets(t.creds, wallet)
+		}
+		return t.dialect, p, nil
+	}
+	if p.Password, err = t.password(); err != nil {
+		return "", sqldb.ConnParams{}, err
+	}
+	return t.dialect, p, nil
+}
+
+// traceOracleAssets writes to the diagnostic log what the platform says about
+// the Oracle proxy: the client configuration it generates (tnsnames.ora,
+// sqlnet.ora: host, port, certificate checks) and the wallet certificates
+// (subjects only).
+func (a *App) traceOracleAssets(client dbCredentialSource, w *pam.OracleWallet) {
+	if leaf := w.Certificate.Leaf; leaf != nil {
+		a.dbTrace("oracle wallet: client %q issued by %q, valid until %s", leaf.Subject.String(), leaf.Issuer.String(), leaf.NotAfter.Format(time.RFC3339))
+	}
+	for _, c := range w.CAs {
+		a.dbTrace("oracle wallet: certificate %q issued by %q", c.Subject.String(), c.Issuer.String())
+	}
+	files, err := client.OracleTNSAssets()
+	if err != nil {
+		a.dbTrace("oracle TNS assets: %v", err)
+		return
+	}
+	for name, text := range files {
+		a.dbTrace("oracle TNS assets %s:\n%s", name, text)
+	}
+}
+
+// dbService is the Oracle service name of a connection: chosen for it, or
+// the local entry's.
+func (a *App) dbService(c Connection) string {
+	if s := a.store.DBService(c.ID); s != "" {
+		return s
+	}
+	return c.Service
+}
+
+// DBTargetInfo tells the database tab what it connects to before it does.
+type DBTargetInfo struct {
+	Protocol string `json:"protocol"` // postgres, mysql, oracle
+	Service  string `json:"service"`  // Oracle: the service name ("" = to ask)
+}
+
+// DBTarget describes the target of a database tab (Oracle: its service name,
+// asked when unknown).
+func (a *App) DBTarget(connectionID string) (DBTargetInfo, error) {
+	if connectionID == DevDBConnection && os.Getenv("PRIVSOCK_DB_DEV") != "" {
+		dialect, p := devDBParams("")
+		return DBTargetInfo{Protocol: dialect, Service: p.Database}, nil
+	}
+	c, err := a.findConnection(connectionID)
+	if err != nil {
+		return DBTargetInfo{}, err
+	}
+	info := DBTargetInfo{Protocol: c.Protocol}
+	if c.Protocol == protoOracle {
+		info.Service = a.dbService(c)
+	}
+	return info, nil
+}
+
+// SetDBService remembers the Oracle service name of a connection.
+func (a *App) SetDBService(connectionID, service string) error {
+	return a.store.SetDBService(connectionID, strings.TrimSpace(service))
+}
+
+// DBOpen connects a database tab to a PostgreSQL, MySQL or Oracle target.
+// Stages: credentials (database token or Oracle wallet), gateway (the
+// proxy), session (proxy reached: TCP and TLS up, the login runs;
+// PostgreSQL and Oracle only), done.
+func (a *App) DBOpen(tabID, connectionID string) (info sqldb.ServerInfo, err error) {
+	st := a.stages(tabID, connectionID)
+	defer func() { st.fail(err) }()
+	st.stage(stageCredentials)
 	dialect, p, err := a.dbParams(connectionID, "")
 	if err != nil {
 		return sqldb.ServerInfo{}, err
 	}
+	st.stage(stageGateway)
+	p.OnStage = st.dbStage
 	var e dbEngine = a.pg
-	if dialect == sqldb.DialectMySQL {
+	switch dialect {
+	case sqldb.DialectMySQL:
 		e = a.my
+	case sqldb.DialectOracle:
+		e = a.ora
 	}
-	info, err := e.Open(tabID, p)
+	info, err = e.Open(tabID, p)
 	if err != nil {
 		return info, err
 	}
 	a.dbs.mu.Lock()
 	a.dbs.tabs[tabID] = e
 	a.dbs.mu.Unlock()
+	st.stage(stageDone)
 	return info, nil
 }
 
@@ -273,58 +424,155 @@ func (a *App) DBExec(tabID, db, sql string) (sqldb.QueryResult, error) {
 }
 
 // DBPsqlStart opens the command-line client of the target in a terminal tab:
-// psql (PostgreSQL) or mysql (MySQL / MariaDB), on a database. The token
-// goes through the environment (PGPASSWORD, MYSQL_PWD), never on the command
-// line. Output and input use the terminal API (SSHWrite, SSHResize, SSHClose).
+// psql (PostgreSQL), mysql (MySQL / MariaDB) or sqlplus / SQLcl (Oracle), on
+// a database. The token goes through the environment (PGPASSWORD,
+// MYSQL_PWD), never on the command line; Oracle uses the auto-login wallet.
+// Output and input use the terminal API (SSHWrite, SSHResize, SSHClose).
 func (a *App) DBPsqlStart(tabID, connectionID, db string, cols, rows int) error {
-	dialect, p, err := a.dbParams(connectionID, db)
+	cmd, err := a.dbCLICommand(connectionID, db)
 	if err != nil {
 		return err
-	}
-	s := a.store.Settings()
-	var cmd *sshterm.Command
-	if dialect == sqldb.DialectMySQL {
-		client := s.MySQLPath
-		if client == "" {
-			client = "mysql"
-		}
-		args := launch.MySQLCommand(client, p.Host, p.User, p.Database)[1:]
-		if p.Port != launch.MySQLProxyPort {
-			args[1] = "--port=" + strconv.Itoa(p.Port)
-		}
-		switch p.SSLMode {
-		case "require":
-			args[4] = "--ssl-mode=REQUIRED"
-		case "disable":
-			args = append(args[:3], args[5:]...) // no TLS: no clear text password either
-		}
-		cmd = &sshterm.Command{Path: client, Args: args, Env: []string{"MYSQL_PWD=" + p.Password}}
-	} else {
-		psql := s.PsqlPath
-		if psql == "" {
-			psql = "psql"
-		}
-		sslmode := p.SSLMode
-		if sslmode == "" {
-			sslmode = "verify-full"
-		}
-		if p.Port == 0 {
-			p.Port = launch.DBProxyPort
-		}
-		conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
-			p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
-		env := []string{"PGPASSWORD=" + p.Password}
-		if sslmode == "verify-full" {
-			// The proxy has a public certificate: the system roots verify it.
-			env = append(env, "PGSSLROOTCERT=system")
-		}
-		cmd = &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: env}
 	}
 	err = a.ssh.Open(tabID, sshterm.Params{Cols: cols, Rows: rows, Command: cmd})
 	if err == nil {
 		a.emit("sessions:changed")
+	} else if cmd.Cleanup != nil {
+		cmd.Cleanup()
 	}
 	return err
+}
+
+// dbCLICommand builds the command-line client of a database target, asking
+// only for the credentials it needs.
+func (a *App) dbCLICommand(connectionID, db string) (*sshterm.Command, error) {
+	t, err := a.resolveDBTarget(connectionID, db)
+	if err != nil {
+		return nil, err
+	}
+	s := a.store.Settings()
+	switch t.dialect {
+	case sqldb.DialectOracle:
+		return oracleCLICommand(s.OraclePath, t)
+	case sqldb.DialectMySQL:
+		client := s.MySQLPath
+		if client == "" {
+			client = "mysql"
+		}
+		password, err := t.password()
+		if err != nil {
+			return nil, err
+		}
+		p := t.params
+		args := launch.MySQLCommand(client, p.Host, p.User, launch.MySQLOptions{Port: p.Port, SSLMode: p.SSLMode, Database: p.Database})
+		return &sshterm.Command{Path: client, Args: args[1:], Env: []string{"MYSQL_PWD=" + password}}, nil
+	}
+	psql := s.PsqlPath
+	if psql == "" {
+		psql = "psql"
+	}
+	password, err := t.password()
+	if err != nil {
+		return nil, err
+	}
+	p := t.params
+	if p.Port == 0 {
+		p.Port = launch.DBProxyPort
+	}
+	sslmode, env := psqlTLS(p.SSLMode)
+	conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
+		p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
+	return &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: append([]string{"PGPASSWORD=" + password}, env...)}, nil
+}
+
+// psqlTLS returns the psql sslmode of a TLS setting ("" = verify-full) and
+// its environment: with verify-full the proxy's public certificate is
+// checked against the system authorities (psql 16 or later).
+func psqlTLS(mode string) (string, []string) {
+	if mode == "" {
+		mode = "verify-full"
+	}
+	if mode == "verify-full" {
+		return mode, []string{"PGSSLROOTCERT=system"}
+	}
+	return mode, nil
+}
+
+// oracleCLICommand builds the sqlplus (or SQLcl, a client path ending with
+// "sql") command line of an Oracle target. Through the proxy: the auto-login
+// wallet in a private temporary folder (TNS_ADMIN, removed with the
+// session), with a tnsnames.ora alias of the proxy; the wallet authenticates
+// the user ("/"). On a development server: user and password, the password
+// typed at the prompt (sqlplus reads no password variable), TCP or TCPS.
+func oracleCLICommand(client string, t dbTarget) (*sshterm.Command, error) {
+	if client == "" {
+		client = "sqlplus"
+	}
+	login := func(connect string) []string {
+		if strings.HasSuffix(client, "sql") { // SQLcl has no -L
+			return []string{connect}
+		}
+		return []string{"-L", connect}
+	}
+	p := t.params
+	if t.creds == nil {
+		scheme := "tcps"
+		if p.SSLMode == "disable" {
+			scheme = "tcp"
+		}
+		connect := launch.OracleConnect(scheme, p.Host, p.Port, p.User, p.Database)
+		return &sshterm.Command{Path: client, Args: login(connect), Prompt: "assword:", Answer: p.Password}, nil
+	}
+	files, err := t.creds.MFACachingOracleWalletFiles()
+	if err != nil {
+		return nil, err
+	}
+	descriptor := launch.OracleDescriptor(p.Host, p.Port, launch.OracleService(p.Target, p.Database))
+	dir, err := writeOracleWallet(files, descriptor, p.SSLMode != "require")
+	if err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return &sshterm.Command{Path: client, Args: login("/@" + oracleAlias), Env: []string{"TNS_ADMIN=" + dir},
+		Cleanup: func() { once.Do(func() { _ = os.RemoveAll(dir) }) }}, nil
+}
+
+// oracleAlias is the tnsnames.ora alias of the proxy for the Oracle clients.
+const oracleAlias = "PRIVSOCK"
+
+// writeOracleWallet writes the auto-login wallet of the Oracle clients to a
+// private temporary folder, with the sqlnet.ora that uses it (client
+// certificate, and the proxy's certificate name checked when verify) and a
+// tnsnames.ora with the descriptor of the proxy (oracleAlias).
+func writeOracleWallet(files map[string][]byte, descriptor string, verify bool) (string, error) {
+	dir, err := os.MkdirTemp("", "privsock-oracle-*")
+	if err != nil {
+		return "", err
+	}
+	_ = os.Chmod(dir, 0o700)
+	for name, data := range files {
+		if name == "sqlnet.ora" || name == "tnsnames.ora" || strings.ContainsAny(name, `/\`) {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	match := "FALSE"
+	if verify {
+		match = "TRUE"
+	}
+	sqlnet := fmt.Sprintf("WALLET_LOCATION = (SOURCE = (METHOD = FILE) (METHOD_DATA = (DIRECTORY = \"%s\")))\n"+
+		"SSL_CLIENT_AUTHENTICATION = TRUE\nSSL_SERVER_DN_MATCH = %s\n", dir, match)
+	if err := os.WriteFile(filepath.Join(dir, "sqlnet.ora"), []byte(sqlnet), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tnsnames.ora"), []byte(oracleAlias+" = "+descriptor+"\n"), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 // pgQuote quotes a libpq connection string value.

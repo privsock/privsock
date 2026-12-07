@@ -1,22 +1,13 @@
 // Read-only views of the database tab: DDL of an object, properties of a table.
 import { ReactNode, useEffect, useState } from 'react';
-import { Check, Copy, FileCode, KeyRound, Link2, Loader2, RefreshCw, SquareTerminal, Table2 } from 'lucide-react';
-import { api, errorMessage } from '../api';
+import { Check, FileCode, KeyRound, Link2, Loader2, RefreshCw, SquareTerminal, Table2 } from 'lucide-react';
+import { errorMessage } from '../api';
+import { CopyButton } from '../components/CopyButton';
 import { t } from '../i18n';
 import { dbapi, TableDetails } from './dbapi';
 import { qualifiedFor, useDialect } from './dialect';
 import { constraintKindLabel, list, relationKindLabel } from './explorer-model';
 import './explorer.css';
-
-function useCopied(): [boolean, (text: string) => void] {
-  const [copied, setCopied] = useState(false);
-  const copy = (text: string) => {
-    api.copy(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-  return [copied, copy];
-}
 
 // ---------------------------------------------------------------- DDL
 
@@ -35,7 +26,6 @@ export function DdlView({ tabId, db, kind, schema, name, active, onOpenConsole }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [copied, copy] = useCopied();
 
   useEffect(() => {
     let cancelled = false;
@@ -68,9 +58,7 @@ export function DdlView({ tabId, db, kind, schema, name, active, onOpenConsole }
         <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={14} />
         </button>
-        <button className="btn small" disabled={!text} onClick={() => copy(text)}>
-          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('common.copy')}
-        </button>
+        <CopyButton className="btn small" text={text} label={t('common.copy')} size={13} disabled={!text} />
         <button className="btn small" disabled={!text} onClick={() => onOpenConsole(db, text)}>
           <SquareTerminal size={13} /> {t('db.open_in_console')}
         </button>
@@ -117,7 +105,6 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [copied, copy] = useCopied();
 
   useEffect(() => {
     let cancelled = false;
@@ -155,9 +142,7 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
         <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={14} />
         </button>
-        <button className="btn small" onClick={() => copy(qualifiedFor(dialect, schema, table))}>
-          {copied ? <Check size={13} className="ok" /> : <Copy size={13} />} {t('db.copy_name')}
-        </button>
+        <CopyButton className="btn small" text={qualifiedFor(dialect, schema, table)} label={t('db.copy_name')} size={13} />
         <button className="btn small" disabled={!d} onClick={() => d && onOpenDdl(d.kind)}>
           <FileCode size={13} /> {t('db.ddl')}
         </button>

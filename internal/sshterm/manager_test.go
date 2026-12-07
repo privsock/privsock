@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,7 +174,8 @@ func testEmbeddedSession(t *testing.T, engine string) {
 		t.Fatal(err)
 	}
 	m := NewManager(dir, rec)
-	if err := m.Open("tab1", Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: keyPEM, Cols: 80, Rows: 24}); err != nil {
+	stages := &stageRecorder{}
+	if err := m.Open("tab1", Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: keyPEM, Cols: 80, Rows: 24, OnStage: stages.add}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Resize("tab1", 100, 30); err != nil {
@@ -188,6 +190,15 @@ func testEmbeddedSession(t *testing.T, engine string) {
 			t.Fatalf("missing output, got %q", rec.output())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	// Stages: the native engine sees the authentication, OpenSSH only its
+	// first output.
+	want := []string{StageReady}
+	if engine == EngineNative {
+		want = []string{StageSession, StageReady}
+	}
+	if got := stages.list(); !slices.Equal(got, want) {
+		t.Fatalf("stages %v, want %v", got, want)
 	}
 	_ = m.Write("tab1", []byte("exit"))
 	select {
@@ -261,9 +272,17 @@ func testSFTP(t *testing.T, engine string) {
 	}
 	m := NewManager(dir, &recorder{closed: make(chan string, 1)})
 
-	s, err := m.OpenSFTP(Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: keyPEM})
+	stages := &stageRecorder{}
+	s, err := m.OpenSFTP(Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: keyPEM, OnStage: stages.add})
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := []string{StageReady}
+	if engine == EngineNative {
+		want = []string{StageSession, StageReady}
+	}
+	if got := stages.list(); !slices.Equal(got, want) {
+		t.Fatalf("stages %v, want %v", got, want)
 	}
 	target := filepath.ToSlash(filepath.Join(t.TempDir(), "hello.txt"))
 	f, err := s.Create(target)
@@ -320,7 +339,7 @@ func TestSFTPOpenSSHNotSFTP(t *testing.T) {
 		}
 		t.Logf("%q → %v", reply, err)
 	}
-	if log, err := os.ReadFile(filepath.Join(dir, "sftp.log")); err != nil || !strings.Contains(string(log), "ÉCHEC") {
+	if log, err := os.ReadFile(filepath.Join(dir, "sftp.log")); err != nil || !strings.Contains(string(log), "FAILED") {
 		t.Fatalf("sftp.log: %v %q", err, log)
 	}
 }
@@ -356,4 +375,22 @@ func TestCommandSession(t *testing.T) {
 	if !strings.Contains(rec.output(), "hello world") {
 		t.Fatalf("output %q", rec.output())
 	}
+}
+
+// stageRecorder records the stages reported through Params.OnStage.
+type stageRecorder struct {
+	mu     sync.Mutex
+	stages []string
+}
+
+func (r *stageRecorder) add(s string) {
+	r.mu.Lock()
+	r.stages = append(r.stages, s)
+	r.mu.Unlock()
+}
+
+func (r *stageRecorder) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.stages...)
 }

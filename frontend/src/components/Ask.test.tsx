@@ -65,6 +65,38 @@ describe('useAsk — confirm', () => {
   });
 });
 
+describe('useAsk — several questions', () => {
+  function Both() {
+    const ask = useAsk();
+    return (
+      <button
+        onClick={() => {
+          ask.confirm({ title: 'Premier', message: 'premier ?' }).then((v) => results.push(['premier', v]));
+          ask.prompt({ title: 'Second', label: 'Nom' }).then((v) => results.push(['second', v]));
+        }}
+      >
+        go-both
+      </button>
+    );
+  }
+
+  it('asks them in turn and resolves every promise', async () => {
+    const user = setup(<Both />);
+    await user.click(screen.getByText('go-both'));
+    // One dialog at a time: the first question first.
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Premier' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await flush();
+    expect(results).toEqual([['premier', false]]);
+    expect(screen.getByRole('dialog', { name: 'Second' })).toBeTruthy();
+    await user.keyboard('srv{Enter}');
+    await flush();
+    expect(results).toEqual([['premier', false], ['second', 'srv']]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('useAsk — prompt', () => {
   it('selects the name without extension and returns the value on Enter', async () => {
     const user = setup(<Prompt initial="rapport.final.pdf" />);

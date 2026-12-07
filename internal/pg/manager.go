@@ -71,8 +71,10 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 		return ServerInfo{}, err
 	}
 	m.Close(tabID)
+	p, stopStages := sqldb.ScopeStage(p)
+	defer stopStages()
 	t := &tab{params: p, pools: map[string]*pgxpool.Pool{}, consoles: map[string]*console{}, types: map[string]map[uint32]string{}, sinks: map[*pgconn.PgConn]*noticeSink{}}
-	stages := &stageTracker{}
+	stages := &stageTracker{onStage: p.OnStage}
 	t.firstStages = stages
 	pool, err := t.pool(p.Database)
 	if err != nil {
@@ -87,10 +89,20 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 		t.close()
 		return ServerInfo{}, stages.explain(err)
 	}
+	m.store(tabID, t)
+	return info, nil
+}
+
+// store records a connected tab; a tab stored meanwhile under the same ID (two
+// concurrent Open) is closed, not leaked.
+func (m *Manager) store(tabID string, t *tab) {
 	m.mu.Lock()
+	old := m.tabs[tabID]
 	m.tabs[tabID] = t
 	m.mu.Unlock()
-	return info, nil
+	if old != nil && old != t {
+		old.close()
+	}
 }
 
 // Close disconnects a tab (pools and consoles).
@@ -195,23 +207,75 @@ func (t *tab) pool(db string) (*pgxpool.Pool, error) {
 	return p, nil
 }
 
-// closeOtherPools closes the pools of the databases other than db (before
-// DROP DATABASE or a rename, which fail while other sessions use them).
-func (t *tab) closeOtherPools(db string) {
+// closeDatabases closes the connections of the tab to the databases targets
+// (before DROP DATABASE or a rename, which fail while other sessions use
+// them), except db, the one the statement runs on: their pools, closed in
+// the background (Close waits for the connections in use, which the server
+// then reports as other sessions), and the connections of the consoles bound
+// to them (the statement running there is canceled, an open transaction is
+// rolled back by the server). It returns the notices telling which consoles
+// were disconnected. Without known targets, the pools of the other databases
+// are closed.
+func (t *tab) closeDatabases(db string, targets []string) []string {
 	if db == "" {
 		db = t.params.Database
 	}
-	t.mu.Lock()
-	var others []*pgxpool.Pool
-	for name, p := range t.pools {
+	drop := map[string]bool{}
+	for _, name := range targets {
 		if name != db {
-			others = append(others, p)
+			drop[name] = true
+		}
+	}
+	t.mu.Lock()
+	var pools []*pgxpool.Pool
+	for name, p := range t.pools {
+		if name != db && (len(targets) == 0 || drop[name]) {
+			pools = append(pools, p)
 			delete(t.pools, name)
 		}
 	}
+	consoles := make([]*console, 0, len(t.consoles))
+	for _, c := range t.consoles {
+		consoles = append(consoles, c)
+	}
 	t.mu.Unlock()
-	for _, p := range others {
-		p.Close()
+	for _, p := range pools {
+		go p.Close()
+	}
+	var notices []string
+	for name := range drop {
+		n := 0
+		for _, c := range consoles {
+			if c.boundTo(name) {
+				c.disconnect(name)
+				n++
+			}
+		}
+		if n > 0 {
+			notices = append(notices, i18n.Tf("pg.consoles_disconnected_from_database", n, name))
+		}
+	}
+	return notices
+}
+
+// disconnect closes the connection of a console bound to db: the running
+// statement is canceled, then the connection closed once the console is free
+// (waited for closeTimeout at most; it happens afterwards otherwise). The
+// console reconnects on its next statement.
+func (c *console) disconnect(db string) {
+	c.cancelRunning()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.conn != nil && c.boundTo(db) {
+			c.dropConn()
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(closeTimeout):
 	}
 }
 

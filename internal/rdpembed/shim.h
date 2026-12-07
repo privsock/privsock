@@ -10,9 +10,10 @@
 enum {
 	SRDP_EVENT_CONNECTED = 1,
 	SRDP_EVENT_MESSAGE = 2, // logon error / gateway message, informative
-	SRDP_EVENT_CERT_REJECTED = 3,
+	// 3: formerly the certificate rejection, now goCertRejected.
 	SRDP_EVENT_NO_UNICODE = 4, // the server (or the gateway) does not accept Unicode keyboard events
 	SRDP_EVENT_GRAPHICS = 5,   // msg "gfx" (graphics pipeline) or "legacy" (bitmap updates)
+	SRDP_EVENT_DISPLAY = 6,    // msg "on" / "off": display control channel (dynamic resolution)
 };
 
 // Clipboard events reported to Go (goClipEvent).
@@ -37,6 +38,10 @@ uint32_t srdp_run(void* ctx);
 void srdp_stop(void* ctx);
 void srdp_free(void* ctx);
 const char* srdp_error_string(uint32_t code);
+// Connection progress, read from another thread while srdp_run connects:
+// 0 = connecting to the gateway (up to the negotiation with the target
+// through it), 1 = opening the session, 2 = active.
+int srdp_connect_stage(void* ctx);
 // Effective session profile (tests): bit 0 GFX, 1 H.264, 2 AVC444, 3 NLA,
 // 4 full window drag, 5 menu animations, 6 font smoothing, 7 desktop composition.
 int srdp_profile(void* ctx);

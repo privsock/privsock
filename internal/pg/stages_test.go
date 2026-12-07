@@ -50,8 +50,8 @@ func TestConnectionTrace(t *testing.T) {
 		t.Skip(testSkipped)
 	}
 	var lines []string
-	Trace = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-	defer func() { Trace = nil }()
+	SetTrace(func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
+	defer SetTrace(nil)
 	m := NewManager()
 	defer m.CloseAll()
 	if _, err := m.Open("trace", testParams); err != nil {

@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Modal } from './Dialogs';
+import { Modal } from './Modal';
 import { t } from '../i18n';
 
 // Confirmation and text input dialogs. window.confirm / window.prompt are not
@@ -16,6 +16,7 @@ interface PromptOptions {
   title: string;
   label: string;
   initial?: string;
+  placeholder?: string;
   confirmLabel?: string;
 }
 
@@ -25,24 +26,35 @@ interface Ask {
 }
 
 type Pending =
-  | { kind: 'confirm'; o: ConfirmOptions; resolve: (v: boolean) => void }
-  | { kind: 'prompt'; o: PromptOptions; resolve: (v: string | null) => void };
+  | { id: number; kind: 'confirm'; o: ConfirmOptions; resolve: (v: boolean) => void }
+  | { id: number; kind: 'prompt'; o: PromptOptions; resolve: (v: string | null) => void };
 
 const AskContext = createContext<Ask>({ confirm: async () => false, prompt: async () => null });
 
 export const useAsk = () => useContext(AskContext);
 
+let nextId = 1;
+
 export function AskProvider({ children }: { children: ReactNode }) {
-  const [pending, setPending] = useState<Pending | null>(null);
-  const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setPending({ kind: 'confirm', o, resolve })), []);
-  const prompt = useCallback((o: PromptOptions) => new Promise<string | null>((resolve) => setPending({ kind: 'prompt', o, resolve })), []);
+  // Questions asked while another one is shown wait their turn (each promise
+  // is resolved, in order).
+  const [queue, setQueue] = useState<Pending[]>([]);
+  const confirm = useCallback(
+    (o: ConfirmOptions) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'confirm', o, resolve }])),
+    [],
+  );
+  const prompt = useCallback(
+    (o: PromptOptions) => new Promise<string | null>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'prompt', o, resolve }])),
+    [],
+  );
   const api = useRef<Ask>({ confirm, prompt }).current;
+  const pending = queue[0] ?? null;
 
   const close = (value: boolean | string | null) => {
     if (!pending) return;
     if (pending.kind === 'confirm') pending.resolve(value === true);
     else pending.resolve(typeof value === 'string' ? value : null);
-    setPending(null);
+    setQueue((q) => q.filter((x) => x.id !== pending.id));
   };
 
   return (
@@ -50,8 +62,11 @@ export function AskProvider({ children }: { children: ReactNode }) {
       {children}
       {pending?.kind === 'confirm' && (
         <Modal
+          key={pending.id}
+          size="sm"
           title={pending.o.title}
           onClose={() => close(false)}
+          closeOnBackdrop
           footer={
             <>
               <button className="btn" onClick={() => close(false)}>{t('common.cancel')}</button>
@@ -64,7 +79,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
           <div className="ask-message">{pending.o.message}</div>
         </Modal>
       )}
-      {pending?.kind === 'prompt' && <PromptBody o={pending.o} onClose={close} />}
+      {pending?.kind === 'prompt' && <PromptBody key={pending.id} o={pending.o} onClose={close} />}
     </AskContext.Provider>
   );
 }
@@ -83,6 +98,7 @@ function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | nu
   const submit = () => value.trim() && onClose(value.trim());
   return (
     <Modal
+      size="sm"
       title={o.title}
       onClose={() => onClose(null)}
       footer={
@@ -94,7 +110,7 @@ function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | nu
     >
       <label className="field">
         <span>{o.label}</span>
-        <input ref={input} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} spellCheck={false} />
+        <input ref={input} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={o.placeholder} spellCheck={false} />
       </label>
     </Modal>
   );

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // TableData returns a page of a relation for the data editor.
@@ -169,7 +169,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	for _, ch := range changes {
 		switch ch.Kind {
 		case "insert":
-			cols := orderedKeys(ch.Values, info.Columns)
+			cols := sqldb.OrderedKeys(ch.Values, info.Columns, "ctid")
 			if len(cols) == 0 {
 				stmts = append(stmts, stmt{sql: "INSERT INTO " + qname + " DEFAULT VALUES;"})
 				continue
@@ -183,7 +183,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			stmts = append(stmts, stmt{sql: fmt.Sprintf("INSERT INTO %s (%s)\nVALUES (%s);", qname,
 				strings.Join(names, ", "), strings.Join(vals, ", "))})
 		case "update":
-			cols := orderedKeys(ch.Values, info.Columns)
+			cols := sqldb.OrderedKeys(ch.Values, info.Columns, "ctid")
 			if len(cols) == 0 {
 				continue
 			}
@@ -287,25 +287,4 @@ func keyCondition(keys []string, values map[string]interface{}) (string, error) 
 		}
 	}
 	return strings.Join(conds, " AND "), nil
-}
-
-// orderedKeys returns the keys of m in the order of the table columns
-// (unknown names last, sorted).
-func orderedKeys(m map[string]interface{}, columns []string) []string {
-	keys := make([]string, 0, len(m))
-	seen := map[string]bool{}
-	for _, c := range columns {
-		if _, ok := m[c]; ok {
-			keys = append(keys, c)
-			seen[c] = true
-		}
-	}
-	var rest []string
-	for k := range m {
-		if !seen[k] {
-			rest = append(rest, k)
-		}
-	}
-	sort.Strings(rest)
-	return append(keys, rest...)
 }

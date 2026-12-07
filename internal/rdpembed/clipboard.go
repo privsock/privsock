@@ -23,6 +23,8 @@ type clipState struct {
 	fromRemote string        // text last written to the local clipboard from the session
 	watching   bool          // change counter watcher started
 	ownCount   uint64        // change counter after our own last write (not a local copy)
+	writeSeq   uint64        // remote texts received, the last one is written
+	writeMu    sync.Mutex    // serializes the local clipboard writes (with their counter read)
 	every      time.Duration // change counter period (0: clipWatchInterval; tests)
 }
 
@@ -156,11 +158,24 @@ func (s *Session) clipRemoteText(text string) {
 	}
 	s.clip.mu.Lock()
 	s.clip.fromRemote = text
+	s.clip.writeSeq++
+	seq := s.clip.writeSeq
 	s.clip.mu.Unlock()
 	if s.clipboard == nil {
 		return
 	}
+	// Written off FreeRDP's thread, one write at a time: the counter read
+	// after a write is that write's, and a text superseded by a newer one
+	// is not written after it.
 	go func() {
+		s.clip.writeMu.Lock()
+		defer s.clip.writeMu.Unlock()
+		s.clip.mu.Lock()
+		stale := seq != s.clip.writeSeq
+		s.clip.mu.Unlock()
+		if stale {
+			return
+		}
 		if err := s.clipboard.SetText(text); err != nil {
 			tracef("clipboard write: %v", err)
 			return

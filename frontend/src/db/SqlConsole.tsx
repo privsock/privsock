@@ -3,7 +3,9 @@ import { Check, Database, ListTree, Loader2, Play, PlayCircle, Square, Undo2 } f
 import type { EditorView } from '@codemirror/view';
 import { errorMessage } from '../api';
 import { useAsk } from '../components/Ask';
+import { IconButton } from '../components/IconButton';
 import { useToast } from '../components/Toasts';
+import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
 import { dbapi, QueryResult } from './dbapi';
 import type { EditorCommands } from './console-editor';
@@ -50,6 +52,7 @@ const firstLine = (s: string) => {
 export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange, initialSql, active }: SqlConsoleProps) {
   const toast = useToast();
   const ask = useAsk();
+  const drag = useDragResize();
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -142,7 +145,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   }, [running]);
 
   // ------------------------------------------------------------ execution
-  const execute = async (text: string, base: number, opts: { prefix?: string; statements?: Statement[]; historyText?: string } = {}) => {
+  const execute = async (text: string, base: number, opts: { prefix?: string; suffix?: string; statements?: Statement[]; historyText?: string } = {}) => {
     const v = view.current;
     const m = cm.current;
     if (!v || !m || runningRef.current) return;
@@ -151,7 +154,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
       return;
     }
     const prefix = opts.prefix || '';
-    const sqlText = prefix + text;
+    const sqlText = prefix + text + (opts.suffix || '');
     runningRef.current = true;
     setRunning(true);
     v.dispatch({ effects: [m.setErrorMark.of(null), m.setExecMark.of({ from: base, to: base + text.length })] });
@@ -237,6 +240,13 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const st = splitSql(c.text)[0];
     const text = st ? st.text : c.text;
     const base = st ? c.base + st.from : c.base;
+    if (dialect === 'oracle') {
+      // EXPLAIN PLAN stores the plan, DBMS_XPLAN formats it.
+      const prefix = 'EXPLAIN PLAN FOR ';
+      const suffix = ';\nSELECT plan_table_output AS "PLAN" FROM TABLE(DBMS_XPLAN.DISPLAY())';
+      execute(text, base, { prefix, suffix, historyText: prefix + text });
+      return;
+    }
     if (analyze && /^\s*(insert|update|delete|merge|create|drop|alter|truncate)\b/i.test(text)) {
       const ok = await ask.confirm({
         title: t('db.explain_analyze'),
@@ -311,18 +321,9 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   };
 
   const startSplit = (e: ReactMouseEvent) => {
-    e.preventDefault();
     const box = body.current?.getBoundingClientRect();
     if (!box) return;
-    document.body.classList.add('resizing-row');
-    const move = (ev: MouseEvent) => setSplit(Math.min(85, Math.max(12, ((ev.clientY - box.top) / box.height) * 100)));
-    const up = () => {
-      document.body.classList.remove('resizing-row');
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-    };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    drag(e, (ev) => setSplit(Math.min(85, Math.max(12, ((ev.clientY - box.top) / box.height) * 100))), 'resizing-row');
   };
 
   const dbs = databases.includes(db) ? databases : [db, ...databases];
@@ -331,25 +332,43 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   return (
     <div className="dbc" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
-        <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + MOD + '↵)'}>
-          <Play size={13} />
-          {t('db.execute')}
-        </button>
-        <button className="btn small" onClick={runAll} disabled={running} title={t('db.execute_entire_script') + ' (' + SHIFT + MOD + '↵)'}>
-          <PlayCircle size={13} />
-          {t('db.script')}
-        </button>
-        <button className="btn small" onClick={explain} disabled={running} title={t('db.execution_plan_current_statement') + ' (Alt+' + SHIFT + 'E)'}>
-          <ListTree size={13} />
-          {t('db.explain')}
-        </button>
-        <label className="dbc-check" title={t('db.explain_analyze_actually_executes')}>
-          <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
-          ANALYZE
-        </label>
+        <div className="btn-group dbc-run">
+          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + MOD + '↵)'}>
+            <Play size={14} />
+            {t('db.execute')}
+          </button>
+          <IconButton
+            small
+            icon={<PlayCircle size={14} />}
+            label={t('db.execute_entire_script')}
+            shortcut={SHIFT + MOD + '↵'}
+            onClick={runAll}
+            disabled={running}
+          />
+          <IconButton
+            small
+            icon={<ListTree size={14} />}
+            label={t('db.execution_plan_current_statement')}
+            shortcut={'Alt+' + SHIFT + 'E'}
+            onClick={explain}
+            disabled={running}
+          />
+          {dialect !== 'oracle' && (
+            <button
+              type="button"
+              className={`dbc-analyze ${analyze ? 'on' : ''}`}
+              aria-pressed={analyze}
+              title={t('db.explain_analyze_actually_executes')}
+              onClick={() => setAnalyze((a) => !a)}
+              disabled={running}
+            >
+              ANALYZE
+            </button>
+          )}
+        </div>
         {running && (
           <button className="btn small dbc-cancel" onClick={cancel} title={t('db.cancel_query')}>
-            <Square size={11} />
+            <Square size={12} />
             {t('common.cancel')}
           </button>
         )}
@@ -365,11 +384,11 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
         {!autoCommit && (
           <>
             <button className="btn small" onClick={() => endTx(true)} disabled={txBusy || running || !inTx} title="COMMIT">
-              <Check size={13} />
+              <Check size={14} />
               {t('db.commit')}
             </button>
             <button className="btn small" onClick={() => endTx(false)} disabled={txBusy || running || !inTx} title="ROLLBACK">
-              <Undo2 size={13} />
+              <Undo2 size={14} />
               {t('db.rollback')}
             </button>
             {txStatus === 'transaction' && <span className="dbc-badge warn">{t('db.transaction_open')}</span>}
@@ -389,7 +408,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
         </span>
         <HistoryButton entries={history} onPick={insertSql} />
         <label className="dbc-db" title={t('common.database')}>
-          <Database size={13} />
+          <Database size={14} />
           <select value={db} onChange={(e) => onDbChange(e.target.value)} disabled={running || inTx}>
             {dbs.map((d) => (
               <option key={d} value={d}>

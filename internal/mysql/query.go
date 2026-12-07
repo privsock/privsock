@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"regexp"
 	"strconv"
@@ -87,11 +86,15 @@ func (c *console) dropConn() {
 		c.db = nil
 	}
 	c.inTx = false
+	c.cancelMu.Lock()
+	c.connID = 0 // never KILL a connection ID that is not ours any more
+	c.cancelMu.Unlock()
 }
 
 // ensureConn connects the console to db (c.mu held), reconnecting when the
-// database changed.
-func (c *console) ensureConn(t *tab, db string) error {
+// database changed. The connection attempt ends with ctx (Cancel of the
+// console) or after the connection timeout.
+func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	if c.closed {
 		return errNotConnected()
 	}
@@ -111,7 +114,7 @@ func (c *console) ensureConn(t *tab, db string) error {
 	}
 	pool := sql.OpenDB(connector)
 	pool.SetMaxOpenConns(1)
-	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout+10*time.Second)
 	defer cancel()
 	conn, err := pool.Conn(ctx)
 	if err == nil {
@@ -121,7 +124,8 @@ func (c *console) ensureConn(t *tab, db string) error {
 		_ = pool.Close()
 		return connectError(err)
 	}
-	_ = conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&c.connID)
+	var id int64
+	_ = conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&id)
 	if !c.auto {
 		if _, err := conn.ExecContext(ctx, "SET autocommit = 0"); err != nil {
 			_ = conn.Close()
@@ -129,7 +133,10 @@ func (c *console) ensureConn(t *tab, db string) error {
 			return connectError(err)
 		}
 	}
-	c.db, c.conn, c.dbName = pool, conn, db
+	c.db, c.conn = pool, conn
+	c.cancelMu.Lock()
+	c.connID, c.dbName = id, db
+	c.cancelMu.Unlock()
 	return nil
 }
 
@@ -148,20 +155,32 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.ensureConn(t, db); err != nil {
-		return QueryResult{}, err
-	}
+	// Cancel stops the connection attempt too.
 	ctx, cancel := context.WithCancel(ctx)
 	c.setCancel(cancel)
 	defer func() {
 		c.setCancel(nil)
 		cancel()
 	}()
+	if err := c.ensureConn(ctx, t, db); err != nil {
+		return QueryResult{}, err
+	}
 	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}}
 	for _, st := range splitStatements(script) {
-		sets, notices, qerr, err := runStatement(ctx, c.conn, st.SQL, maxRows)
+		sets, notices, qerr, err := statementRunner(ctx, c.conn, st.SQL, maxRows)
+		if ctx.Err() != nil {
+			if q := c.canceled(); q != nil {
+				res.Sets = append(res.Sets, sets...)
+				res.Error = q
+				break
+			}
+		}
 		if err != nil {
-			return c.lost(err)
+			if isConnError(err) {
+				return c.lost(err)
+			}
+			// Refused by the driver: the session (and its transaction) goes on.
+			qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)
@@ -197,14 +216,32 @@ func (c *console) lost(err error) (QueryResult, error) {
 	return QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
 }
 
-// connectionError reports errors that mean the connection is gone.
-func connectionError(err error) bool {
-	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, mysql.ErrInvalidConn) || errors.Is(err, sql.ErrConnDone) {
-		return true
+// canceled handles a statement stopped by its context (the fallback of
+// Cancel, or the caller), c.mu held: the driver then closes the network
+// connection. A connection that does not answer any more is dropped (the
+// next statement reconnects) and the error says what was lost with it: the
+// open transaction of the manual mode. nil when the connection is still
+// usable (canceled before the statement was sent).
+func (c *console) canceled() *QueryError {
+	if c.conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := c.conn.PingContext(ctx)
+		cancel()
+		if err == nil {
+			return nil
+		}
 	}
-	var myErr *mysql.MySQLError
-	return !errors.As(err, &myErr) && !errors.Is(err, context.Canceled)
+	inTx := !c.auto && c.inTx
+	c.dropConn()
+	if inTx {
+		return &QueryError{Message: i18n.T("mysql.canceled_transaction_rolled_back")}
+	}
+	return &QueryError{Message: i18n.T("mysql.canceled_connection_closed")}
 }
+
+// statementRunner runs the statements of the consoles (a variable for the
+// tests).
+var statementRunner = runStatement
 
 // runStatement runs one statement and returns its result sets (several for a
 // CALL), its warnings (as the notices of the console) and its error: a
@@ -394,6 +431,9 @@ func toQueryError(err error) *QueryError {
 	if errors.Is(err, context.Canceled) {
 		return &QueryError{Message: i18n.T("mysql.query_canceled")}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &QueryError{Message: i18n.T("db.statement_timeout")}
+	}
 	return nil
 }
 
@@ -508,7 +548,7 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 			mode = "1" // commits the open transaction
 		}
 		if _, err := c.conn.ExecContext(ctx, "SET autocommit = "+mode); err != nil {
-			if connectionError(err) {
+			if isConnError(err) {
 				c.dropConn()
 			}
 			return err
@@ -546,9 +586,18 @@ func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
 		c.setCancel(nil)
 		cancel()
 	}()
-	sets, notices, qerr, err := runStatement(ctx, c.conn, cmd, 0)
+	sets, notices, qerr, err := statementRunner(ctx, c.conn, cmd, 0)
+	if ctx.Err() != nil {
+		if q := c.canceled(); q != nil {
+			res.Error = q
+			return res, nil
+		}
+	}
 	if err != nil {
-		return c.lost(err)
+		if isConnError(err) {
+			return c.lost(err)
+		}
+		qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 	}
 	res.Sets, res.Notices, res.Error = sets, append(res.Notices, notices...), qerr
 	c.inTx = false
@@ -570,13 +619,22 @@ func (m *Manager) CloseConsole(tabID, consoleID string) {
 	}
 }
 
+// Administration SQL: a statement waiting for a metadata lock gives up after
+// execLockTimeout (lock_wait_timeout, one year by default), a script after
+// execTimeout. Variables for the tests.
+var (
+	execLockTimeout = 30 * time.Second
+	execTimeout     = 30 * time.Minute
+)
+
 // Exec runs administration SQL in auto-commit, statement by statement.
 func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	ctx := context.Background()
+	ctx, cancelExec := context.WithTimeout(context.Background(), execTimeout)
+	defer cancelExec()
 	acq, cancel := context.WithTimeout(ctx, connectTimeout+10*time.Second)
 	conn, err := pool.Conn(acq)
 	cancel()
@@ -584,11 +642,22 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 		return QueryResult{}, connectError(err)
 	}
 	defer conn.Close()
+	// Session setting of a pooled connection: reset before it goes back.
+	if _, err := conn.ExecContext(ctx, "SET SESSION lock_wait_timeout = "+strconv.Itoa(max(int(execLockTimeout/time.Second), 1))); err == nil {
+		defer func() {
+			rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = conn.ExecContext(rctx, "SET SESSION lock_wait_timeout = DEFAULT")
+			rcancel()
+		}()
+	}
 	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	for _, st := range splitStatements(script) {
 		sets, notices, qerr, err := runStatement(ctx, conn, st.SQL, defaultPageSize)
 		if err != nil {
-			return QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
+			if isConnError(err) {
+				return QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
+			}
+			qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)
@@ -598,7 +667,10 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 			break
 		}
 	}
-	// A script that left a transaction open does not leak it to the pool.
-	_, _ = conn.ExecContext(ctx, "ROLLBACK")
+	// A script that left a transaction open does not leak it to the pool
+	// (own context: the script's may be over).
+	rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, _ = conn.ExecContext(rctx, "ROLLBACK")
+	rcancel()
 	return res, nil
 }

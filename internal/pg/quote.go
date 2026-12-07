@@ -1,11 +1,11 @@
 package pg
 
 import (
-	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"privsock/internal/sqldb"
 )
 
 // quoteIdent quotes an identifier when needed (as quote_ident does: lower
@@ -76,21 +76,12 @@ func quoteLiteral(s string) string {
 }
 
 // literal turns a value of the data editor (string, nil = NULL, or a JSON
-// number/boolean) into an SQL literal.
+// number/boolean) into an SQL literal (a text literal the server converts to
+// the column type).
 func literal(v interface{}) string {
-	switch x := v.(type) {
-	case nil:
+	s, ok := sqldb.FormatValue(v, false)
+	if !ok {
 		return "NULL"
-	case string:
-		return quoteLiteral(x)
-	case *string:
-		if x == nil {
-			return "NULL"
-		}
-		return quoteLiteral(*x)
-	case float64:
-		return quoteLiteral(strconv.FormatFloat(x, 'f', -1, 64))
-	default:
-		return quoteLiteral(fmt.Sprint(x))
 	}
+	return quoteLiteral(s)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // BuildSQL turns an administration operation into SQL (alter_role compares
@@ -89,22 +90,6 @@ LIMIT 1`, op.Schema, fname, hasArgs, args).Scan(&kind) != nil {
 	return routineKinds[kind]
 }
 
-func required(v, field string) error {
-	if strings.TrimSpace(v) == "" {
-		return i18n.Errorf("pg.missing_required_field", field)
-	}
-	return nil
-}
-
-func requireAll(pairs ...string) error {
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if err := required(pairs[i], pairs[i+1]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func cascade(on bool) string {
 	if on {
 		return " CASCADE"
@@ -118,7 +103,7 @@ func buildSQL(op Operation) (string, error) {
 	qname := qualify(op.Schema, op.Name)
 	switch op.Kind {
 	case "create_database":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		var opts []string
@@ -137,7 +122,7 @@ func buildSQL(op Operation) (string, error) {
 		}
 		return s + ";\n" + commentSQL("DATABASE", name, op.Comment), nil
 	case "drop_database":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		s := "DROP DATABASE " + name
@@ -146,18 +131,18 @@ func buildSQL(op Operation) (string, error) {
 		}
 		return s + ";\n", nil
 	case "rename_database":
-		if err := requireAll(op.Name, "nom", op.NewName, "nouveau nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER DATABASE %s RENAME TO %s;\n", name, quoteIdent(op.NewName)), nil
 	case "alter_database_owner":
-		if err := requireAll(op.Name, "nom", op.Owner, "propriétaire"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.Owner, i18n.T("db.field_owner")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER DATABASE %s OWNER TO %s;\n", name, quoteIdent(op.Owner)), nil
 
 	case "create_schema":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		s := "CREATE SCHEMA " + name
@@ -166,12 +151,12 @@ func buildSQL(op Operation) (string, error) {
 		}
 		return s + ";\n" + commentSQL("SCHEMA", name, op.Comment), nil
 	case "drop_schema":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		return "DROP SCHEMA " + name + cascade(op.Cascade) + ";\n", nil
 	case "rename_schema":
-		if err := requireAll(op.Name, "nom", op.NewName, "nouveau nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER SCHEMA %s RENAME TO %s;\n", name, quoteIdent(op.NewName)), nil
@@ -179,7 +164,7 @@ func buildSQL(op Operation) (string, error) {
 	case "create_table":
 		return createTableSQL(op)
 	case "drop_table", "drop_view", "drop_matview", "drop_sequence", "drop_index":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		if op.Kind == "drop_table" && op.Target == "foreign" {
@@ -189,22 +174,22 @@ func buildSQL(op Operation) (string, error) {
 			"drop_sequence": "SEQUENCE", "drop_index": "INDEX"}[op.Kind]
 		return "DROP " + what + " " + qname + cascade(op.Cascade) + ";\n", nil
 	case "rename_table":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom", op.NewName, "nouveau nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER TABLE %s RENAME TO %s;\n", qname, quoteIdent(op.NewName)), nil
 	case "truncate_table":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		return "TRUNCATE TABLE " + qname + cascade(op.Cascade) + ";\n", nil
 	case "refresh_matview":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		return "REFRESH MATERIALIZED VIEW " + qname + ";\n", nil
 	case "drop_function":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		what := "FUNCTION"
@@ -217,7 +202,7 @@ func buildSQL(op Operation) (string, error) {
 		return "DROP " + what + " " + routineName(op.Schema, op.Name) + cascade(op.Cascade) + ";\n", nil
 
 	case "add_column":
-		if err := requireAll(op.Schema, "schéma", op.Name, "table"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table")); err != nil {
 			return "", err
 		}
 		if len(op.Columns) == 0 {
@@ -231,18 +216,18 @@ func buildSQL(op Operation) (string, error) {
 		return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;\n", qname, def) +
 			commentSQL("COLUMN", qname+"."+quoteIdent(c.Name), c.Comment), nil
 	case "drop_column":
-		if err := requireAll(op.Schema, "schéma", op.Name, "table", op.Column, "colonne"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s%s;\n", qname, quoteIdent(op.Column), cascade(op.Cascade)), nil
 	case "rename_column":
-		if err := requireAll(op.Schema, "schéma", op.Name, "table", op.Column, "colonne", op.NewName, "nouveau nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;\n", qname, quoteIdent(op.Column), quoteIdent(op.NewName)), nil
 
 	case "create_index":
-		if err := requireAll(op.Schema, "schéma", op.Name, "table"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table")); err != nil {
 			return "", err
 		}
 		if len(op.IndexColumns) == 0 {
@@ -269,22 +254,22 @@ func buildSQL(op Operation) (string, error) {
 	case "create_role":
 		return createRoleSQL(op)
 	case "drop_role":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		return "DROP ROLE " + name + ";\n", nil
 	case "rename_role":
-		if err := requireAll(op.Name, "nom", op.NewName, "nouveau nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER ROLE %s RENAME TO %s;\n", name, quoteIdent(op.NewName)), nil
 	case "grant_role":
-		if err := requireAll(op.Name, "nom", op.Target, "rôle accordé"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.Target, i18n.T("db.field_granted_role")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("GRANT %s TO %s;\n", quoteIdent(op.Target), name), nil
 	case "revoke_role":
-		if err := requireAll(op.Name, "nom", op.Target, "rôle retiré"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.Target, i18n.T("db.field_revoked_role")); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("REVOKE %s FROM %s;\n", quoteIdent(op.Target), name), nil
@@ -317,7 +302,7 @@ func routineName(schema, name string) string {
 
 // columnSQL is a column definition of CREATE TABLE / ADD COLUMN.
 func columnSQL(c ColumnDef, inlinePK bool) (string, error) {
-	if err := requireAll(c.Name, "nom de colonne", c.Type, "type de colonne"); err != nil {
+	if err := sqldb.RequireAll(c.Name, i18n.T("db.field_column_name"), c.Type, i18n.T("db.field_column_type")); err != nil {
 		return "", err
 	}
 	s := quoteIdent(c.Name) + " " + strings.TrimSpace(c.Type)
@@ -336,7 +321,7 @@ func columnSQL(c ColumnDef, inlinePK bool) (string, error) {
 }
 
 func createTableSQL(op Operation) (string, error) {
-	if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
 	if len(op.Columns) == 0 {
@@ -373,24 +358,24 @@ func commentOpSQL(op Operation) (string, error) {
 	var kind, object string
 	switch op.Target {
 	case "database", "schema", "role":
-		if err := required(op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		kind, object = strings.ToUpper(op.Target), quoteIdent(op.Name)
 	case "table", "partitioned", "foreign", "view", "matview", "sequence", "index":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		kind = map[string]string{"table": "TABLE", "partitioned": "TABLE", "foreign": "FOREIGN TABLE", "view": "VIEW",
 			"matview": "MATERIALIZED VIEW", "sequence": "SEQUENCE", "index": "INDEX"}[op.Target]
 		object = qualify(op.Schema, op.Name)
 	case "column":
-		if err := requireAll(op.Schema, "schéma", op.Name, "table", op.Column, "colonne"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 			return "", err
 		}
 		kind, object = "COLUMN", qualify(op.Schema, op.Name)+"."+quoteIdent(op.Column)
 	case "function", "procedure", "aggregate":
-		if err := requireAll(op.Schema, "schéma", op.Name, "nom"); err != nil {
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
 		kind, object = strings.ToUpper(op.Target), routineName(op.Schema, op.Name)
@@ -450,7 +435,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 	if op.Column == "" {
 		op.Column = op.Columns[0].Name
 	}
-	if err := requireAll(op.Schema, "schéma", op.Name, "table", op.Column, "colonne"); err != nil {
+	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 		return "", err
 	}
 	d, err := tableDetails(ctx, pool, op.Schema, op.Name)
@@ -496,7 +481,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 		fmt.Fprintf(&b, "COMMENT ON COLUMN %s.%s IS %s;\n", qname, col, value)
 	}
 	if b.Len() == 0 {
-		return "-- " + i18n.T("pg.no_changes") + "\n", nil
+		return sqldb.NoChanges(), nil
 	}
 	return b.String(), nil
 }
@@ -508,7 +493,7 @@ func createRoleSQL(op Operation) (string, error) {
 	if r == nil {
 		return "", i18n.Error("pg.missing_role_definition")
 	}
-	if err := required(r.Name, "nom"); err != nil {
+	if err := sqldb.RequireAll(r.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
 	var attrs []string
@@ -581,7 +566,7 @@ func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string
 	if target == "" {
 		target = r.Name
 	}
-	if err := required(target, "nom"); err != nil {
+	if err := sqldb.RequireAll(target, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
 	cur, err := role(ctx, pool, target)
@@ -653,7 +638,7 @@ func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string
 		fmt.Fprintf(&b, "COMMENT ON ROLE %s IS %s;\n", name, value)
 	}
 	if b.Len() == 0 {
-		return "-- " + i18n.T("pg.no_changes") + "\n", nil
+		return sqldb.NoChanges(), nil
 	}
 	return b.String(), nil
 }

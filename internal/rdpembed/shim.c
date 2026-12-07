@@ -4,6 +4,7 @@
 
 #include <string.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
@@ -40,6 +41,7 @@ extern void goEvent(uintptr_t h, int kind, char* msg);
 extern void goTrace(char* msg);
 extern void goClipEvent(uintptr_t h, int kind);
 extern void goClipText(uintptr_t h, char* utf8);
+extern void goCertRejected(uintptr_t h, int changed, char* host, int port, char* fingerprint);
 
 // Diagnostic trace (written only when the Go side enabled it).
 static void srdp_trace(const char* fmt, ...)
@@ -56,9 +58,11 @@ typedef struct
 {
 	rdpClientContext common;
 	uintptr_t handle;
-	DispClientContext* disp;
-	CliprdrClientContext* cliprdr; // shared clipboard channel (text only)
-	BOOL gfx; // graphics pipeline channel opened by the server
+	// Set by the channel (dis)connection events, on FreeRDP's channel
+	// threads; read by the session thread and by srdp_resize (Go thread).
+	_Atomic(DispClientContext*) disp;
+	_Atomic(CliprdrClientContext*) cliprdr; // shared clipboard channel (text only)
+	atomic_bool gfx; // graphics pipeline channel opened by the server
 	uint8_t* buffer;  // framebuffer FreeRDP renders into (shared with Go)
 	int32_t* rects;   // dirty rectangles of the current frame (x, y, w, h)
 	size_t rectsCap;  // capacity in rectangles
@@ -246,18 +250,19 @@ static void srdp_on_channel_connected(void* context, const ChannelConnectedEvent
 	srdp_trace("channel %s", e->name);
 	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0)
 	{
-		c->disp = (DispClientContext*)e->pInterface;
+		atomic_store(&c->disp, (DispClientContext*)e->pInterface);
+		goEvent(c->handle, SRDP_EVENT_DISPLAY, "on");
 		// Dynamic channels are being opened: without the graphics pipeline
 		// by now, the server sends legacy bitmap updates (e.g. no graphics
 		// acceleration), whose cost grows with the number of pixels.
-		goEvent(c->handle, SRDP_EVENT_GRAPHICS, c->gfx ? "gfx" : "legacy");
+		goEvent(c->handle, SRDP_EVENT_GRAPHICS, atomic_load(&c->gfx) ? "gfx" : "legacy");
 	}
 	else
 	{
 		if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0)
 		{
-			c->gfx = TRUE;
-			if (c->disp)
+			atomic_store(&c->gfx, true);
+			if (atomic_load(&c->disp))
 				goEvent(c->handle, SRDP_EVENT_GRAPHICS, "gfx");
 		}
 		else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
@@ -270,11 +275,14 @@ static void srdp_on_channel_disconnected(void* context, const ChannelDisconnecte
 {
 	srdpContext* c = (srdpContext*)context;
 	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0)
-		c->disp = NULL;
+	{
+		atomic_store(&c->disp, NULL);
+		goEvent(c->handle, SRDP_EVENT_DISPLAY, "off");
+	}
 	else
 	{
 		if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
-			c->cliprdr = NULL;
+			atomic_store(&c->cliprdr, NULL);
 		freerdp_client_OnChannelDisconnectedEventHandler(&c->common, e);
 	}
 }
@@ -373,7 +381,6 @@ static UINT srdp_clip_server_data_request(CliprdrClientContext* cliprdr,
 
 static void srdp_clip_attach(srdpContext* c, CliprdrClientContext* cliprdr)
 {
-	c->cliprdr = cliprdr;
 	cliprdr->custom = c;
 	cliprdr->MonitorReady = srdp_clip_monitor_ready;
 	cliprdr->ServerCapabilities = srdp_clip_server_caps;
@@ -381,26 +388,29 @@ static void srdp_clip_attach(srdpContext* c, CliprdrClientContext* cliprdr)
 	cliprdr->ServerFormatListResponse = srdp_clip_server_format_list_response;
 	cliprdr->ServerFormatDataRequest = srdp_clip_server_data_request;
 	cliprdr->ServerFormatDataResponse = srdp_clip_server_data_response;
+	atomic_store(&c->cliprdr, cliprdr); // published once set up
 }
 
 // Called on the session thread (input queue).
 static void srdp_send_clip_announce(srdpContext* c, BOOL text)
 {
-	if (!c->cliprdr)
+	CliprdrClientContext* cliprdr = atomic_load(&c->cliprdr);
+	if (!cliprdr)
 		return;
 	CLIPRDR_FORMAT format = { CF_UNICODETEXT, NULL };
 	const CLIPRDR_FORMAT_LIST list = { { CB_FORMAT_LIST, 0, 0 }, text ? 1 : 0, text ? &format : NULL };
-	(void)c->cliprdr->ClientFormatList(c->cliprdr, &list);
+	(void)cliprdr->ClientFormatList(cliprdr, &list);
 }
 
 static void srdp_send_clip_data(srdpContext* c, const uint8_t* data, uint32_t len)
 {
-	if (!c->cliprdr)
+	CliprdrClientContext* cliprdr = atomic_load(&c->cliprdr);
+	if (!cliprdr)
 		return;
 	const CLIPRDR_FORMAT_DATA_RESPONSE response = {
 		{ CB_FORMAT_DATA_RESPONSE, (UINT16)(data ? CB_RESPONSE_OK : CB_RESPONSE_FAIL), data ? len : 0 }, data
 	};
-	(void)c->cliprdr->ClientFormatDataResponse(c->cliprdr, &response);
+	(void)cliprdr->ClientFormatDataResponse(cliprdr, &response);
 }
 
 // ------------------------------------------------------------------ instance callbacks
@@ -494,7 +504,8 @@ static BOOL srdp_authenticate(freerdp* instance, char** username, char** passwor
 }
 
 // Only called for certificates FreeRDP could not validate and that /cert:tofu
-// did not auto-accept (or that changed): refuse them.
+// did not auto-accept (or that changed): refuse them. Go words the message
+// (in the interface's language).
 static DWORD srdp_verify_certificate(freerdp* instance, const char* host, UINT16 port,
                                      const char* common_name, const char* subject,
                                      const char* issuer, const char* fingerprint, DWORD flags)
@@ -503,10 +514,8 @@ static DWORD srdp_verify_certificate(freerdp* instance, const char* host, UINT16
 	WINPR_UNUSED(subject);
 	WINPR_UNUSED(issuer);
 	WINPR_UNUSED(flags);
-	char msg[512];
-	(void)_snprintf(msg, sizeof(msg), "Certificat refusé pour %s:%u (empreinte %s)", host, port,
-	                fingerprint ? fingerprint : "?");
-	goEvent(handle_of(instance->context), SRDP_EVENT_CERT_REJECTED, msg);
+	goCertRejected(handle_of(instance->context), 0, (char*)(host ? host : ""), port,
+	               (char*)fingerprint);
 	return 0;
 }
 
@@ -524,11 +533,7 @@ static DWORD srdp_verify_changed_certificate(freerdp* instance, const char* host
 	WINPR_UNUSED(old_issuer);
 	WINPR_UNUSED(old_fingerprint);
 	WINPR_UNUSED(flags);
-	char msg[512];
-	(void)_snprintf(msg, sizeof(msg),
-	                "Le certificat de %s:%u a changé depuis la dernière connexion : connexion refusée",
-	                host, port);
-	goEvent(handle_of(instance->context), SRDP_EVENT_CERT_REJECTED, msg);
+	goCertRejected(handle_of(instance->context), 1, (char*)(host ? host : ""), port, NULL);
 	return 0;
 }
 
@@ -702,6 +707,16 @@ const char* srdp_error_string(uint32_t code)
 	return freerdp_get_last_error_string(code);
 }
 
+int srdp_connect_stage(void* ctx)
+{
+	// A plain read of the connection state (an enum written by the session
+	// thread): a stale value only delays the stage reported.
+	const CONNECTION_STATE state = freerdp_get_state((rdpContext*)ctx);
+	if (state <= CONNECTION_STATE_NEGO)
+		return 0;
+	return state >= CONNECTION_STATE_ACTIVE ? 2 : 1;
+}
+
 // ------------------------------------------------------------------ input
 //
 // Input must not be written from another thread: through the RD Gateway the
@@ -743,8 +758,12 @@ static void srdp_enqueue(srdpContext* c, const struct srdpInput* in)
 
 static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height, uint32_t scale)
 {
-	if (!c->disp || !c->disp->SendMonitorLayout)
+	DispClientContext* disp = atomic_load(&c->disp);
+	if (!disp || !disp->SendMonitorLayout)
+	{
+		srdp_trace("c-resize dropped: no display channel");
 		return;
+	}
 	DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
 	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
 	layout.Width = width & ~1u; // must be even
@@ -752,7 +771,7 @@ static void srdp_send_resize(srdpContext* c, uint32_t width, uint32_t height, ui
 	layout.Orientation = ORIENTATION_LANDSCAPE;
 	layout.DesktopScaleFactor = scale;
 	layout.DeviceScaleFactor = scale >= 180 ? 180 : scale >= 140 ? 140 : 100;
-	(void)c->disp->SendMonitorLayout(c->disp, 1, &layout);
+	(void)disp->SendMonitorLayout(disp, 1, &layout);
 }
 
 // Called on the session thread.
@@ -773,22 +792,20 @@ static void srdp_flush_input(srdpContext* c)
 		switch (in->kind)
 		{
 			case SRDP_IN_MOUSE:
-			{
-				const BOOL ok = freerdp_input_send_mouse_event(input, in->flags, in->x, in->y);
-				srdp_trace("c-mouse x=%u y=%u ok=%d active=%d suspended=%d", in->x, in->y, ok,
-				           freerdp_is_active_state(c->common.context.instance->context),
-				           freerdp_settings_get_bool(c->common.context.settings, FreeRDP_SuspendInput));
+				// Traced on failure only (the Go side counts the events).
+				if (!freerdp_input_send_mouse_event(input, in->flags, in->x, in->y))
+					srdp_trace("c-mouse failed active=%d suspended=%d",
+					           freerdp_is_active_state(c->common.context.instance->context),
+					           freerdp_settings_get_bool(c->common.context.settings, FreeRDP_SuspendInput));
 				break;
-			}
 			case SRDP_IN_KEY:
 				(void)freerdp_input_send_keyboard_event_ex(input, (in->extra & 1) ? TRUE : FALSE,
 				                                           (in->extra & 2) ? TRUE : FALSE, in->code);
 				break;
 			case SRDP_IN_UNICODE:
-			{
-				const BOOL ok = freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code);
-				srdp_trace("c-unicode code=%u flags=0x%x ok=%d", in->code, in->flags, ok);
-			}
+				// Never trace the character: typed text can be a password.
+				if (!freerdp_input_send_unicode_keyboard_event(input, in->flags, (UINT16)in->code))
+					srdp_trace("c-unicode failed");
 				break;
 			case SRDP_IN_RESIZE:
 				srdp_send_resize(c, in->code, in->extra, in->flags);
@@ -829,7 +846,7 @@ void srdp_mouse(void* ctx, uint16_t flags, uint16_t x, uint16_t y)
 int srdp_resize(void* ctx, uint32_t width, uint32_t height, uint16_t scale)
 {
 	srdpContext* c = (srdpContext*)ctx;
-	if (!c->disp)
+	if (!atomic_load(&c->disp))
 		return -1;
 	struct srdpInput in = { .kind = SRDP_IN_RESIZE, .flags = scale, .code = width, .extra = height };
 	srdp_enqueue(c, &in);

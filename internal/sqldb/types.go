@@ -1,7 +1,8 @@
 // Package sqldb holds the types shared by the database engines of the
 // database tabs (internal/pg for PostgreSQL, internal/mysql for MySQL and
-// MariaDB): explorer metadata, query results, data editing and
-// administration operations. The interface (frontend/src/db) works on them
+// MariaDB, internal/oracle for Oracle): explorer metadata, query results,
+// data editing and administration operations, plus small helpers shared by
+// the engines (helpers.go). The interface (frontend/src/db) works on them
 // whatever the server.
 //
 // Values travel as text, as the command-line clients show them: every cell is
@@ -9,25 +10,76 @@
 // converts to the column type.
 package sqldb
 
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"sync/atomic"
+)
+
 // Dialects of ServerInfo.Dialect.
 const (
 	DialectPostgres = "postgres"
 	DialectMySQL    = "mysql"
+	DialectOracle   = "oracle"
 )
 
 // ConnParams describe a connection through the PAM database proxy.
 type ConnParams struct {
-	Host     string // <subdomain>.postgres|mysql.<platform domain>
-	Port     int    // 5432, 3306
+	Host     string // <subdomain>.postgres|mysql|oracle.<platform domain>
+	Port     int    // 5432, 3306, 2484
 	User     string // PAM connection string: <identity>#<subdomain>@[<target user>@]<address>[#<network>]
 	Password string // MFA caching token (DPA-DB)
-	Database string // initial database ("postgres" by default; "" = none for MySQL)
+	Database string // initial database ("postgres" by default; "" = none for MySQL; Oracle: the service name)
 	SSLMode  string // "verify-full" (default), "require" (no verification) or "disable" (development)
+
+	// Oracle through the PAM proxy: MFA caching client certificate (mutual
+	// TLS, from the short-lived wallet) that also authenticates the user
+	// (external TCPS authentication: no user, no password), the authorities
+	// of the wallet trusted besides the system's, and the target address put
+	// before the service name ("<target>@<service>", as the platform's
+	// tnsnames.ora does).
+	ClientCert *tls.Certificate
+	ExtraCAs   []*x509.Certificate
+	Target     string
+
+	// OnStage (optional) reports the progress of the first connection of
+	// Open: StageSession once the proxy is reached (TCP and TLS up), while it
+	// authenticates the user and connects to the target database. Engines
+	// scope it to Open (ScopeStage): later connections report nothing.
+	OnStage func(stage string)
+}
+
+// StageSession is reported through ConnParams.OnStage when the proxy is
+// reached.
+const StageSession = "session"
+
+// ScopeStage returns p whose OnStage reports only until stop is called (the
+// engines keep p to open their other connections).
+func ScopeStage(p ConnParams) (ConnParams, func()) {
+	report := p.OnStage
+	if report == nil {
+		return p, func() {}
+	}
+	var live atomic.Bool
+	live.Store(true)
+	p.OnStage = func(stage string) {
+		if live.Load() {
+			report(stage)
+		}
+	}
+	return p, func() { live.Store(false) }
+}
+
+// Stage reports a stage through p.OnStage, when set.
+func (p ConnParams) Stage(stage string) {
+	if p.OnStage != nil {
+		p.OnStage(stage)
+	}
 }
 
 // ServerInfo is returned when a database tab connects.
 type ServerInfo struct {
-	Dialect         string `json:"dialect"`         // DialectPostgres, DialectMySQL
+	Dialect         string `json:"dialect"`         // DialectPostgres, DialectMySQL, DialectOracle
 	Version         string `json:"version"`         // server version
 	CurrentUser     string `json:"currentUser"`     // current_user
 	DefaultDatabase string `json:"defaultDatabase"` // database of the first connection
@@ -195,12 +247,14 @@ type QueryResult struct {
 	Error    *QueryError `json:"error"`    // first error; the sets before it are kept
 }
 
-// QueryError is a PostgreSQL error, with its position in the script.
+// QueryError is an error of a statement (reported by the server, or the
+// statement canceled / refused by the client), with its position in the
+// script.
 type QueryError struct {
 	Message  string `json:"message"`
 	Detail   string `json:"detail"`
 	Hint     string `json:"hint"`
-	Code     string `json:"code"`     // SQLSTATE
+	Code     string `json:"code"`     // SQLSTATE (PostgreSQL), error number (MySQL), ORA-nnnnn (Oracle)
 	Position int    `json:"position"` // 1-based character position in the script, 0 if unknown
 }
 
@@ -215,8 +269,8 @@ type DataRequest struct {
 // TableData is a page of a table for the data editor.
 type TableData struct {
 	Result     ResultSet `json:"result"`
-	KeyColumns []string  `json:"keyColumns"` // columns identifying a row (primary key, or ["ctid"])
-	HiddenCtid bool      `json:"hiddenCtid"` // the first column is ctid (no primary key), not shown
+	KeyColumns []string  `json:"keyColumns"` // columns identifying a row (primary key, or ["ctid"] / ["ROWID"])
+	HiddenCtid bool      `json:"hiddenCtid"` // the first column is ctid / ROWID (no primary key), not shown
 	Editable   bool      `json:"editable"`   // tables only (not views…)
 	Total      int64     `json:"total"`      // count(*) with the filter, -1 if not computed
 	SQL        string    `json:"sql"`        // the SELECT that produced the page
@@ -226,7 +280,8 @@ type TableData struct {
 type RowChange struct {
 	Kind string `json:"kind"` // "insert", "update", "delete"
 	// Values are strings, or nil for NULL (interface{}: the binding generator
-	// does not handle map[string]*string).
+	// does not handle map[string]*string); JSON numbers and booleans are
+	// accepted too (FormatValue).
 	Key    map[string]interface{} `json:"key"`    // original values of the key columns (update, delete)
 	Values map[string]interface{} `json:"values"` // new values (insert, update)
 	// Columns left out of Values keep their value (update) or default (insert).
@@ -294,5 +349,6 @@ type RoleDef struct {
 	Comment     string   `json:"comment"`
 	// MySQL accounts.
 	Host       string   `json:"host"`       // '%' when empty
-	Privileges []string `json:"privileges"` // global privileges (ON *.*)
+	Privileges []string `json:"privileges"` // global privileges (ON *.*), Oracle system privileges
+	IsRole     bool     `json:"isRole"`     // Oracle: CREATE ROLE instead of CREATE USER
 }

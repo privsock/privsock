@@ -2,7 +2,6 @@ package main
 
 import (
 	_ "embed"
-	"errors"
 	"io/fs"
 	"net/url"
 	"runtime"
@@ -87,7 +86,7 @@ func runDesktop(core *App, about string) error {
 		// own drag and drop for the panes.
 		EnableFileDrop: true,
 		Mac: application.MacWindow{
-			TitleBar:                application.MacTitleBarHiddenInset,
+			TitleBar:                macTitleBar,
 			InvisibleTitleBarHeight: 40,
 		},
 	})
@@ -121,6 +120,24 @@ func runDesktop(core *App, about string) error {
 
 	core.start(d)
 	return d.app.Run()
+}
+
+// showFatalError shows an error in a native dialog when the application
+// cannot start (from Finder or Explorer, a message on the standard error
+// would go unseen), then returns once it is dismissed.
+func showFatalError(title, message string) {
+	app := application.New(application.Options{Name: "Privilege Socket", Icon: appIcon})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go func() {
+			dlg := app.Dialog.Error().SetTitle(title).SetMessage(message).SetIcon(appIcon)
+			dlg.AddButton(i18n.T("tray.notice_ok")).SetAsDefault().SetAsCancel().OnClick(app.Quit)
+			dlg.Show()
+			if runtime.GOOS == "windows" {
+				app.Quit() // the dialog is modal there: dismissed once Show returns
+			}
+		}()
+	})
+	_ = app.Run()
 }
 
 // backgroundNotice tells, when the window is closed (until "Don't show
@@ -206,7 +223,7 @@ func (d *desktop) ClipboardText() (string, error) {
 
 func (d *desktop) SetClipboardText(text string) error {
 	if !d.app.Clipboard.SetText(text) {
-		return errors.New("clipboard: write refused")
+		return i18n.Error("app.clipboard_write_refused")
 	}
 	return nil
 }
@@ -241,6 +258,17 @@ func (d *desktop) OpenViewer(info ViewerInfo, onClosed func()) error {
 	d.mu.Unlock()
 	win.Show()
 	return nil
+}
+
+func (d *desktop) FocusViewer(sessionID string) {
+	d.mu.Lock()
+	win := d.viewers[sessionID]
+	d.mu.Unlock()
+	if win != nil {
+		win.Show()
+		win.UnMinimise()
+		win.Focus()
+	}
 }
 
 func (d *desktop) CloseViewer(sessionID string) {
@@ -283,3 +311,14 @@ func (d *desktop) SetTray(state TrayState) {
 	menu.Add(i18n.T("tray.quit")).OnClick(func(*application.Context) { d.app.Quit() })
 	d.tray.SetMenu(menu)
 }
+
+// macTitleBar is the title bar of the main window on macOS: hidden, the
+// content under it, the window buttons inset in a compact toolbar (40 pt:
+// the height of the header, .app-header in styles.css, so that the buttons
+// are centred on it; the automatic toolbar style is 52 pt or more, and its
+// buttons sat lower than the brand).
+var macTitleBar = func() application.MacTitleBar {
+	tb := application.MacTitleBarHiddenInset
+	tb.ToolbarStyle = application.MacToolbarStyleUnifiedCompact
+	return tb
+}()

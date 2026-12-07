@@ -1,8 +1,9 @@
-// CodeMirror 6 set-up of the SQL console: PostgreSQL or MySQL dialect, schema-aware
+// CodeMirror 6 set-up of the SQL console: PostgreSQL, MySQL or Oracle (PL/SQL) dialect, schema-aware
 // completion, theme following the application (CSS variables), error and
 // execution marks.
 import { basicSetup } from 'codemirror';
-import { MySQL, PostgreSQL, sql, SQLNamespace } from '@codemirror/lang-sql';
+import { MySQL, PLSQL, PostgreSQL, sql, SQLNamespace } from '@codemirror/lang-sql';
+import type { Dialect } from './dialect';
 import { Compartment, EditorState, Extension, Prec, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, keymap } from '@codemirror/view';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -127,9 +128,9 @@ export function completionSchema(c: Completion | null): SQLNamespace {
 }
 
 const language = new Compartment();
-const dialects = new WeakMap<EditorView, 'postgres' | 'mysql'>();
-const sqlLang = (c: Completion | null, dialect: 'postgres' | 'mysql') =>
-  sql({ dialect: dialect === 'mysql' ? MySQL : PostgreSQL, schema: completionSchema(c), upperCaseKeywords: true });
+const dialects = new WeakMap<EditorView, Dialect>();
+const sqlLang = (c: Completion | null, dialect: Dialect) =>
+  sql({ dialect: dialect === 'mysql' ? MySQL : dialect === 'oracle' ? PLSQL : PostgreSQL, schema: completionSchema(c), upperCaseKeywords: true });
 
 export function setCompletion(view: EditorView, c: Completion | null) {
   view.dispatch({ effects: language.reconfigure(sqlLang(c, dialects.get(view) || 'postgres')) });
@@ -141,7 +142,7 @@ export interface EditorCommands {
   explain: () => void;
 }
 
-export function createEditor(parent: HTMLElement, doc: string, cmds: { current: EditorCommands }, dialect: 'postgres' | 'mysql' = 'postgres'): EditorView {
+export function createEditor(parent: HTMLElement, doc: string, cmds: { current: EditorCommands }, dialect: Dialect = 'postgres'): EditorView {
   const run = (f: keyof EditorCommands) => () => {
     cmds.current[f]();
     return true;

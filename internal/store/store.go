@@ -66,6 +66,15 @@ type Settings struct {
 	DBMaxRows         int    `json:"dbMaxRows"`         // rows kept per result set in consoles
 	PsqlPath          string `json:"psqlPath"`          // psql client of the CLI tabs
 	MySQLPath         string `json:"mysqlPath"`         // mysql client of the CLI tabs (MySQL / MariaDB)
+	OraclePath        string `json:"oraclePath"`        // Oracle client of the CLI tabs (sqlplus, or sql for SQLcl)
+
+	// PSM connections (vaulted accounts): "html5" (HTML5 gateway, in the
+	// browser; the RDP file when the platform has no gateway) or "rdp" (RDP
+	// file to the PSM server, in the RDP client), and the connection
+	// components used for RDP and SSH targets.
+	PSMMode         string `json:"psmMode"`
+	PSMComponentRDP string `json:"psmComponentRdp"`
+	PSMComponentSSH string `json:"psmComponentSsh"`
 
 	// Diagnostic logs (RDP trace, SFTP starts), off by default.
 	Diagnostics bool `json:"diagnostics"`
@@ -78,6 +87,11 @@ type Settings struct {
 	CloseToTray bool `json:"closeToTray"`
 	// The notice shown when the window is first closed ("still running") is not wanted.
 	TrayNoticeDismissed bool `json:"trayNoticeDismissed"`
+	// PAM network of the targets without one, per tenant (key: tenant
+	// subdomain). Local only: the platform is not changed.
+	DefaultNetworks map[string]string `json:"defaultNetworks,omitempty"`
+	// Sidebar view shown: "" = the tree of every target, otherwise a View ID.
+	CurrentView string `json:"currentView"`
 }
 
 // Resolution returns the resolution mode of embedded sessions.
@@ -136,14 +150,15 @@ type Entry struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Folder      string `json:"folder"`
-	Protocol    string `json:"protocol"` // "rdp" or "ssh"
+	Protocol    string `json:"protocol"` // "rdp", "ssh", "postgres", "mysql" or "oracle"
 	Address     string `json:"address"`
 	Port        int    `json:"port"`
 	TargetUser  string `json:"targetUser"`
 	Domain      string `json:"domain"`
 	NetworkName string `json:"networkName"`
 	Description string `json:"description"`
-	Tenant      string `json:"tenant,omitempty"` // PAM tenant to connect through ("": the only one signed in)
+	Tenant      string `json:"tenant,omitempty"`  // PAM tenant to connect through ("": the only one signed in)
+	Service     string `json:"service,omitempty"` // Oracle: service name of the database
 }
 
 // Data is the on-disk document.
@@ -152,6 +167,13 @@ type Data struct {
 	Entries   []Entry              `json:"entries"`
 	Favorites []string             `json:"favorites"`
 	Recents   map[string]time.Time `json:"recents"`
+	// Oracle service names chosen for the connections (the portal does not give them).
+	DBServices map[string]string `json:"dbServices,omitempty"`
+	// PAM networks chosen on this computer for portal targets without one
+	// (by connection ID; end users cannot change a target on the platform).
+	NetworkOverrides map[string]string `json:"networkOverrides,omitempty"`
+	// Custom views of the sidebar (manual order of the targets).
+	Views []View `json:"views,omitempty"`
 }
 
 // Store is a thread-safe handle on the JSON document.
@@ -179,6 +201,10 @@ func DefaultSettings() Settings {
 		DBMaxRows:            500,
 		PsqlPath:             "psql",
 		MySQLPath:            "mysql",
+		OraclePath:           "sqlplus",
+		PSMMode:              "html5",
+		PSMComponentRDP:      "PSM-RDP",
+		PSMComponentSSH:      "PSM-SSH",
 		SSHMode:              "embedded",
 		SSHEngine:            "openssh",
 		SSHPath:              "ssh",
@@ -203,13 +229,22 @@ func Dir() (string, error) {
 	return dir, nil
 }
 
+// ConfigPath returns the path of the configuration file (in Dir).
+func ConfigPath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
+}
+
 // Open loads the store from disk, creating defaults when missing.
 func Open() (*Store, error) {
-	dir, err := Dir()
+	path, err := ConfigPath()
 	if err != nil {
 		return nil, err
 	}
-	return openPath(filepath.Join(dir, "config.json"))
+	return openPath(path)
 }
 
 // openPath loads the store from the given file (Open with an explicit path).
@@ -220,7 +255,7 @@ func openPath(path string) (*Store, error) {
 	}
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, s.saveLocked()
+		return s, s.write(s.data)
 	}
 	if err != nil {
 		return nil, err
@@ -235,8 +270,9 @@ func openPath(path string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) saveLocked() error {
-	raw, err := json.MarshalIndent(s.data, "", "  ")
+// write saves a document to the file (atomically: temporary file, then rename).
+func (s *Store) write(d Data) error {
+	raw, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -245,6 +281,32 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	return os.Rename(tmp, s.path)
+}
+
+// update applies fn to a copy of the document and saves it: the store keeps
+// the change only once it is on disk, so a failed save changes nothing.
+// s.mu must be held.
+func (s *Store) update(fn func(d *Data)) error {
+	d := s.data.clone()
+	fn(&d)
+	if err := s.write(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+
+// clone deep-copies the document.
+func (d Data) clone() Data {
+	out := d
+	out.Settings = cloneSettings(d.Settings)
+	out.Entries = slices.Clone(d.Entries)
+	out.Favorites = slices.Clone(d.Favorites)
+	out.Recents = maps.Clone(d.Recents)
+	out.DBServices = maps.Clone(d.DBServices)
+	out.NetworkOverrides = maps.Clone(d.NetworkOverrides)
+	out.Views = cloneViews(d.Views)
+	return out
 }
 
 // Settings returns a copy of the current settings.
@@ -259,6 +321,7 @@ func (s *Store) Settings() Settings {
 func cloneSettings(in Settings) Settings {
 	out := in
 	out.RDPDrives = slices.Clone(in.RDPDrives)
+	out.DefaultNetworks = maps.Clone(in.DefaultNetworks)
 	if in.TerminalThemes != nil {
 		out.TerminalThemes = make([]TerminalTheme, len(in.TerminalThemes))
 		for i, th := range in.TerminalThemes {
@@ -273,16 +336,14 @@ func cloneSettings(in Settings) Settings {
 func (s *Store) SaveSettings(settings Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data.Settings = cloneSettings(settings)
-	return s.saveLocked()
+	return s.update(func(d *Data) { d.Settings = cloneSettings(settings) })
 }
 
 // UpdateSettings applies fn to the settings and persists them.
 func (s *Store) UpdateSettings(fn func(*Settings)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fn(&s.data.Settings)
-	return s.saveLocked()
+	return s.update(func(d *Data) { fn(&d.Settings) })
 }
 
 // Entries returns a copy of the local entries.
@@ -308,30 +369,28 @@ func (s *Store) Entry(id string) (Entry, bool) {
 func (s *Store) SaveEntry(entry Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, e := range s.data.Entries {
-		if e.ID == entry.ID {
-			s.data.Entries[i] = entry
-			return s.saveLocked()
+	return s.update(func(d *Data) {
+		if i := slices.IndexFunc(d.Entries, func(e Entry) bool { return e.ID == entry.ID }); i >= 0 {
+			d.Entries[i] = entry
+		} else {
+			d.Entries = append(d.Entries, entry)
 		}
-	}
-	s.data.Entries = append(s.data.Entries, entry)
-	return s.saveLocked()
+	})
 }
 
-// DeleteEntry removes a local entry.
+// DeleteEntry removes a local entry, with its favorite, recent, network, Oracle
+// service name and places in the views.
 func (s *Store) DeleteEntry(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.data.Entries[:0]
-	for _, e := range s.data.Entries {
-		if e.ID != id {
-			out = append(out, e)
-		}
-	}
-	s.data.Entries = out
-	delete(s.data.Recents, id)
-	s.data.Favorites = slices.DeleteFunc(s.data.Favorites, func(f string) bool { return f == id })
-	return s.saveLocked()
+	return s.update(func(d *Data) {
+		d.Entries = slices.DeleteFunc(d.Entries, func(e Entry) bool { return e.ID == id })
+		delete(d.Recents, id)
+		delete(d.DBServices, id)
+		delete(d.NetworkOverrides, id)
+		d.Favorites = slices.DeleteFunc(d.Favorites, func(f string) bool { return f == id })
+		d.removeFromViews(id)
+	})
 }
 
 // IsFavorite reports whether the connection ID is a favorite.
@@ -350,14 +409,18 @@ func (s *Store) IsFavorite(id string) bool {
 func (s *Store) ToggleFavorite(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, f := range s.data.Favorites {
-		if f == id {
-			s.data.Favorites = append(s.data.Favorites[:i], s.data.Favorites[i+1:]...)
-			return false, s.saveLocked()
+	on := !slices.Contains(s.data.Favorites, id)
+	err := s.update(func(d *Data) {
+		if on {
+			d.Favorites = append(d.Favorites, id)
+		} else {
+			d.Favorites = slices.DeleteFunc(d.Favorites, func(f string) bool { return f == id })
 		}
+	})
+	if err != nil {
+		return !on, err
 	}
-	s.data.Favorites = append(s.data.Favorites, id)
-	return true, s.saveLocked()
+	return on, nil
 }
 
 // LastUsed returns when the connection was last opened from this app.
@@ -368,10 +431,32 @@ func (s *Store) LastUsed(id string) (time.Time, bool) {
 	return t, ok
 }
 
+// DBService returns the Oracle service name remembered for a connection.
+func (s *Store) DBService(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.DBServices[id]
+}
+
+// SetDBService remembers the Oracle service name of a connection ("" forgets it).
+func (s *Store) SetDBService(id, service string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.update(func(d *Data) {
+		if service == "" {
+			delete(d.DBServices, id)
+			return
+		}
+		if d.DBServices == nil {
+			d.DBServices = map[string]string{}
+		}
+		d.DBServices[id] = service
+	})
+}
+
 // Touch records that the connection was just opened.
 func (s *Store) Touch(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data.Recents[id] = time.Now()
-	return s.saveLocked()
+	return s.update(func(d *Data) { d.Recents[id] = time.Now() })
 }

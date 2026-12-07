@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"privsock/internal/i18n"
 )
 
 // Synthetic sessions measure the display pipeline (framebuffer → WebSocket →
@@ -14,15 +16,19 @@ import (
 // pings in the stream; the viewer answers once everything before them has been
 // drawn, which gives the end-to-end display latency.
 
-type noopEngine struct{}
+// syntheticEngine ignores input; stop ends the frame generator.
+type syntheticEngine struct {
+	done chan struct{}
+	once sync.Once
+}
 
-func (noopEngine) key(bool, bool, uint32)       {}
-func (noopEngine) unicode(uint16)               {}
-func (noopEngine) mouse(uint16, uint16, uint16) {}
-func (noopEngine) resize(int, int, int) error   { return nil }
-func (noopEngine) clipAnnounce(bool)            {}
-func (noopEngine) clipRespond([]byte, bool)     {}
-func (noopEngine) stop()                        {}
+func (*syntheticEngine) key(bool, bool, uint32)       {}
+func (*syntheticEngine) unicode(uint16)               {}
+func (*syntheticEngine) mouse(uint16, uint16, uint16) {}
+func (*syntheticEngine) resize(int, int, int) error   { return nil }
+func (*syntheticEngine) clipAnnounce(bool)            {}
+func (*syntheticEngine) clipRespond([]byte, bool)     {}
+func (e *syntheticEngine) stop()                      { e.once.Do(func() { close(e.done) }) }
 
 type latencyStats struct {
 	mu      sync.Mutex
@@ -42,10 +48,10 @@ func (l *latencyStats) report() string {
 	l.samples = nil
 	l.mu.Unlock()
 	if len(s) == 0 {
-		return "latence: aucune mesure"
+		return "latency: no sample"
 	}
 	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-	return fmt.Sprintf("latence p50=%v p95=%v max=%v (n=%d)",
+	return fmt.Sprintf("latency p50=%v p95=%v max=%v (n=%d)",
 		s[len(s)/2].Round(time.Millisecond), s[len(s)*95/100].Round(time.Millisecond), s[len(s)-1].Round(time.Millisecond), len(s))
 }
 
@@ -56,14 +62,16 @@ func (m *Manager) StartSynthetic(id string, w, h int, tiles bool, report func(st
 	if err := m.ensureServer(); err != nil {
 		return nil, err
 	}
-	s := &Session{ID: id, Title: "Banc d'essai", token: randomToken(), state: StateConnected,
-		viewers: map[*viewer]struct{}{}, eng: noopEngine{}, latency: &latencyStats{}}
+	eng := &syntheticEngine{done: make(chan struct{})}
+	s := &Session{ID: id, Title: i18n.T("rdp.benchmark_title"), token: randomToken(), state: StateConnected,
+		viewers: map[*viewer]struct{}{}, eng: eng, latency: &latencyStats{}}
 	m.mu.Lock()
 	m.sessions[id] = s
 	m.mu.Unlock()
 	s.desktopSize(w, h)
 
 	go func() {
+		defer s.setState(StateClosed, "")
 		desk := make([]byte, w*h*4) // BGRA
 		for i := 0; i < len(desk); i += 4 {
 			desk[i], desk[i+1], desk[i+2] = 0x80, 0x50, 0x20
@@ -76,7 +84,12 @@ func (m *Manager) StartSynthetic(id string, w, h int, tiles bool, report func(st
 		defer tick.Stop()
 		last := time.Now()
 		for n := 0; ; n++ {
-			now := <-tick.C
+			var now time.Time
+			select {
+			case now = <-tick.C:
+			case <-eng.done:
+				return
+			}
 			c := byte(n * 5)
 			if (n/180)%4 == 3 {
 				// Full-screen scroll, like a long page or a video.
@@ -110,7 +123,7 @@ func (m *Manager) StartSynthetic(id string, w, h int, tiles bool, report func(st
 			if d := time.Since(last); d > 3*time.Second {
 				last = time.Now()
 				b, by := s.benchSent.Swap(0), s.benchBytes.Swap(0)
-				report(fmt.Sprintf("%s, envoyé %.0f img/s %.0f Mo/s", s.latency.report(),
+				report(fmt.Sprintf("%s, sent %.0f frames/s %.0f MB/s", s.latency.report(),
 					float64(b)/d.Seconds(), float64(by)/d.Seconds()/1e6))
 			}
 		}

@@ -3,10 +3,14 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sort"
 	"strings"
 
+	"github.com/go-sql-driver/mysql"
+
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // systemDatabases are listed last and marked as system.
@@ -193,7 +197,9 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string) (Tabl
 			if strings.Contains(extra, "auto_increment") {
 				col.Identity = "auto_increment"
 			}
-			col.Generated = strings.Contains(extra, "generated")
+			// VIRTUAL / STORED (PERSISTENT) GENERATED; DEFAULT_GENERATED only
+			// says that the default is an expression (MySQL 8).
+			col.Generated = strings.Contains(strings.ReplaceAll(extra, "default_generated", ""), "generated")
 			d.Columns = append(d.Columns, col)
 			if strings.EqualFold(c[7].String, "PRI") {
 				pri = append(pri, col.Name)
@@ -400,10 +406,25 @@ func rolesOf(ctx context.Context, pool *sql.DB) ([]Role, error) {
 // accountName is user@host as shown in lists (granted roles).
 func accountName(user, host string) string { return user + "@" + host }
 
-// parseGrantee splits "'user'@'host'".
+// parseGrantee splits "'user'@'host'" (GRANTEE of information_schema) at the
+// last @: the user names of the PAM proxy accounts contain some.
 func parseGrantee(g string) (string, string) {
-	user, host, _ := strings.Cut(g, "@")
-	return strings.Trim(user, "'`"), strings.Trim(host, "'`")
+	i := strings.LastIndexByte(g, '@')
+	if i < 0 {
+		return unquoteAccountPart(g), ""
+	}
+	return unquoteAccountPart(g[:i]), unquoteAccountPart(g[i+1:])
+}
+
+// unquoteAccountPart removes the quotes around a user or host name ('x', `x`
+// or "x"), the doubled quotes inside it undone.
+func unquoteAccountPart(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '\'' || s[0] == '`' || s[0] == '"') && s[len(s)-1] == s[0] {
+		q := string(s[0])
+		return strings.ReplaceAll(s[1:len(s)-1], q+q, q)
+	}
+	return s
 }
 
 func contains(list []string, v string) bool {
@@ -449,8 +470,21 @@ func (m *Manager) Completion(tabID, db string) (Completion, error) {
 
 // metaError reports an error of a metadata query.
 func metaError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return i18n.Error("db.statement_timeout")
+	}
 	if q := toQueryError(err); q != nil {
 		return i18n.Errorf("mysql.server_error", q.Message)
 	}
-	return i18n.Errorf("mysql.connection_lost", err)
+	if isConnError(err) {
+		return i18n.Errorf("mysql.connection_lost", err)
+	}
+	// Neither the server nor the network: a request the driver refused
+	// (e.g. arguments of a statement), not a lost connection.
+	return i18n.Errorf("mysql.request_failed", err)
+}
+
+// isConnError tells a network or connection failure (the connection is gone).
+func isConnError(err error) bool {
+	return sqldb.IsConnError(err) || errors.Is(err, mysql.ErrInvalidConn)
 }

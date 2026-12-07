@@ -2,10 +2,12 @@ package sshterm
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 type opensshSession struct {
 	pty     pty.Pty
 	cmd     *pty.Cmd
-	keyPath string
+	cleanup func() // removes the key file, or Command.Cleanup
 	once    sync.Once
 }
 
@@ -36,26 +38,63 @@ func (s *opensshSession) close() {
 			_ = s.cmd.Process.Kill()
 		}
 		_ = s.pty.Close()
-		if s.keyPath != "" {
-			_ = os.Remove(s.keyPath)
+		if s.cleanup != nil {
+			s.cleanup()
 		}
 	})
 }
 
+// keyFilePattern names the temporary key files (also used by the external
+// terminal launcher, internal/launch).
+const keyFilePattern = "pam_ssh_key_*"
+
+// staleKeyAge is the age from which a key file is considered left behind by
+// a run that did not end normally: OpenSSH reads the key when it connects,
+// and the external terminal's copy is deleted after 2 minutes.
+const staleKeyAge = time.Hour
+
 // writeKey stages the key in a private temp file: OpenSSH needs a path for -i.
+// os.CreateTemp creates it with mode 0600.
 func writeKey(key []byte) (string, error) {
-	f, err := os.CreateTemp("", "pam_ssh_key_*")
+	f, err := os.CreateTemp("", keyFilePattern)
 	if err != nil {
 		return "", err
 	}
 	path := f.Name()
 	_, werr := f.Write(key)
-	cerr := f.Close()
-	if err := errors.Join(werr, cerr, os.Chmod(path, 0o600)); err != nil {
+	if err := errors.Join(werr, f.Close()); err != nil {
 		os.Remove(path)
 		return "", err
 	}
 	return path, nil
+}
+
+// sweepStaleKeys removes the key files of dir older than maxAge.
+func sweepStaleKeys(dir string, maxAge time.Duration) {
+	paths, _ := filepath.Glob(filepath.Join(dir, keyFilePattern))
+	for _, p := range paths {
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > maxAge {
+			_ = os.Remove(p)
+		}
+	}
+}
+
+// prepareOpenSSH resolves the OpenSSH client and writes the key file;
+// cleanup removes it.
+func prepareOpenSSH(p Params) (resolved, keyPath string, cleanup func(), err error) {
+	sshPath := p.SSHPath
+	if sshPath == "" {
+		sshPath = "ssh"
+	}
+	resolved, err = exec.LookPath(sshPath)
+	if err != nil {
+		return "", "", nil, i18n.Errorf("ssh.openssh_client_not_found", sshPath)
+	}
+	keyPath, err = writeKey(p.PrivateKey)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return resolved, keyPath, func() { _ = os.Remove(keyPath) }, nil
 }
 
 // commonOpenSSHArgs are the options shared by terminal and SFTP sessions.
@@ -78,7 +117,13 @@ func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
 }
 
 // openCommand runs p.Command in a pseudo-terminal (e.g. the psql client).
-func (m *Manager) openCommand(id string, p Params) (backend, error) {
+func (m *Manager) openCommand(ms *session, p Params) (backend, error) {
+	ok := false
+	defer func() {
+		if !ok && p.Command.Cleanup != nil {
+			p.Command.Cleanup()
+		}
+	}()
 	resolved, err := exec.LookPath(p.Command.Path)
 	if err != nil {
 		return nil, i18n.Errorf("ssh.program_not_found_install", p.Command.Path)
@@ -94,17 +139,47 @@ func (m *Manager) openCommand(id string, p Params) (backend, error) {
 		pt.Close()
 		return nil, i18n.Errorf("ssh.cannot_start", p.Command.Path, err)
 	}
-	s := &opensshSession{pty: pt, cmd: cmd}
-	m.watch(id, pt, cmd, "")
+	s := &opensshSession{pty: pt, cmd: cmd, cleanup: p.Command.Cleanup}
+	ok = true
+	var out io.Reader = pt
+	if p.Command.Prompt != "" {
+		out = &promptAnswerer{r: pt, w: pt, prompt: p.Command.Prompt, answer: p.Command.Answer}
+	}
+	m.watchReader(ms, out, cmd, "")
 	return s, nil
 }
 
-// watch pumps the output of a pseudo-terminal program and reports its end.
-// sshExit names the program for the exit code 255 of ssh ("" otherwise).
-func (m *Manager) watch(id string, pt pty.Pty, cmd *pty.Cmd, sshExit string) {
+// promptAnswerer types an answer once the output shows a prompt.
+type promptAnswerer struct {
+	r              io.Reader
+	w              io.Writer
+	prompt, answer string
+	tail           string
+	done           bool
+}
+
+func (a *promptAnswerer) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if !a.done && n > 0 {
+		a.tail += string(p[:n])
+		if strings.Contains(a.tail, a.prompt) {
+			a.done = true
+			_, _ = a.w.Write([]byte(a.answer + "\r"))
+			a.tail = ""
+		} else if len(a.tail) > 512 {
+			a.tail = a.tail[len(a.tail)-512:]
+		}
+	}
+	return n, err
+}
+
+// watchReader pumps the output of a pseudo-terminal program, read from r (the
+// pseudo-terminal, or a reader over it), and reports its end. sshExit names
+// the program for the exit code 255 of ssh ("" otherwise).
+func (m *Manager) watchReader(ms *session, r io.Reader, cmd *pty.Cmd, sshExit string) {
 	pumped := make(chan struct{})
 	go func() {
-		m.pump(id, pt)
+		m.pump(ms, r)
 		close(pumped)
 	}()
 	go func() {
@@ -126,26 +201,18 @@ func (m *Manager) watch(id string, pt pty.Pty, cmd *pty.Cmd, sshExit string) {
 		} else if err != nil {
 			reason = i18n.Tf("ssh.session_interrupted", err.Error())
 		}
-		m.finished(id, reason)
+		m.finished(ms, reason)
 	}()
 }
 
-func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
-	sshPath := p.SSHPath
-	if sshPath == "" {
-		sshPath = "ssh"
-	}
-	resolved, err := exec.LookPath(sshPath)
-	if err != nil {
-		return nil, i18n.Errorf("ssh.openssh_client_not_found", sshPath)
-	}
-	keyPath, err := writeKey(p.PrivateKey)
+func (m *Manager) openOpenSSH(ms *session, p Params) (backend, error) {
+	resolved, keyPath, cleanup, err := prepareOpenSSH(p)
 	if err != nil {
 		return nil, err
 	}
 	pt, err := pty.New()
 	if err != nil {
-		os.Remove(keyPath)
+		cleanup()
 		return nil, i18n.Errorf("ssh.unable_to_create_pseudo", err)
 	}
 	_ = pt.Resize(p.Cols, p.Rows)
@@ -153,10 +220,28 @@ func (m *Manager) openOpenSSH(id string, p Params) (backend, error) {
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	if err := cmd.Start(); err != nil {
 		pt.Close()
-		os.Remove(keyPath)
+		cleanup()
 		return nil, i18n.Errorf("ssh.unable_to_launch_ssh", err)
 	}
-	s := &opensshSession{pty: pt, cmd: cmd, keyPath: keyPath}
-	m.watch(id, pt, cmd, "ssh")
+	s := &opensshSession{pty: pt, cmd: cmd, cleanup: cleanup}
+	// The client authenticates on its own: the session is ready at its first
+	// output (the remote shell, or the client's error before it exits).
+	m.watchReader(ms, &firstOutput{r: pt, fn: func() { p.stage(StageReady) }}, cmd, "ssh")
 	return s, nil
+}
+
+// firstOutput calls fn once, at the first bytes read from r.
+type firstOutput struct {
+	r    io.Reader
+	fn   func()
+	done bool
+}
+
+func (f *firstOutput) Read(b []byte) (int, error) {
+	n, err := f.r.Read(b)
+	if n > 0 && !f.done {
+		f.done = true
+		f.fn()
+	}
+	return n, err
 }

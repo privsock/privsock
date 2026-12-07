@@ -77,7 +77,8 @@ type Manager struct {
 
 // tab is a connected database tab.
 type tab struct {
-	params ConnParams
+	params  ConnParams
+	mariadb bool // from the version, set by Open before the tab is shared
 
 	mu       sync.Mutex
 	closed   bool
@@ -104,6 +105,11 @@ func config(p ConnParams, db string) (*mysql.Config, error) {
 	// change hits exactly one row, even when the values do not change).
 	cfg.ClientFoundRows = true
 	cfg.MultiStatements = false // scripts are split and run statement by statement
+	// Query arguments are escaped into the statement by the driver instead of
+	// a server-side prepared statement: the PAM proxy does not relay
+	// COM_STMT_PREPARE properly (it reports 0 parameters, hence "sql: expected
+	// 0 arguments, got 1"). Safe with utf8mb4.
+	cfg.InterpolateParams = true
 	switch p.SSLMode {
 	case "disable":
 	case "require":
@@ -121,8 +127,12 @@ func config(p ConnParams, db string) (*mysql.Config, error) {
 	return cfg, nil
 }
 
-// pool returns the connection pool of a database, created on first use.
+// pool returns the connection pool of a database, created on first use; ""
+// is the default database of the tab (the one Open connected to).
 func (t *tab) pool(db string) (*sql.DB, error) {
+	if db == "" {
+		db = t.params.Database
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -182,11 +192,22 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 		t.close()
 		return ServerInfo{}, connectError(err)
 	}
+	t.mariadb = strings.Contains(strings.ToLower(info.Version), "mariadb")
 	info.Superuser = isSuperuser(ctx, pool)
+	m.store(tabID, t)
+	return info, nil
+}
+
+// store records a connected tab; a tab stored meanwhile under the same ID (two
+// concurrent Open) is closed, not leaked.
+func (m *Manager) store(tabID string, t *tab) {
 	m.mu.Lock()
+	old := m.tabs[tabID]
 	m.tabs[tabID] = t
 	m.mu.Unlock()
-	return info, nil
+	if old != nil && old != t {
+		old.close()
+	}
 }
 
 // isSuperuser reports whether the current account has every privilege on
@@ -197,17 +218,43 @@ func isSuperuser(ctx context.Context, pool *sql.DB) bool {
 		return false
 	}
 	defer rows.Close()
+	var grants []string
 	for rows.Next() {
 		var g string
-		if rows.Scan(&g) != nil {
-			continue
-		}
-		u := strings.ToUpper(g)
-		if strings.Contains(u, " ON *.*") && (strings.Contains(u, "ALL PRIVILEGES") || strings.Contains(u, "SUPER")) {
-			return true
+		if rows.Scan(&g) == nil {
+			grants = append(grants, g)
 		}
 	}
-	return false
+	return superuserGrants(grants)
+}
+
+// superuserGrants tells, from the lines of SHOW GRANTS, an account with every
+// privilege on *.* or the privileges of an administrator (hasAll). Only the
+// privilege list of the global grants counts ("GRANT <privileges> ON *.* TO
+// …"): a name or a host containing SUPER does not.
+func superuserGrants(lines []string) bool {
+	var privs []string
+	for _, g := range lines {
+		privList, rest, ok := strings.Cut(g, " ON ")
+		if !ok || !strings.HasPrefix(strings.ToUpper(privList), "GRANT ") {
+			continue // granted role: GRANT `role`@`%` TO …
+		}
+		object, _, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		if object != "*.*" {
+			continue
+		}
+		for _, p := range strings.Split(privList[len("GRANT "):], ",") {
+			p = strings.ToUpper(strings.Join(strings.Fields(p), " "))
+			if p == "ALL" || p == "ALL PRIVILEGES" {
+				return true
+			}
+			privs = append(privs, p)
+		}
+		if strings.Contains(strings.ToUpper(rest), " WITH GRANT OPTION") {
+			privs = append(privs, "GRANT OPTION")
+		}
+	}
+	return hasAll(privs)
 }
 
 // connectError explains a connection failure: a refusal of the PAM proxy (or
@@ -291,9 +338,10 @@ func quoteString(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''", "\x00", `\0`).Replace(s) + "'"
 }
 
-// literal is the SQL literal of a cell value (string or nil).
+// literal is the SQL literal of a cell value (string, nil, JSON number or
+// boolean: sqldb.FormatValue).
 func literal(v interface{}) string {
-	if s, ok := v.(string); ok {
+	if s, ok := sqldb.FormatValue(v, true); ok {
 		return quoteString(s)
 	}
 	return "NULL"

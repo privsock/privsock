@@ -84,7 +84,7 @@ func openApp(t *testing.T) *App {
 	t.Cleanup(func() {
 		a.shutdown()
 		// Global state shared by every App of the process.
-		pg.Trace = nil
+		pg.SetTrace(nil)
 		_ = rdpembed.SetTrace("")
 		i18n.Set("fr")
 	})

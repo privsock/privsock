@@ -7,6 +7,7 @@ package rdpembed
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -35,6 +36,15 @@ const (
 	StateClosed     = "closed"
 )
 
+// Connection stages of a connecting session (StateEvent.Stage): connecting to
+// the PAM gateway (TCP, TLS, gateway tunnel and the first negotiation with the
+// target through it), then opening the remote session (security, licensing,
+// capabilities, until the desktop shows).
+const (
+	StageGateway = "gateway"
+	StageSession = "session"
+)
+
 // engine is the RDP implementation driving a session.
 type engine interface {
 	key(down, repeat bool, scancode uint32)
@@ -57,6 +67,10 @@ type StateEvent struct {
 	ID      string `json:"id"`
 	State   string `json:"state"`
 	Message string `json:"message"`
+	// Stage is the connection stage reached: with StateConnecting when it
+	// changes, with StateClosed when the session ends before connecting
+	// (the stage that failed).
+	Stage string `json:"stage,omitempty"`
 }
 
 // Rendering model:
@@ -141,13 +155,17 @@ type Session struct {
 
 	noUnicode bool   // guarded by mu: Unicode keyboard events not accepted by the server
 	graphics  string // guarded by mu: "gfx", "legacy" or "" (not known yet)
+	display   string // guarded by mu: display control channel "on", "off" or "" (not known yet)
+
+	connectedAt  time.Time // guarded by mu
+	resizeInfoAt time.Time // guarded by mu: last "dynamic resolution unavailable" info
 
 	benchSent, benchBytes atomic.Int64 // bundles / bytes sent (benchmark report)
 	statSent, statBytes   atomic.Int64 // same, for the trace
 
 	// Update statistics for the trace, guarded by mu.
-	statFrames, statRects, statPixels int
-	statStart                         time.Time
+	statFrames, statRects, statPixels, statMouse int
+	statStart                                    time.Time
 
 	// Guarded by mu (cheap operations only: FreeRDP's thread takes it per frame).
 	mu       sync.Mutex
@@ -159,6 +177,7 @@ type Session struct {
 	cursor   []byte // last cursor message (JSON)
 	state    string
 	stateMsg string
+	stage    string // connection stage while connecting (StageGateway, StageSession)
 	viewers  map[*viewer]struct{}
 	eng      engine
 	latency  *latencyStats // synthetic sessions only
@@ -184,6 +203,17 @@ func (s *Session) setState(state, msg string) {
 		s.mu.Unlock()
 		return
 	}
+	if state == StateConnected && s.state != StateConnected {
+		s.connectedAt = time.Now()
+	}
+	ev := StateEvent{ID: s.ID, State: state, Message: msg}
+	if state == StateClosed && s.state == StateConnecting {
+		// Ended before connecting: the stage that failed.
+		ev.Stage = s.stage
+		if ev.Stage == "" {
+			ev.Stage = StageGateway
+		}
+	}
 	s.state = state
 	if msg != "" || state != StateConnected {
 		s.stateMsg = msg
@@ -191,11 +221,25 @@ func (s *Session) setState(state, msg string) {
 	s.queueTextLocked(s.stateMessageLocked())
 	s.mu.Unlock()
 	if s.onState != nil {
-		s.onState(StateEvent{ID: s.ID, State: state, Message: msg})
+		s.onState(ev)
 	}
 }
 
-// info forwards an informative message (gateway banner, logon info) without a state change.
+// setStage records the connection stage reached by a connecting session and
+// reports it when it changes.
+func (s *Session) setStage(stage string) {
+	s.mu.Lock()
+	if s.state != StateConnecting || s.stage == stage {
+		s.mu.Unlock()
+		return
+	}
+	s.stage = stage
+	s.mu.Unlock()
+	if s.onState != nil {
+		s.onState(StateEvent{ID: s.ID, State: StateConnecting, Stage: stage})
+	}
+}
+
 // setUnicode records whether the server accepts Unicode keyboard events;
 // viewers then type characters with the remote layout instead.
 func (s *Session) setUnicode(ok bool) {
@@ -217,15 +261,73 @@ func (s *Session) setGraphics(gfx bool) {
 	tracef("graphics %s", mode)
 }
 
+// setDisplay records whether the display control channel (dynamic
+// resolution) is open: without it, resizes are not possible.
+func (s *Session) setDisplay(ok bool) {
+	mode := map[bool]string{true: "on", false: "off"}[ok]
+	s.mu.Lock()
+	s.display = mode
+	s.queueTextLocked(s.capsMessageLocked())
+	s.mu.Unlock()
+	tracef("display channel %s", mode)
+}
+
+// capsKnownLocked reports whether the viewers must be told the capabilities
+// (they assume Unicode input and unknown graphics and display otherwise).
+func (s *Session) capsKnownLocked() bool {
+	return s.noUnicode || s.graphics != "" || s.display != ""
+}
+
 func (s *Session) capsMessageLocked() []byte {
 	m := map[string]interface{}{"t": "caps", "unicode": !s.noUnicode}
 	if s.graphics != "" {
 		m["graphics"] = s.graphics
 	}
+	if s.display != "" {
+		m["display"] = s.display == "on"
+	}
 	b, _ := json.Marshal(m)
 	return b
 }
 
+// Dynamic resolution unavailable: the display channel opens shortly after the
+// connection (a resize asked meanwhile is not reported), and the viewers ask
+// for resizes as their window changes (reported at most every resizeInfoEvery).
+const (
+	resizeGrace     = 5 * time.Second
+	resizeInfoEvery = 10 * time.Second
+)
+
+// resizeRefused tells the viewers that a resize could not be sent (no
+// display control channel): the "Resolution" button would do nothing silently.
+func (s *Session) resizeRefused() {
+	now := time.Now()
+	s.mu.Lock()
+	notify := s.display != "on" && now.Sub(s.connectedAt) >= resizeGrace && now.Sub(s.resizeInfoAt) >= resizeInfoEvery
+	if notify {
+		s.resizeInfoAt = now
+	}
+	s.mu.Unlock()
+	tracef("resize refused: no display channel")
+	if notify {
+		s.info(i18n.T("rdp.dynamic_resolution_unavailable"))
+	}
+}
+
+// certRejected reports a server certificate refused by the engine.
+func (s *Session) certRejected(changed bool, host string, port int, fingerprint string) {
+	tracef("certificate rejected %s:%d changed=%v", host, port, changed)
+	if changed {
+		s.info(i18n.Tf("rdp.certificate_changed_refused", host, port))
+		return
+	}
+	if fingerprint == "" {
+		fingerprint = "?"
+	}
+	s.info(i18n.Tf("rdp.certificate_refused", host, port, fingerprint))
+}
+
+// info forwards an informative message (gateway banner, logon info) without a state change.
 func (s *Session) info(msg string) {
 	payload, _ := json.Marshal(map[string]string{"t": "info", "msg": msg})
 	s.mu.Lock()
@@ -296,10 +398,10 @@ func (s *Session) dirty(rects []int32) {
 	s.statFrames++
 	s.statRects += len(rects) / 4
 	if d := time.Since(s.statStart); d >= 3*time.Second {
-		tracef("stats server %.0f img/s %.0f rect/s %.1f Mpx/s, sent %.0f img/s %.0f Mo/s",
+		tracef("stats server %.0f frames/s %.0f rect/s %.1f Mpx/s, sent %.0f frames/s %.0f MB/s, input %.0f mouse/s",
 			float64(s.statFrames)/d.Seconds(), float64(s.statRects)/d.Seconds(), float64(s.statPixels)/d.Seconds()/1e6,
-			float64(s.statSent.Swap(0))/d.Seconds(), float64(s.statBytes.Swap(0))/d.Seconds()/1e6)
-		s.statFrames, s.statRects, s.statPixels, s.statStart = 0, 0, 0, time.Now()
+			float64(s.statSent.Swap(0))/d.Seconds(), float64(s.statBytes.Swap(0))/d.Seconds()/1e6, float64(s.statMouse)/d.Seconds())
+		s.statFrames, s.statRects, s.statPixels, s.statMouse, s.statStart = 0, 0, 0, 0, time.Now()
 	}
 	for i := 0; i+3 < len(rects); i += 4 {
 		x, y, w, h := int(rects[i]), int(rects[i+1]), int(rects[i+2]), int(rects[i+3])
@@ -640,14 +742,18 @@ func (s *Session) handleInput(m inputMessage) {
 	case "k":
 		e.key(m.D, m.R, m.C)
 	case "m":
+		// Counted only (stats line of the trace): one line per event would
+		// flood it.
 		s.mu.Lock()
 		w, h := s.width, s.height
+		s.statMouse++
 		s.mu.Unlock()
-		tracef("mouse f=%#x x=%d y=%d desk=%dx%d", m.F, m.X, m.Y, w, h)
 		e.mouse(m.F, clamp16(m.X, w), clamp16(m.Y, h))
 	case "resize":
 		if m.W >= 200 && m.H >= 200 && m.W <= 8192 && m.H <= 8192 {
-			_ = e.resize(m.W, m.H, min(max(m.SC, 100), 500))
+			if e.resize(m.W, m.H, min(max(m.SC, 100), 500)) != nil {
+				s.resizeRefused()
+			}
 		}
 	case "cad":
 		for _, sc := range []uint32{scCtrl, scAlt, scDelete} {
@@ -684,15 +790,35 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(*http.Request) bool { return true },
 }
 
+// maxViewerMessage bounds a message from a viewer (the largest is a text to
+// type).
+const maxViewerMessage = 4 << 20
+
 func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(maxViewerMessage)
+	v := s.registerViewer()
+	defer func() {
+		s.mu.Lock()
+		delete(s.viewers, v)
+		s.mu.Unlock()
+		v.buf = nil // a full HiDPI bundle is ~20 MB
+		conn.Close()
+	}()
+	go s.readLoop(conn, v)
+	s.writeLoop(conn, v)
+}
+
+// registerViewer adds a viewer, with what it must know first: state,
+// capabilities, size, cursor, and the whole screen.
+func (s *Session) registerViewer() *viewer {
 	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
 	v.texts = append(v.texts, s.stateMessageLocked())
-	if s.noUnicode || s.graphics != "" {
+	if s.capsKnownLocked() {
 		v.texts = append(v.texts, s.capsMessageLocked())
 	}
 	if s.width > 0 && s.tilesX > 0 {
@@ -705,42 +831,42 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 	s.viewers[v] = struct{}{}
 	s.mu.Unlock()
 	v.signal()
-	defer func() {
-		s.mu.Lock()
-		delete(s.viewers, v)
-		s.mu.Unlock()
-		conn.Close()
-	}()
+	return v
+}
 
-	go func() {
-		defer close(v.done)
-		for {
-			_, raw, err := conn.ReadMessage()
-			if err != nil {
-				return
+// readLoop handles the viewer's messages (input, acknowledgements) until its
+// connection ends.
+func (s *Session) readLoop(conn *websocket.Conn, v *viewer) {
+	defer close(v.done)
+	for {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var m inputMessage
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		switch m.T {
+		case "pong":
+			if s.latency != nil {
+				s.latency.add(time.Since(time.Unix(0, m.TS)))
 			}
-			var m inputMessage
-			if json.Unmarshal(raw, &m) != nil {
-				continue
+		case "ack":
+			v.acked.Store(m.B)
+			select {
+			case v.ackCh <- struct{}{}:
+			default:
 			}
-			if m.T == "pong" {
-				if s.latency != nil {
-					s.latency.add(time.Since(time.Unix(0, m.TS)))
-				}
-				continue
-			}
-			if m.T == "ack" {
-				v.acked.Store(m.B)
-				select {
-				case v.ackCh <- struct{}{}:
-				default:
-				}
-				continue
-			}
+		default:
 			s.handleInput(m)
 		}
-	}()
+	}
+}
 
+// writeLoop sends the updates to the viewer, paced, until the viewer leaves
+// or the session is over.
+func (s *Session) writeLoop(conn *websocket.Conn, v *viewer) {
 	var lastSend time.Time
 	for {
 		select {
@@ -765,43 +891,19 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 		if !v.waitWindow() {
 			return
 		}
-		// One round: control messages, then one bundle of everything dirty.
-		// Updates arriving meanwhile only mark tiles: the next round (paced)
-		// picks them up.
-		for {
-			round := time.Now() // the pace counts from the snapshot, not from the end of the send
-			s.mu.Lock()
-			texts := v.texts
-			v.texts = nil
-			snap := s.takeDirtyLocked(v)
-			s.mu.Unlock()
-			var bundle []byte
-			if snap != nil {
-				bundle = s.encodeInto(snap, v.buf)
-				if bundle == nil {
-					continue // resized meanwhile: send the new size and content
-				}
-			}
-			for _, t := range texts {
-				if conn.WriteMessage(websocket.TextMessage, t) != nil {
-					return
-				}
-			}
-			if bundle != nil {
-				if conn.WriteMessage(websocket.BinaryMessage, bundle) != nil {
-					return
-				}
-				v.buf = bundle // sent: reusable for the next one
-				v.sent += int64(len(bundle))
-				v.lastBundle = int64(len(bundle))
-				lastSend = round
-				s.benchSent.Add(1)
-				s.benchBytes.Add(int64(len(bundle)))
-				s.statSent.Add(1)
-				s.statBytes.Add(int64(len(bundle)))
-				tracef("bundle bytes=%d", len(bundle))
-			}
-			break
+		round := time.Now() // the pace counts from the snapshot, not from the end of the send
+		sent, closed, err := s.sendRound(conn, v)
+		if err != nil {
+			return
+		}
+		if sent {
+			lastSend = round
+		}
+		if closed {
+			// The viewer has the final state: nothing more will come.
+			_ = conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+			return
 		}
 		s.mu.Lock()
 		pending := v.anyDirty || len(v.texts) > 0
@@ -810,6 +912,50 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 			v.signal()
 		}
 	}
+}
+
+// sendRound sends the pending control messages, then one bundle of
+// everything dirty. Updates arriving meanwhile only mark tiles: the next
+// round (paced) picks them up. closed reports that the session was over when
+// the messages were taken (its final state is among them, or already sent).
+func (s *Session) sendRound(conn *websocket.Conn, v *viewer) (sent, closed bool, err error) {
+	var texts [][]byte
+	var bundle []byte
+	for {
+		s.mu.Lock()
+		texts = append(texts, v.texts...)
+		v.texts = nil
+		snap := s.takeDirtyLocked(v)
+		closed = s.state == StateClosed
+		s.mu.Unlock()
+		if snap == nil {
+			break
+		}
+		if bundle = s.encodeInto(snap, v.buf); bundle != nil {
+			break
+		}
+		// Resized meanwhile: take the new size message and content too.
+	}
+	for _, t := range texts {
+		if err := conn.WriteMessage(websocket.TextMessage, t); err != nil {
+			return false, closed, err
+		}
+	}
+	if bundle == nil {
+		return false, closed, nil
+	}
+	if err := conn.WriteMessage(websocket.BinaryMessage, bundle); err != nil {
+		return false, closed, err
+	}
+	v.buf = bundle // sent: reusable for the next one
+	v.sent += int64(len(bundle))
+	v.lastBundle = int64(len(bundle))
+	s.benchSent.Add(1)
+	s.benchBytes.Add(int64(len(bundle)))
+	s.statSent.Add(1)
+	s.statBytes.Add(int64(len(bundle)))
+	tracef("bundle bytes=%d", len(bundle))
+	return true, closed, nil
 }
 
 // ---------------------------------------------------------------- manager
@@ -856,7 +1002,7 @@ func (m *Manager) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
 	m.mu.Unlock()
-	if !ok || r.URL.Query().Get("token") != s.token {
+	if !ok || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(s.token)) != 1 {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -882,7 +1028,7 @@ func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, 
 	clipboard := m.clipboard
 	m.mu.Unlock()
 	s := &Session{
-		ID: id, Title: title, token: randomToken(), state: StateConnecting,
+		ID: id, Title: title, token: randomToken(), state: StateConnecting, stage: StageGateway,
 		viewers: map[*viewer]struct{}{}, onState: m.onState, hiDPI: hiDPI, clipboard: clipboard,
 	}
 	m.mu.Lock()

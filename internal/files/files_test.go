@@ -99,12 +99,12 @@ func TestCopyCanceled(t *testing.T) {
 
 func TestUniqueName(t *testing.T) {
 	dir := t.TempDir()
-	if got := UniqueName(Local{}, dir, "report.pdf"); got != filepath.Join(dir, "report.pdf") {
-		t.Fatal(got)
+	if got, err := UniqueName(Local{}, dir, "report.pdf"); err != nil || got != filepath.Join(dir, "report.pdf") {
+		t.Fatal(got, err)
 	}
 	write(t, filepath.Join(dir, "report.pdf"), nil)
 	write(t, filepath.Join(dir, "report (2).pdf"), nil)
-	if got := UniqueName(Local{}, dir, "report.pdf"); got != filepath.Join(dir, "report (3).pdf") {
-		t.Fatal(got)
+	if got, err := UniqueName(Local{}, dir, "report.pdf"); err != nil || got != filepath.Join(dir, "report (3).pdf") {
+		t.Fatal(got, err)
 	}
 }

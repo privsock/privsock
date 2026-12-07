@@ -1,0 +1,73 @@
+/* Custom views of the sidebar: view selector and view rows. */
+.view-selector {
+  display: flex;
+  margin: 8px 8px 0;
+  flex-shrink: 0;
+}
+.view-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-dim);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.view-select:hover,
+.view-select.on {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.view-select-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.view-select-chevron {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.view-section {
+  font-weight: 600;
+  margin-top: 4px;
+}
+.view-untitled {
+  color: var(--text-faint);
+  font-style: italic;
+  font-weight: 400;
+}
+.view-item.missing {
+  color: var(--text-faint);
+}
+.view-missing-icon {
+  flex-shrink: 0;
+}
+.view-missing-tag {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.view-list .tree-row[draggable='true']:active {
+  cursor: grabbing;
+}
+.view-list .tree-row.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.view-list .tree-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.view-list .tree-row.drop-into {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+

@@ -17,17 +17,19 @@ import {
   Loader2,
   Pencil,
   RefreshCw,
-  RotateCw,
   Server,
   Trash2,
-  Unplug,
   X,
   XCircle,
 } from 'lucide-react';
 import { api, errorMessage, FileEntry, FileSide, Listing, Transfer } from '../api';
+import { ConnectCard } from '../components/ConnectStepper';
+import { connectStages, useTabProgress } from '../components/connectStages';
 import ContextMenu, { MenuItem } from '../components/ContextMenu';
+import SessionBar from '../components/SessionBar';
 import { useAsk } from '../components/Ask';
 import { useToast } from '../components/Toasts';
+import { useDragResize } from '../components/useDragResize';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { locale, t } from '../i18n';
 
@@ -58,6 +60,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
   const toast = useToast();
   const ask = useAsk();
   const [status, setStatus] = useState<'connecting' | 'connected' | 'closed'>('connecting');
+  const progress = useTabProgress(tabId);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [panes, setPanes] = useState<Record<FileSide, PaneState>>({ local: emptyPane(), remote: emptyPane() });
@@ -70,17 +73,23 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
 
   const setPane = (side: FileSide, f: (p: PaneState) => PaneState) => setPanes((all) => ({ ...all, [side]: f(all[side]) }));
 
+  // Per-pane request counter: a slow listing must not replace a newer one.
+  const loads = useRef<Record<FileSide, number>>({ local: 0, remote: 0 });
+
   const load = useCallback(
     async (side: FileSide, dir: string, keepSelection = false) => {
+      const req = ++loads.current[side];
       setPane(side, (p) => ({ ...p, loading: true, error: '' }));
       try {
         const listing = await api.filesList(tabId, side, dir);
+        if (loads.current[side] !== req) return;
         setPane(side, (p) => {
           const names = new Set((listing.entries || []).map((e) => e.path));
           const selected = keepSelection && p.listing?.path === listing.path ? new Set([...p.selected].filter((x) => names.has(x))) : new Set<string>();
           return { listing, loading: false, error: '', selected, anchor: keepSelection ? p.anchor : null };
         });
       } catch (e) {
+        if (loads.current[side] !== req) return;
         setPane(side, (p) => ({ ...p, loading: false, error: errorMessage(e) }));
       }
     },
@@ -102,6 +111,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     let cancelled = false;
     setStatus('connecting');
     onStatus(tabId, 'connecting');
+    connectStages.reset({ tabId });
     api
       .sftpOpen(tabId, connectionId)
       .then((info) => {
@@ -112,8 +122,10 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       })
       .catch((e) => {
         if (cancelled) return;
+        const msg = errorMessage(e);
+        connectStages.fail({ tabId }, msg);
         setStatus('closed');
-        setError(errorMessage(e));
+        setError(msg);
         onStatus(tabId, 'closed');
       });
     return () => {
@@ -256,28 +268,28 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     const toLabel = side === 'local' ? t('sftp.upload_to_server') : t('sftp.download_here');
     const items: MenuItem[] = [];
     if (entry) {
-      if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={15} />, onClick: () => load(side, entry.path), shortcut: '↵' });
+      if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={14} />, onClick: () => load(side, entry.path), shortcut: '↵' });
       items.push({
         label: paths.length > 1 ? `${toLabel} (${paths.length})` : toLabel,
-        icon: side === 'local' ? <ArrowRight size={15} /> : <ArrowLeft size={15} />,
+        icon: side === 'local' ? <ArrowRight size={14} /> : <ArrowLeft size={14} />,
         disabled: status !== 'connected',
         onClick: () => transfer(side, paths),
       });
       if (side === 'local' && !entry.dir) {
-        items.push({ label: t("sftp.open_with_default_application"), icon: <ExternalLink size={15} />, onClick: () => api.filesOpenLocal(entry.path) });
+        items.push({ label: t("sftp.open_with_default_application"), icon: <ExternalLink size={14} />, onClick: () => api.filesOpenLocal(entry.path) });
       }
       items.push(
         { separator: true, label: '' },
-        { label: t('common.rename'), icon: <Pencil size={15} />, disabled: paths.length > 1, onClick: () => rename(side, entry), shortcut: 'F2' },
-        { label: t('common.delete_2'), icon: <Trash2 size={15} />, danger: true, onClick: () => remove(side, paths), shortcut: '⌦' },
+        { label: t('common.rename'), icon: <Pencil size={14} />, disabled: paths.length > 1, onClick: () => rename(side, entry), shortcut: 'F2' },
+        { label: t('common.delete_2'), icon: <Trash2 size={14} />, danger: true, onClick: () => remove(side, paths), shortcut: '⌦' },
         { separator: true, label: '' },
-        { label: t('sftp.copy_path'), icon: <Copy size={15} />, onClick: () => api.copy(paths.join('\n')) },
+        { label: t('sftp.copy_path'), icon: <Copy size={14} />, onClick: () => api.copy(paths.join('\n')) },
       );
     }
     items.push(
       ...(entry ? [{ separator: true, label: '' } as MenuItem] : []),
-      { label: t('sftp.new_folder_2'), icon: <FolderPlus size={15} />, onClick: () => mkdir(side) },
-      { label: t('common.refresh'), icon: <RefreshCw size={15} />, onClick: () => refresh(side), shortcut: 'F5' },
+      { label: t('sftp.new_folder_2'), icon: <FolderPlus size={14} />, onClick: () => mkdir(side) },
+      { label: t('common.refresh'), icon: <RefreshCw size={14} />, onClick: () => refresh(side), shortcut: 'F5' },
     );
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
@@ -291,49 +303,23 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
   useFileDrop(`sftp:${tabId}:local`, () => toast('info', t('sftp.drag_and_drop'), t('sftp.drop_files_onto_remote')));
 
   // ------------------------------------------------------------ split
+  const drag = useDragResize();
   const startSplit = (e: ReactMouseEvent) => {
-    e.preventDefault();
     const box = body.current!.getBoundingClientRect();
-    const move = (ev: MouseEvent) => setSplit(Math.max(20, Math.min(80, ((ev.clientX - box.left) / box.width) * 100)));
-    const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-      document.body.classList.remove('resizing');
-    };
-    document.body.classList.add('resizing');
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    drag(e, (ev) => setSplit(Math.max(20, Math.min(80, ((ev.clientX - box.left) / box.width) * 100))));
   };
 
   const running = transfers.filter((x) => x.state === 'running' || x.state === 'queued').length;
 
   return (
     <div className="sftp-tab" style={{ display: active ? 'flex' : 'none' }}>
-      <div className="rdp-toolbar">
-        <span className={`tab-dot status-${status}`} />
-        <span className="rdp-title">{t('sftp.file_transfer', { title })}</span>
-        <span className="spacer" />
+      <SessionBar kind="sftp" status={status} title={t('sftp.file_transfer', { title })}>
         {running > 0 && (
-          <span className="muted small-text">
-            <Loader2 size={13} className="spin" /> {t('sftp.transfer_s_in_progress', { count: running })}
+          <span className="session-bar-note" role="status">
+            <Loader2 size={14} className="spin" /> {t('sftp.transfer_s_in_progress', { count: running })}
           </span>
         )}
-        {status === 'closed' && (
-          <button className="btn small ghost" onClick={() => setAttempt((a) => a + 1)}>
-            <RotateCw size={14} /> {t('common.reconnect')}
-          </button>
-        )}
-      </div>
-
-      {status === 'closed' && (
-        <div className="terminal-banner sftp-banner error">
-          <Unplug size={16} />
-          <span>{error || t('sftp.sftp_session_closed')}</span>
-          <button className="btn small" onClick={() => setAttempt((a) => a + 1)}>
-            <RotateCw size={14} /> {t('common.retry')}
-          </button>
-        </div>
-      )}
+      </SessionBar>
 
       <div className="sftp-body" ref={body}>
         <div style={{ width: `${split}%` }} className="sftp-pane-wrap">
@@ -372,23 +358,11 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
             onTransfer={(paths) => transfer('remote', paths)}
             onDropEntries={(from, paths, dest) => from === 'local' && transfer('local', paths, dest)}
           />
+          {/* The remote pane: the connection steps, then the failed step with Retry
+              (the session only closes when it fails to open). */}
+          {status === 'connecting' && <ConnectCard title={title} kind="sftp" progress={progress} />}
           {status === 'closed' && (
-            <div className="sftp-offline">
-              <Unplug size={26} />
-              <strong>{t('sftp.server_not_connected')}</strong>
-              <span>{error || t('sftp.sftp_session_closed')}</span>
-            </div>
-          )}
-          {status === 'connecting' && (
-            <div className="terminal-overlay">
-              <div className="overlay-card">
-                <Loader2 className="spin" size={22} />
-                <div>
-                  <strong>{t('sftp.connecting_via_sftp')}</strong>
-                  <p className="muted">{t('sftp.mfa_caching_ssh_key')}</p>
-                </div>
-              </div>
-            </div>
+            <ConnectCard title={title} kind="sftp" progress={progress} error={error || t('sftp.sftp_session_closed')} onRetry={() => setAttempt((a) => a + 1)} />
           )}
         </div>
       </div>
@@ -478,7 +452,9 @@ function FilePane(p: PaneProps) {
       e.preventDefault();
       p.onRename(first);
     } else if (e.key === 'F5') {
+      // The pane's refresh, not the application's (inventory reload).
       e.preventDefault();
+      e.stopPropagation();
       p.onRefresh();
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
@@ -521,7 +497,7 @@ function FilePane(p: PaneProps) {
   };
 
   const sortBy = (k: SortKey) => setSort((s) => ({ key: k, asc: s.key === k ? !s.asc : true }));
-  const arrow = (k: SortKey) => (sort.key === k ? (sort.asc ? <ArrowUp size={11} /> : <ArrowDown size={11} />) : null);
+  const arrow = (k: SortKey) => (sort.key === k ? (sort.asc ? <ArrowUp size={14} /> : <ArrowDown size={14} />) : null);
 
   return (
     <div
@@ -542,25 +518,26 @@ function FilePane(p: PaneProps) {
           {p.side === 'local' ? t('sftp.computer') : t('sftp.server')}
         </span>
         <div className="pane-tools">
-          <button className="icon-btn small" title={t('sftp.parent_folder')} disabled={!listing?.parent || !p.enabled} onClick={() => listing && p.onLoad(listing.parent)}>
-            <ArrowUp size={15} />
+          <button className="icon-btn small" title={t('sftp.parent_folder')} aria-label={t('sftp.parent_folder')} disabled={!listing?.parent || !p.enabled} onClick={() => listing && p.onLoad(listing.parent)}>
+            <ArrowUp size={14} />
           </button>
-          <button className="icon-btn small" title={t('sftp.start_folder')} disabled={!home || !p.enabled} onClick={() => p.onLoad(home)}>
-            <Home size={15} />
+          <button className="icon-btn small" title={t('sftp.start_folder')} aria-label={t('sftp.start_folder')} disabled={!home || !p.enabled} onClick={() => p.onLoad(home)}>
+            <Home size={14} />
           </button>
-          <button className="icon-btn small" title={t('common.refresh_f5')} disabled={!p.enabled} onClick={p.onRefresh}>
-            <RefreshCw size={15} className={loading ? 'spin' : ''} />
+          <button className="icon-btn small" title={t('common.refresh_f5')} aria-label={t('common.refresh_f5')} disabled={!p.enabled} onClick={p.onRefresh}>
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
           </button>
-          <button className="icon-btn small" title={t('sftp.new_folder')} disabled={!listing || !p.enabled} onClick={p.onMkdir}>
-            <FolderPlus size={15} />
+          <button className="icon-btn small" title={t('sftp.new_folder')} aria-label={t('sftp.new_folder')} disabled={!listing || !p.enabled} onClick={p.onMkdir}>
+            <FolderPlus size={14} />
           </button>
           <button
             className="icon-btn small"
             title={p.side === 'local' ? t('sftp.upload_selection_to_server') : t('sftp.download_selection')}
+            aria-label={p.side === 'local' ? t('sftp.upload_selection_to_server') : t('sftp.download_selection')}
             disabled={!selected.size || !p.enabled}
             onClick={() => p.onTransfer([...selected])}
           >
-            {p.side === 'local' ? <ArrowRight size={15} /> : <ArrowLeft size={15} />}
+            {p.side === 'local' ? <ArrowRight size={14} /> : <ArrowLeft size={14} />}
           </button>
         </div>
       </div>
@@ -585,7 +562,7 @@ function FilePane(p: PaneProps) {
         {error && <div className="pane-error"><XCircle size={14} /> {error}</div>}
         {listing?.parent && (
           <div className="file-row parent" onDoubleClick={() => p.onLoad(listing.parent)}>
-            <span className="file-name"><Folder size={15} className="file-icon dir" /> ..</span>
+            <span className="file-name"><Folder size={14} className="file-icon dir" /> ..</span>
           </div>
         )}
         {entries.map((e) => (
@@ -603,9 +580,9 @@ function FilePane(p: PaneProps) {
             onContextMenu={(ev) => p.enabled && p.onMenu(ev, e)}
           >
             <span className="file-name" title={e.name}>
-              {e.dir ? <Folder size={15} className="file-icon dir" /> : <FileIcon size={15} className="file-icon" />}
+              {e.dir ? <Folder size={14} className="file-icon dir" /> : <FileIcon size={14} className="file-icon" />}
               <span className="file-label">{e.name}</span>
-              {e.link && <Link2 size={11} className="muted" />}
+              {e.link && <Link2 size={14} className="muted" />}
             </span>
             <span className="file-size">{e.dir ? '' : formatSize(e.size)}</span>
             <span className="file-date">{formatDate(e.modTime)}</span>
@@ -658,15 +635,15 @@ function TransferQueue({ transfers, onCancel, onClear }: { transfers: Transfer[]
                 {tr.state === 'running' && `${formatSize(tr.done)} / ${formatSize(tr.total)}`}
                 {tr.state === 'done' && (
                   <>
-                    <CheckCircle2 size={13} /> {formatSize(tr.total)}
+                    <CheckCircle2 size={14} /> {formatSize(tr.total)}
                   </>
                 )}
                 {tr.state === 'error' && <span title={tr.error}>{t('sftp.failed')}</span>}
                 {tr.state === 'canceled' && t('sftp.cancelled')}
               </span>
               {(tr.state === 'running' || tr.state === 'queued') && (
-                <button className="icon-btn small" title={t('common.cancel')} onClick={() => onCancel(tr.id)}>
-                  <X size={13} />
+                <button className="icon-btn small" title={t('common.cancel')} aria-label={t('common.cancel')} onClick={() => onCancel(tr.id)}>
+                  <X size={14} />
                 </button>
               )}
             </div>

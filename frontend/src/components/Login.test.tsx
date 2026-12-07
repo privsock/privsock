@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthStep, Settings } from '../api';
 import Login from './Login';
+import { t } from '../i18n';
 
 const mocks = vi.hoisted(() => ({
   authStart: vi.fn(),
@@ -44,7 +45,7 @@ describe('Login', () => {
     render(<Login settings={null} onLoggedIn={() => {}} />);
     const button = screen.getByRole('button', { name: /Se connecter/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    await userEvent.type(screen.getByPlaceholderText('prenom.nom@domaine.12345'), 'jane');
+    await userEvent.type(screen.getByPlaceholderText(t('login.username_placeholder')), 'jane');
     expect(button.disabled).toBe(false);
   });
 
@@ -63,7 +64,7 @@ describe('Login', () => {
     mocks.authAnswer.mockResolvedValue({ kind: 'done' } satisfies AuthStep);
 
     const { container } = render(<Login settings={null} onLoggedIn={onLoggedIn} />);
-    await user.type(screen.getByPlaceholderText('prenom.nom@domaine.12345'), 'jane@corp');
+    await user.type(screen.getByPlaceholderText(t('login.username_placeholder')), 'jane@corp');
     await user.type(container.querySelector('input[type=password]')!, 's3cret');
     await user.click(screen.getByRole('button', { name: /Se connecter/ }));
     // Advanced options closed: no tenant nor identity URL sent.
@@ -115,8 +116,8 @@ describe('Login', () => {
     const onLoggedIn = vi.fn();
     render(<Login settings={settings({ lastUsername: 'jane', tenantSubdomain: 'acme' })} onLoggedIn={onLoggedIn} onClose={onClose} />);
     expect(screen.getByRole('heading', { name: 'Ajouter un tenant' })).toBeTruthy();
-    expect(document.querySelector('.login-hero')).toBeNull(); // no full-screen page
-    const name = screen.getByPlaceholderText('prenom.nom@domaine.12345') as HTMLInputElement;
+    expect(document.querySelector('.login-screen')).toBeNull(); // no full-screen page
+    const name = screen.getByPlaceholderText(t('login.username_placeholder')) as HTMLInputElement;
     expect(name.value).toBe('');
     await user.type(name, 'bob@globex');
     await user.click(screen.getByRole('button', { name: /Se connecter/ }));

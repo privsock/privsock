@@ -194,12 +194,35 @@ func TestMySQLProxy(t *testing.T) {
 	if MySQLProxy("acme", "example.cloud") != "acme.mysql.example.cloud" || MySQLProxyPort != 3306 {
 		t.Fatal(MySQLProxy("acme", "example.cloud"))
 	}
-	got := MySQLCommand("mysql", "acme.mysql.example.cloud", "john#acme@db", "shop")
-	want := []string{"mysql", "--host=acme.mysql.example.cloud", "--port=3306", "--user=john#acme@db", "--enable-cleartext-plugin", "--ssl-mode=VERIFY_IDENTITY", "--database=shop"}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("command %q", got)
+}
+
+// The mysql command line for each TLS setting: verified (default), not
+// verified, and no TLS (development) without the clear text password.
+func TestMySQLCommand(t *testing.T) {
+	const tail = "--enable-cleartext-plugin"
+	for _, c := range []struct {
+		name string
+		opts MySQLOptions
+		want string
+	}{
+		{"default", MySQLOptions{Database: "shop"}, "mysql --host=h --port=3306 --user=john#acme@db " + tail + " --ssl-mode=VERIFY_IDENTITY --database=shop"},
+		{"verify-full", MySQLOptions{SSLMode: "verify-full"}, "mysql --host=h --port=3306 --user=john#acme@db " + tail + " --ssl-mode=VERIFY_IDENTITY"},
+		{"require", MySQLOptions{SSLMode: "require"}, "mysql --host=h --port=3306 --user=john#acme@db " + tail + " --ssl-mode=REQUIRED"},
+		{"disable", MySQLOptions{SSLMode: "disable", Port: 33306, Database: "db"}, "mysql --host=h --port=33306 --user=john#acme@db --database=db"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := strings.Join(MySQLCommand("mysql", "h", "john#acme@db", c.opts), " "); got != c.want {
+				t.Fatalf("command\n%s\nwant\n%s", got, c.want)
+			}
+		})
 	}
-	if got := MySQLCommand("mysql", "h", "u", ""); len(got) != 6 {
-		t.Fatalf("without database %q", got)
+}
+
+func TestOracleConnect(t *testing.T) {
+	if got, want := OracleConnect("tcps", "acme.oracle.example", OracleProxyPort, `al"ice#acme@db`, "S"), `"alice#acme@db"@tcps://acme.oracle.example:2484/S`; got != want {
+		t.Fatalf("%s, want %s", got, want)
+	}
+	if got, want := OracleConnect("tcp", "127.0.0.1", 1521, "shop", "FREEPDB1"), `"shop"@tcp://127.0.0.1:1521/FREEPDB1`; got != want {
+		t.Fatalf("%s, want %s", got, want)
 	}
 }

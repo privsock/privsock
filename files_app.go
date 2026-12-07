@@ -92,7 +92,11 @@ func (a *App) fsFor(tabID, side string) (files.FS, error) {
 }
 
 // SFTPOpen connects a file transfer tab to an SSH connection.
-func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
+// Stages (see SSHStart): credentials, gateway, session (native engine
+// only), done.
+func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
+	st := a.stages(tabID, connectionID)
+	defer func() { st.fail(err) }()
 	c, err := a.findConnection(connectionID)
 	if err != nil {
 		return SFTPInfo{}, err
@@ -105,11 +109,13 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 	if err != nil {
 		return SFTPInfo{}, err
 	}
-	key, err := client.MFACachingSSHKey()
+	st.stage(stageCredentials)
+	key, err := pamSecrets(client).MFACachingSSHKey()
 	if err != nil {
 		return SFTPInfo{}, i18n.Errorf("common.mfa_caching_ssh_key", err)
 	}
 	s := a.store.Settings()
+	st.stage(stageGateway)
 	sess, err := a.ssh.OpenSFTP(sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
@@ -117,6 +123,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 		Port:       launch.SSHGatewayPort,
 		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
 		PrivateKey: []byte(key),
+		OnStage:    st.sshStage,
 	})
 	if err != nil {
 		return SFTPInfo{}, err
@@ -134,6 +141,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (SFTPInfo, error) {
 	a.fx.tabs[tabID] = tab
 	a.fx.mu.Unlock()
 	go a.runTransfers(tab)
+	st.stage(stageDone)
 	return SFTPInfo{LocalHome: localHome, RemoteHome: remoteHome}, nil
 }
 
@@ -391,7 +399,10 @@ func (a *App) RDPDropFiles(paths []string) (DropResult, error) {
 	// copy has not been made yet.
 	reserved := reservedFS{taken: map[string]bool{}}
 	for _, p := range paths {
-		dst := files.UniqueName(reserved, dir, filepath.Base(p))
+		dst, err := files.UniqueName(reserved, dir, filepath.Base(p))
+		if err != nil {
+			return DropResult{}, err
+		}
 		reserved.taken[dst] = true
 		pairs = append(pairs, files.Pair{Src: p, Dst: dst})
 	}

@@ -7,11 +7,13 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // Connection stages, to explain a connection that fails or hangs: through the
@@ -19,13 +21,27 @@ import (
 // and connects to the target database (which can take a while, or never end
 // when the target is unreachable from the proxy).
 
-// Trace receives the diagnostic lines of the connections (nil = none). Set by
-// the application when diagnostics are enabled.
-var Trace func(format string, args ...any)
+// trace receives the diagnostic lines of the connections (nil = none): set
+// by the application when diagnostics are enabled, read by the connection
+// goroutines (hence atomic).
+var trace atomic.Pointer[func(format string, args ...any)]
+
+// SetTrace installs the receiver of the diagnostic lines of the connections
+// (nil = none).
+func SetTrace(f func(format string, args ...any)) {
+	if f == nil {
+		trace.Store(nil)
+		return
+	}
+	trace.Store(&f)
+}
+
+// Tracing reports whether a trace receiver is installed.
+func Tracing() bool { return trace.Load() != nil }
 
 func tracef(format string, args ...any) {
-	if t := Trace; t != nil {
-		t(format, args...)
+	if t := trace.Load(); t != nil {
+		(*t)(format, args...)
 	}
 }
 
@@ -38,7 +54,8 @@ type stageTracker struct {
 	sent     int
 	received int
 	host     string
-	refused  error // error message of the proxy: the other addresses are not tried
+	refused  error              // error message of the proxy: the other addresses are not tried
+	onStage  func(stage string) // progress reported to the application (nil = none)
 }
 
 func (s *stageTracker) mark(d *time.Duration, what string) {
@@ -73,6 +90,10 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 	}
 	cfg.AfterNetConnect = func(_ context.Context, _ *pgconn.Config, c net.Conn) (net.Conn, error) {
 		s.mark(&s.tls, "tls established")
+		if s.onStage != nil {
+			// The proxy is reached: it now authenticates and connects to the target.
+			s.onStage(sqldb.StageSession)
+		}
 		return &countingConn{Conn: c, s: s}, nil
 	}
 	validate := cfg.ValidateConnect
@@ -178,7 +199,7 @@ func (c *countingConn) decode(b []byte, at time.Duration) {
 }
 
 func (c *countingConn) Write(p []byte) (int, error) {
-	if len(p) > 0 && Trace != nil {
+	if len(p) > 0 && Tracing() {
 		c.s.mu.Lock()
 		authenticated := c.s.auth != 0
 		at := time.Since(c.s.start)

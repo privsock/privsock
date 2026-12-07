@@ -2,7 +2,7 @@
 // schemas, objects, columns…, roles) or of a MySQL / MariaDB server
 // (databases, objects…, accounts: no schema level), with IntelliJ-like
 // context menus and administration actions (form → SQL preview → execution).
-import { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -11,11 +11,8 @@ import {
   ChevronsDownUp,
   CircleCheck,
   Columns3,
-  Copy,
   Database as DatabaseIcon,
-  Eraser,
   Eye,
-  FileCode,
   Folder,
   Hash,
   Key,
@@ -24,34 +21,28 @@ import {
   Link2,
   ListOrdered,
   Loader2,
-  MessageSquare,
-  Pencil,
-  Plus,
-  RefreshCw,
   Rows3,
   Search,
   Server,
   Settings2,
   Shapes,
   SquareFunction,
-  SquareTerminal,
   Table2,
   TableProperties,
-  Terminal,
-  Trash2,
   User,
-  UserCog,
   Users,
   X,
   Zap,
 } from 'lucide-react';
-import { api, errorMessage } from '../api';
+import { errorMessage } from '../api';
 import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import { useAsk } from '../components/Ask';
 import { t } from '../i18n';
 import { Database, dbapi, Operation, RelationKind, roleKey, ServerInfo, TableDetails } from './dbapi';
-import { cliName, Dialect, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
+import { Dialect, dialectOf, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
 import { AdminDialog, AdminRequest } from './AdminDialogs';
+import { dropRequest, ExplorerActions, menuFor, renameRequest } from './explorer-menu';
+import { useExplorerKeys } from './useExplorerKeys';
 import {
   childId,
   constraintKindLabel,
@@ -65,7 +56,6 @@ import {
   groupLabel,
   hasData,
   hasDetails,
-  isTableKind,
   list,
   loadable,
   relationKindLabel,
@@ -128,8 +118,8 @@ const serverNode = (server: ServerInfo | null): TreeNode => ({
   parent: null,
   kind: 'server',
   label:
-    server?.dialect === 'mysql'
-      ? `${serverLabel('mysql', server.version)} ${server.version}`
+    server && server.dialect !== 'postgres'
+      ? `${serverLabel(server.dialect, server.version)} ${server.version}`
       : server
         ? t('db.postgresql', { version: server.version })
         : 'PostgreSQL',
@@ -138,8 +128,10 @@ const serverNode = (server: ServerInfo | null): TreeNode => ({
 
 export default function Explorer(p: ExplorerProps) {
   const { tabId, server } = p;
-  const dialect: Dialect = server?.dialect === 'mysql' ? 'mysql' : 'postgres';
+  const dialect: Dialect = dialectOf(server?.dialect);
   const my = dialect === 'mysql';
+  /** Oracle: one database (the service), schemas = users, no database / schema DDL. */
+  const ora = dialect === 'oracle';
   const quoteIdent = (name: string) => quoteIdentFor(dialect, name);
   const qualified = (schema: string, name: string) => qualifiedFor(dialect, schema, name);
   /** Node holding the objects of a schema (MySQL: the database itself). */
@@ -230,7 +222,7 @@ export default function Explorer(p: ExplorerProps) {
       switch (n.kind) {
         case 'server': {
           const dbs: TreeNode = { id: DATABASES_ID, parent: n.id, kind: 'databases', label: t('common.databases') };
-          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: my ? t('db.accounts') : t('db.roles') };
+          const roles: TreeNode = { id: ROLES_ID, parent: n.id, kind: 'roles', label: my ? t('db.accounts') : ora ? t('db.users_and_roles') : t('db.roles') };
           return { nodes: [dbs, roles], children: { [n.id]: [DATABASES_ID, ROLES_ID] } };
         }
         case 'databases': {
@@ -361,7 +353,7 @@ export default function Explorer(p: ExplorerProps) {
             label: roleKey(r),
             hint: [
               r.superuser ? t('db.superuser') : '',
-              my ? (r.isRole ? t('db.mysql_role') : r.login ? '' : t('db.locked')) : r.login ? '' : t('db.group'),
+              my || ora ? (r.isRole ? t('db.mysql_role') : r.login ? '' : t('db.locked')) : r.login ? '' : t('db.group'),
             ]
               .filter(Boolean)
               .join(' · '),
@@ -565,6 +557,8 @@ export default function Explorer(p: ExplorerProps) {
   const serverDb = (exclude?: string) => {
     // MySQL: server-level statements need no database.
     if (my) return server?.defaultDatabase && server.defaultDatabase !== exclude ? server.defaultDatabase : '';
+    // Oracle: the only database, the service.
+    if (ora) return server?.defaultDatabase || '';
     const def = server?.defaultDatabase || 'postgres';
     if (def !== exclude) return def;
     const other = (treeRef.current.children[DATABASES_ID] || []).map((id) => treeRef.current.nodes[id]).find((n) => n?.kind === 'database' && n.db !== exclude);
@@ -598,6 +592,10 @@ export default function Explorer(p: ExplorerProps) {
   };
 
   const selectSql = (schema: string, table: string) => `SELECT *\nFROM ${qualified(schema, table)};`;
+  const sequenceSql = (schema: string, name: string, qn: string) =>
+    ora
+      ? `SELECT last_number, increment_by, cache_size\nFROM all_sequences\nWHERE sequence_owner = '${schema.replace(/'/g, "''")}' AND sequence_name = '${name.replace(/'/g, "''")}';`
+      : `SELECT last_value, is_called\nFROM ${qn};`;
 
   /** Double-click / Enter. */
   const defaultAction = (n: TreeNode) => {
@@ -623,319 +621,23 @@ export default function Explorer(p: ExplorerProps) {
     }
   };
 
-  const dropRequest = (n: TreeNode): (() => void) | null => {
-    switch (n.kind) {
-      case 'database':
-        return () =>
-          admin(
-            { kind: 'drop', db: serverDb(n.db), op: { kind: 'drop_database', name: n.db }, title: t('db.drop_database'), message: t('db.database_and_all_data', { name: n.db }), force: !my },
-            DATABASES_ID,
-          );
-      case 'schema':
-        return () =>
-          admin(
-            { kind: 'drop', db: n.db, op: { kind: 'drop_schema', database: n.db, name: n.schema }, title: t('db.drop_schema'), message: t('db.schema_will_dropped', { name: n.schema }), cascade: true },
-            schemasId(n.db),
-          );
-      case 'relation': {
-        const kinds: Record<RelationKind, Operation['kind']> = {
-          table: 'drop_table',
-          partitioned: 'drop_table',
-          foreign: 'drop_table',
-          view: 'drop_view',
-          matview: 'drop_matview',
-          sequence: 'drop_sequence',
-        };
-        return () =>
-          admin(
-            {
-              kind: 'drop',
-              db: n.db,
-              op: { kind: kinds[n.data.kind], database: n.db, schema: n.schema, name: n.data.name },
-              title: dropTitle(n.data.kind),
-              message: t('db.will_permanently_deleted', { name: qualified(n.schema, n.data.name) }),
-              cascade: !my,
-            },
-            n.parent || ROOT_ID,
-          );
-      }
-      case 'routine':
-        return () =>
-          admin(
-            {
-              kind: 'drop',
-              db: n.db,
-              op: { kind: 'drop_function', database: n.db, schema: n.schema, name: routineSignature(n.data), target: n.data.kind },
-              title: t('db.drop_function'),
-              message: t('db.function_will_dropped', { name: routineSignature(n.data) }),
-              cascade: !my,
-            },
-            objectsNodeId(n.db, n.schema),
-          );
-      case 'column':
-        return () =>
-          admin(
-            {
-              kind: 'drop',
-              db: n.db,
-              op: { kind: 'drop_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name },
-              title: t('db.drop_column'),
-              message: t('db.column_and_data_will', { column: n.data.name, table: n.table }),
-              cascade: !my,
-            },
-            n.id,
-          );
-      case 'index':
-        return () =>
-          admin(
-            { kind: 'drop', db: n.db, op: { kind: 'drop_index', database: n.db, schema: n.schema, table: n.table, name: n.data.name }, title: t('db.drop_index'), message: t('db.index_will_dropped', { name: n.data.name }), cascade: !my },
-            n.id,
-          );
-      case 'role':
-        return () =>
-          admin(
-            { kind: 'drop', db: serverDb(), op: { kind: 'drop_role', name: roleKey(n.data) }, title: t('db.drop_role'), message: t('db.role_will_dropped_must', { name: roleKey(n.data) }) },
-            ROLES_ID,
-          );
-      default:
-        return null;
-    }
-  };
-
-  const renameRequest = (n: TreeNode): (() => void) | null => {
-    switch (n.kind) {
-      case 'database':
-        if (my) return null; // no RENAME DATABASE in MySQL
-        return () => renameFlow(t('db.rename_database'), n.db, (newName) => ({ db: serverDb(n.db), op: { kind: 'rename_database', name: n.db, newName } }), DATABASES_ID);
-      case 'schema':
-        return () => renameFlow(t('db.rename_schema'), n.schema, (newName) => ({ db: n.db, op: { kind: 'rename_schema', database: n.db, name: n.schema, newName } }), schemasId(n.db));
-      case 'relation':
-        return isTableKind(n.data.kind)
-          ? () => renameFlow(t('db.rename_table'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_table', database: n.db, schema: n.schema, name: n.data.name, newName } }), n.parent || ROOT_ID)
-          : null;
-      case 'column':
-        return () =>
-          renameFlow(t('db.rename_column'), n.data.name, (newName) => ({ db: n.db, op: { kind: 'rename_column', database: n.db, schema: n.schema, name: n.table, column: n.data.name, newName } }), n.id);
-      case 'role':
-        return () => renameFlow(t('db.rename_role'), roleKey(n.data), (newName) => ({ db: serverDb(), op: { kind: 'rename_role', name: roleKey(n.data), newName } }), ROLES_ID);
-      default:
-        return null;
-    }
-  };
-
-  const sep: MenuItem = { separator: true, label: '' };
-  const I = 15;
-
-  const menuFor = (n: TreeNode): MenuItem[] => {
-    const refresh: MenuItem = { label: t('common.refresh'), icon: <RefreshCw size={I} />, shortcut: 'F5', onClick: () => refreshNode(n.id) };
-    const ddl: MenuItem = { label: t('db.ddl'), icon: <FileCode size={I} />, onClick: () => openDdl(n) };
-    const drop = dropRequest(n);
-    const dropItem: MenuItem[] = drop ? [{ label: t('common.delete_2'), icon: <Trash2 size={I} />, danger: true, shortcut: '⌦', onClick: drop }] : [];
-    const rename = renameRequest(n);
-    const renameItem: MenuItem[] = rename ? [{ label: t('common.rename'), icon: <Pencil size={I} />, shortcut: 'F2', onClick: rename }] : [];
-    switch (n.kind) {
-      case 'server':
-        return [
-          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, onClick: () => p.onOpenConsole(serverDb()) },
-          { label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) },
-          { label: my ? t('db.new_account') : t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
-          sep,
-          refresh,
-        ];
-      case 'databases':
-        return [{ label: t('db.new_database_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_database', db: serverDb() }, DATABASES_ID) }, sep, refresh];
-      case 'database':
-        if (my)
-          return [
-            { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
-            { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
-            sep,
-            { label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.db }, n.id) },
-            ddl,
-            sep,
-            ...dropItem,
-            sep,
-            refresh,
-          ];
-        return [
-          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
-          { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
-          sep,
-          { label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, schemasId(n.db)) },
-          ...renameItem,
-          {
-            label: t('db.change_owner_2'),
-            icon: <UserCog size={I} />,
-            onClick: () =>
-              admin({ kind: 'owner', db: serverDb(), op: { kind: 'alter_database_owner', name: n.db }, current: n.data.owner, objectLabel: t('db.database', { name: n.db }) }, DATABASES_ID),
-          },
-          {
-            label: t('db.comment_2'),
-            icon: <MessageSquare size={I} />,
-            onClick: () =>
-              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'database', database: n.db, name: n.db }, current: n.data.comment, objectLabel: t('db.database', { name: n.db }) }, DATABASES_ID),
-          },
-          ddl,
-          sep,
-          ...dropItem,
-          sep,
-          refresh,
-        ];
-      case 'schemas':
-        return [{ label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, n.id) }, sep, refresh];
-      case 'schema':
-        return [
-          { label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) },
-          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db, `SET search_path TO ${quoteIdent(n.schema)};\n\n`) },
-          sep,
-          ...renameItem,
-          {
-            label: t('db.comment_2'),
-            icon: <MessageSquare size={I} />,
-            onClick: () =>
-              admin({ kind: 'comment', db: n.db, op: { kind: 'comment', target: 'schema', database: n.db, schema: n.schema, name: n.schema }, current: n.data.comment, objectLabel: t('db.schema', { name: n.schema }) }, schemasId(n.db)),
-          },
-          ddl,
-          sep,
-          ...dropItem,
-          sep,
-          refresh,
-        ];
-      case 'group': {
-        const items: MenuItem[] = [];
-        if (n.group === 'tables') items.push({ label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.schema }, n.id) });
-        if (n.table && n.group === 'columns' && n.relKind && isTableKind(n.relKind))
-          items.push({ label: t('db.add_column_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.table! }, n.id) });
-        if (n.table && n.group === 'indexes') {
-          const rel = relationNodeOf(n);
-          if (rel) items.push({ label: t('db.create_index'), icon: <Plus size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.table!, columns: await columnsOf(rel) }, n.id) });
-        }
-        if (items.length) items.push(sep);
-        items.push(refresh);
-        return items;
-      }
-      case 'relation': {
-        const k = n.data.kind;
-        const qn = qualified(n.schema, n.data.name);
-        const items: MenuItem[] = [];
-        if (hasData(k)) items.push({ label: t('db.open_data'), icon: <Table2 size={I} />, shortcut: 'F4', onClick: () => p.onOpenData(n.db, n.schema, n.data.name, k) });
-        if (hasDetails(k)) items.push({ label: t('db.properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.data.name) });
-        items.push(
-          {
-            label: hasData(k) ? t('db.new_console_with_select') : t('db.new_console'),
-            icon: <SquareTerminal size={I} />,
-            shortcut: '⌘↵',
-            onClick: () => p.onOpenConsole(n.db, k === 'sequence' ? `SELECT last_value, is_called\nFROM ${qn};` : selectSql(n.schema, n.data.name)),
-          },
-          { label: t('db.copy_qualified_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(qn) },
-          ddl,
-          sep,
-        );
-        if (isTableKind(k)) {
-          items.push(...renameItem);
-          items.push(
-            { label: t('db.add_column_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'add_column', db: n.db, schema: n.schema, table: n.data.name }, n.id) },
-            { label: t('db.create_index'), icon: <Hash size={I} />, onClick: async () => admin({ kind: 'create_index', db: n.db, schema: n.schema, table: n.data.name, columns: await columnsOf(n) }, n.id) },
-            {
-              label: t('db.comment_2'),
-              icon: <MessageSquare size={I} />,
-              onClick: () =>
-                admin(
-                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'table', database: n.db, schema: n.schema, name: n.data.name }, current: n.data.comment, objectLabel: t('db.table_2', { name: qn }) },
-                  n.parent || ROOT_ID,
-                ),
-            },
-            sep,
-            {
-              label: t('db.truncate_truncate'),
-              icon: <Eraser size={I} />,
-              danger: true,
-              onClick: () =>
-                admin(
-                  {
-                    kind: 'drop',
-                    db: n.db,
-                    op: { kind: 'truncate_table', database: n.db, schema: n.schema, name: n.data.name },
-                    title: t('db.truncate_table'),
-                    message: t('db.all_rows_will_permanently', { name: qn }),
-                    cascade: !my,
-                    confirmLabel: t('db.truncate'),
-                  },
-                  n.parent || ROOT_ID,
-                ),
-            },
-          );
-        }
-        if (k === 'matview')
-          items.push({
-            label: t('db.refresh_materialized_view_2'),
-            icon: <RefreshCw size={I} />,
-            onClick: () => admin({ kind: 'preview', db: n.db, op: { kind: 'refresh_matview', database: n.db, schema: n.schema, name: n.data.name }, title: t('db.refresh_materialized_view') }, n.parent || ROOT_ID),
-          });
-        items.push(...dropItem);
-        if (hasDetails(k)) items.push(sep, refresh);
-        return items;
-      }
-      case 'column': {
-        const editable = isTableKind(n.relKind);
-        const items: MenuItem[] = [
-          { label: t('db.copy_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(quoteIdent(n.data.name)) },
-          { label: t('db.table_properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
-        ];
-        if (editable)
-          items.push(
-            sep,
-            ...renameItem,
-            { label: t('db.modify_type_null_default'), icon: <Pencil size={I} />, onClick: () => admin({ kind: 'alter_column', db: n.db, schema: n.schema, table: n.table, column: n.data }, n.id) },
-            {
-              label: t('db.comment_2'),
-              icon: <MessageSquare size={I} />,
-              onClick: () =>
-                admin(
-                  { kind: 'comment', db: n.db, op: { kind: 'comment', target: 'column', database: n.db, schema: n.schema, name: n.table, column: n.data.name }, current: n.data.comment, objectLabel: t('db.column_2', { name: n.data.name }) },
-                  n.id,
-                ),
-            },
-            sep,
-            ...dropItem,
-          );
-        items.push(sep, refresh);
-        return items;
-      }
-      case 'index':
-        return [ddl, { label: t('db.copy_name'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.name) }, sep, ...dropItem, sep, refresh];
-      case 'constraint':
-      case 'trigger':
-        return [
-          { label: t('db.copy_definition'), icon: <Copy size={I} />, onClick: () => api.copy(n.data.definition) },
-          { label: t('db.table_properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
-          sep,
-          refresh,
-        ];
-      case 'routine':
-        return [
-          ddl,
-          { label: t('db.copy_signature'), icon: <Copy size={I} />, onClick: () => api.copy(my ? qualified(n.schema, n.data.name) : `${quoteIdent(n.schema)}.${routineSignature(n.data)}`) },
-          sep,
-          ...dropItem,
-          sep,
-          refresh,
-        ];
-      case 'type':
-        return [{ label: t('db.copy_name'), icon: <Copy size={I} />, onClick: () => api.copy(qualified(n.schema, n.name)) }, sep, refresh];
-      case 'roles':
-        return [{ label: my ? t('db.new_account') : t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
-      case 'role':
-        return [
-          { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(roleKey(n.data)) },
-          ...renameItem,
-          ddl,
-          sep,
-          ...dropItem,
-          sep,
-          refresh,
-        ];
-    }
+  const actions: ExplorerActions = {
+    dialect,
+    my,
+    ora,
+    quoteIdent,
+    qualified,
+    objectsNodeId,
+    serverDb,
+    admin,
+    renameFlow,
+    refreshNode,
+    openDdl,
+    relationNodeOf,
+    columnsOf,
+    selectSql,
+    sequenceSql,
+    props: p,
   };
 
   const openMenu = (e: ReactMouseEvent | { clientX: number; clientY: number }, id: string) => {
@@ -946,98 +648,33 @@ export default function Explorer(p: ExplorerProps) {
     select(id);
     const n = treeRef.current.nodes[id];
     if (!n) return;
-    const items = menuFor(n).filter((x, i, a) => !(x.separator && (i === 0 || a[i - 1].separator || i === a.length - 1)));
+    const items = menuFor(actions, n).filter((x, i, a) => !(x.separator && (i === 0 || a[i - 1].separator || i === a.length - 1)));
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
   // ------------------------------------------------------------ keyboard
 
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.target !== e.currentTarget && !(e.target as HTMLElement).closest?.('.db-row')) return;
-    const idx = nodeRows.findIndex((r) => r.id === selected);
-    const n = selected ? tree.nodes[selected] : undefined;
-    const mod = e.metaKey || e.ctrlKey;
-    const go = (i: number) => {
-      const r = nodeRows[Math.max(0, Math.min(nodeRows.length - 1, i))];
-      if (r) select(r.id);
-    };
-    switch (e.key) {
-      case 'ArrowDown':
-        go(idx < 0 ? 0 : idx + 1);
-        break;
-      case 'ArrowUp':
-        go(idx < 0 ? 0 : idx - 1);
-        break;
-      case 'Home':
-        go(0);
-        break;
-      case 'End':
-        go(nodeRows.length - 1);
-        break;
-      case 'PageDown':
-        go(idx + 15);
-        break;
-      case 'PageUp':
-        go(idx - 15);
-        break;
-      case 'ArrowRight':
-        if (!n || n.leaf) break;
-        if (!expanded.has(n.id)) toggle(n.id, true);
-        else if (nodeRows[idx + 1] && nodeRows[idx + 1].depth > nodeRows[idx].depth) go(idx + 1);
-        break;
-      case 'ArrowLeft':
-        if (!n) break;
-        if (!n.leaf && expanded.has(n.id)) toggle(n.id, false);
-        else if (n.parent) select(n.parent);
-        break;
-      case 'Enter':
-        if (!n) break;
-        if (mod) {
-          if (n.kind === 'relation' && hasData(n.data.kind)) p.onOpenConsole(n.db, selectSql(n.schema, n.data.name));
-          else p.onOpenConsole('db' in n ? n.db : serverDb());
-        } else defaultAction(n);
-        break;
-      case 'F4':
-        if (!n) break;
-        if (n.kind === 'relation' && hasData(n.data.kind)) p.onOpenData(n.db, n.schema, n.data.name, n.data.kind);
-        else openDdl(n);
-        break;
-      case 'F5':
-        if (e.shiftKey || !n) refreshAll();
-        else refreshNode(n.id);
-        break;
-      case 'F2':
-        if (n) renameRequest(n)?.();
-        break;
-      case 'Delete':
-      case 'Backspace':
-        if (n && (e.key === 'Delete' || mod)) dropRequest(n)?.();
-        break;
-      case 'ContextMenu':
-      case 'F10':
-        if (!n || (e.key === 'F10' && !e.shiftKey)) return;
-        {
-          const el = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(n.id)}"]`);
-          const r = el?.getBoundingClientRect();
-          if (r) openMenu({ clientX: r.left + 40, clientY: r.bottom }, n.id);
-        }
-        break;
-      case 'c':
-      case 'C':
-        if (!mod || !n) return;
-        api.copy(n.kind === 'relation' ? qualified(n.schema, n.data.name) : n.kind === 'type' ? qualified(n.schema, n.name) : n.label);
-        break;
-      case 'f':
-        if (!mod) return;
-        filterRef.current?.focus();
-        filterRef.current?.select();
-        break;
-      default:
-        return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-  };
+  const onKeyDown = useExplorerKeys({
+    rows: nodeRows,
+    selected,
+    nodes: tree.nodes,
+    expanded,
+    listRef,
+    filterRef,
+    select,
+    toggle,
+    defaultAction,
+    openDdl,
+    openMenu,
+    refreshAll,
+    refreshNode,
+    rename: (n) => renameRequest(actions, n),
+    drop: (n) => dropRequest(actions, n),
+    qualified,
+    serverDb: () => serverDb(),
+    selectSql,
+    props: p,
+  });
 
   // ------------------------------------------------------------ render
 
@@ -1088,7 +725,7 @@ export default function Explorer(p: ExplorerProps) {
             spellCheck={false}
           />
           {filter && (
-            <button className="icon-btn small" onClick={() => setFilter('')} title={t('db.clear')}>
+            <button className="icon-btn small" onClick={() => setFilter('')} title={t('db.clear')} aria-label={t('db.clear')}>
               <X size={12} />
             </button>
           )}
@@ -1105,8 +742,8 @@ export default function Explorer(p: ExplorerProps) {
               x: r.left,
               y: r.bottom + 4,
               items: [
-                { label: t('db.show_system_schemas'), icon: showSystemSchemas ? <Check size={I} /> : null, onClick: () => setShowSystemSchemas((v) => !v) },
-                { label: t('db.show_system_roles'), icon: showSystemRoles ? <Check size={I} /> : null, onClick: () => setShowSystemRoles((v) => !v) },
+                { label: t('db.show_system_schemas'), icon: showSystemSchemas ? <Check size={15} /> : null, onClick: () => setShowSystemSchemas((v) => !v) },
+                { label: t('db.show_system_roles'), icon: showSystemRoles ? <Check size={15} /> : null, onClick: () => setShowSystemRoles((v) => !v) },
               ],
             });
           }}
@@ -1141,6 +778,8 @@ export default function Explorer(p: ExplorerProps) {
                 key={n.id}
                 data-row={n.id}
                 role="treeitem"
+                aria-level={r.depth + 1}
+                aria-selected={selected === n.id}
                 aria-expanded={n.leaf ? undefined : open}
                 className={`db-row ${selected === n.id ? 'selected' : ''}`}
                 style={{ paddingLeft: 4 + r.depth * 14 }}
@@ -1184,21 +823,6 @@ export default function Explorer(p: ExplorerProps) {
       )}
     </div>
   );
-}
-
-function dropTitle(k: RelationKind): string {
-  switch (k) {
-    case 'view':
-      return t('db.drop_view');
-    case 'matview':
-      return t('db.drop_materialized_view');
-    case 'sequence':
-      return t('db.drop_sequence');
-    case 'foreign':
-      return t('db.drop_foreign_table');
-    default:
-      return t('db.drop_table');
-  }
 }
 
 // ---------------------------------------------------------------- icons

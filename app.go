@@ -21,6 +21,7 @@ import (
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
 	"privsock/internal/mysql"
+	"privsock/internal/oracle"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
@@ -29,6 +30,18 @@ import (
 )
 
 var vaultedAccountIDPattern = regexp.MustCompile(`^[0-9]+_[0-9]+$`)
+
+// Protocols of the connections (Connection.Protocol, store.Entry.Protocol).
+const (
+	protoRDP      = "rdp"
+	protoSSH      = "ssh"
+	protoPostgres = "postgres"
+	protoMySQL    = "mysql"
+	protoOracle   = "oracle"
+)
+
+// isDBProtocol tells whether a protocol opens in a database tab.
+func isDBProtocol(p string) bool { return p == protoPostgres || p == protoMySQL || p == protoOracle }
 
 // App is the API exposed to the frontend.
 type App struct {
@@ -40,6 +53,7 @@ type App struct {
 	fx      fileTabs // SFTP tabs and their transfers
 	pg      *pg.Manager
 	my      *mysql.Manager
+	ora     *oracle.Manager
 	dbs     dbTabs // engine of each database tab
 
 	benchURL string
@@ -49,6 +63,8 @@ type App struct {
 
 	viewersMu sync.Mutex
 	viewers   map[string]ViewerInfo // detached RDP windows by session
+
+	rdpConns sync.Map // embedded RDP session ID → connection ID, while it connects (stages)
 
 	ui      shell           // nil until the interface is up, and in tests
 	stopCtx context.Context // canceled at shutdown
@@ -63,7 +79,21 @@ type App struct {
 type tenant struct {
 	key    string // subdomain of the tenant (unique), or the username without one
 	client *pam.Client
+	claims *pam.Claims // tenant details of the session, read at sign-in (nil if unreadable)
 	assets []pam.Asset // portal machines; nil until fetched
+}
+
+// newTenant describes a signed-in client. Claims may refresh the token
+// through the network: never call it with a.mu held.
+func newTenant(client *pam.Client) *tenant {
+	t := &tenant{key: client.Username(), client: client}
+	if c, err := client.Claims(); err == nil {
+		t.claims = c
+		if c.Subdomain != "" {
+			t.key = c.Subdomain
+		}
+	}
+	return t
 }
 
 // Connection is the merged view of a PAM asset or a local entry.
@@ -72,6 +102,7 @@ type Connection struct {
 	Source       string `json:"source"`  // "pam" or "local"
 	Tenant       string `json:"tenant"`  // PAM tenant (subdomain): the portal's, or the one chosen for a local entry
 	AssetID      string `json:"assetId"` // portal asset ID (the vaulted account ID for vaulted accounts)
+	Service      string `json:"service"` // Oracle: service name of a local entry
 	Name         string `json:"name"`
 	Protocol     string `json:"protocol"`
 	Address      string `json:"address"`
@@ -87,6 +118,16 @@ type Connection struct {
 	Description  string `json:"description"`
 	Favorite     bool   `json:"favorite"`
 	LastUsed     string `json:"lastUsed"`
+	// Access workflow of a portal asset.
+	RequireReason  bool   `json:"requireReason"`  // a justification is required (PSM)
+	ApprovalStatus string `json:"approvalStatus"` // dual control status ("Not_Required"…)
+	// Ticketing systems a ticket ID can be given for (access requests, PSM).
+	TicketingSystems []string `json:"ticketingSystems"`
+
+	// Where NetworkName comes from: "portal" (the asset's, or the local entry's
+	// own field), "override" (chosen on this computer), "default" (tenant
+	// default), "" (no network). See withNetwork.
+	NetworkSource string `json:"networkSource"`
 }
 
 // TenantInfo describes a signed-in PAM tenant.
@@ -120,7 +161,7 @@ type AppState struct {
 
 // ConnectResult tells the UI what happened / what to do next.
 type ConnectResult struct {
-	Action    string `json:"action"` // "rdp", "rdp-embedded", "ssh-external", "ssh-embedded"
+	Action    string `json:"action"` // "rdp", "rdp-embedded", "ssh-external", "ssh-embedded", "db", "psm-html5"
 	URL       string `json:"url"`    // rdp-embedded: viewer stream
 	SessionID string `json:"sessionId"`
 	Name      string `json:"name"`
@@ -145,12 +186,16 @@ func NewApp(st *store.Store, dataDir string) *App {
 		func(info launch.ExitInfo) { a.emit("rdp:exit", info) },
 	)
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
-	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) { a.emit("rdp:state", e) })
+	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) {
+		a.emit("rdp:state", e)
+		a.rdpStage(e)
+	})
 	a.applyDiagnostics(st.Settings())
 	a.viewers = map[string]ViewerInfo{}
 	a.stopCtx, a.stop = context.WithCancel(context.Background())
 	a.pg = pg.NewManager()
 	a.my = mysql.NewManager()
+	a.ora = oracle.NewManager()
 	a.dbs.tabs = map[string]dbEngine{}
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
@@ -168,7 +213,7 @@ func (a *App) start(ui shell) {
 		fmt.Sscanf(bench, "%dx%d", &w, &h)
 		// ",tiles": updates as 64×64 bitmaps (legacy path, no graphics pipeline).
 		tiles := strings.HasSuffix(bench, ",tiles")
-		if _, err := a.rdp.StartSynthetic("bench", w, h, tiles, func(r string) { fmt.Println("BENCH serveur:", r) }); err == nil {
+		if _, err := a.rdp.StartSynthetic("bench", w, h, tiles, func(r string) { fmt.Println("BENCH server:", r) }); err == nil {
 			a.benchURL, _ = a.rdp.URL("bench")
 		}
 	}
@@ -209,7 +254,9 @@ func (a *App) checkToken(last string) string {
 	return last
 }
 
-// tenantInfos describes the signed-in tenants.
+// tenantInfos describes the signed-in tenants. It makes no network call
+// (the claims are those read at sign-in; the expiry is the current token's):
+// it runs every tokenWatchInterval and on each GetState.
 func (a *App) tenantInfos() []TenantInfo {
 	a.mu.Lock()
 	list := append([]*tenant(nil), a.tenants...)
@@ -217,8 +264,8 @@ func (a *App) tenantInfos() []TenantInfo {
 	infos := []TenantInfo{}
 	for _, t := range list {
 		info := TenantInfo{Key: t.key, Username: t.client.Username()}
-		if c, err := t.client.Claims(); err == nil {
-			info.Subdomain, info.PlatformDomain = c.Subdomain, c.PlatformDomain
+		if t.claims != nil {
+			info.Subdomain, info.PlatformDomain = t.claims.Subdomain, t.claims.PlatformDomain
 		}
 		if exp := t.client.ExpiresAt(); !exp.IsZero() {
 			info.ExpiresAt = exp.Format(time.RFC3339)
@@ -251,16 +298,14 @@ func (c systemClipboard) SetText(text string) error {
 func (c systemClipboard) ChangeCount() (uint64, bool) { return clipboard.ChangeCount() }
 
 // BenchReport prints display statistics sent by the viewer (benchmark mode).
-func (a *App) BenchReport(report string) { fmt.Println("BENCH affichage:", report) }
+func (a *App) BenchReport(report string) { fmt.Println("BENCH display:", report) }
 
-// shutdown closes every session when the application quits.
+// shutdown closes every session when the application quits, external
+// FreeRDP clients included.
 func (a *App) shutdown() {
 	a.stop()
-	a.mu.Lock()
-	if a.flow != nil {
-		a.flow.Cancel()
-	}
-	a.mu.Unlock()
+	a.AuthCancel()
+	a.procs.KillAll()
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
@@ -323,12 +368,43 @@ func (a *App) tenantClient(key string) (*pam.Client, error) {
 // clientFor returns the client to open a connection with: its tenant's.
 func (a *App) clientFor(c Connection) (*pam.Client, error) { return a.tenantClient(c.Tenant) }
 
-// tenantKey identifies a tenant: its subdomain, or the username without one.
-func tenantKey(client *pam.Client) string {
-	if c, err := client.Claims(); err == nil && c.Subdomain != "" {
-		return c.Subdomain
+// session returns what opening a connection needs: its tenant's client and
+// the claims of the session (a fresh token: an expired session is reported
+// here).
+func (a *App) session(c Connection) (*pam.Client, *pam.Claims, error) {
+	client, err := a.clientFor(c)
+	if err != nil {
+		return nil, nil, err
 	}
-	return client.Username()
+	claims, err := client.Claims()
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, claims, nil
+}
+
+// resolveTarget finds a connection and its session (see session).
+func (a *App) resolveTarget(id string) (Connection, *pam.Client, *pam.Claims, error) {
+	c, err := a.findConnection(id)
+	if err != nil {
+		return Connection{}, nil, nil, err
+	}
+	client, claims, err := a.session(c)
+	if err != nil {
+		return Connection{}, nil, nil, err
+	}
+	return c, client, claims, nil
+}
+
+// sshEndpoint returns the PAM SSH gateway and the connection user of a target.
+func sshEndpoint(claims *pam.Claims, c Connection) (gateway, user string) {
+	return launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
+		launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
+}
+
+// dbUser is the user of a target on the PAM database proxies (PostgreSQL, MySQL).
+func dbUser(claims *pam.Claims, c Connection) string {
+	return launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName)
 }
 
 // pamConnectionID is the ID of a portal machine: the asset IDs of two
@@ -340,7 +416,8 @@ func assetConnection(t string, as pam.Asset) Connection {
 		ID: pamConnectionID(t, as.ID), AssetID: as.ID, Source: "pam", Tenant: t, Name: as.Name, Protocol: as.Protocol, Address: as.Address,
 		TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
 		AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
-		OsType: as.OsType, Favorite: as.Favorite,
+		OsType: as.OsType, Favorite: as.Favorite, RequireReason: as.RequireReason, ApprovalStatus: as.ApprovalStatus,
+		TicketingSystems: as.TicketingSystems,
 	}
 }
 
@@ -371,6 +448,9 @@ func (a *App) GetDefaultSettings() store.Settings { return store.DefaultSettings
 
 // SaveSettings persists the settings.
 func (a *App) SaveSettings(s store.Settings) error {
+	if err := checkDefaultNetworks(&s); err != nil {
+		return err
+	}
 	if err := a.store.SaveSettings(s); err != nil {
 		return err
 	}
@@ -434,8 +514,12 @@ func (a *App) BrowseFolder(title string) (string, error) {
 
 // ---------------------------------------------------------------- authentication
 
+// newFlow creates an authentication flow. Its sign-in is recorded only if
+// the flow is still the current one (not canceled, no other sign-in
+// started), and the flow is then dropped with the password it held.
 func (a *App) newFlow() *pam.Flow {
-	return pam.NewFlow(
+	var flow *pam.Flow
+	flow = pam.NewFlow(
 		func(step pam.Step) { a.emit("auth:step", step) },
 		func(url string) {
 			if a.ui != nil {
@@ -447,18 +531,30 @@ func (a *App) newFlow() *pam.Flow {
 			if err != nil {
 				return err
 			}
-			a.addTenant(client)
+			t := newTenant(client) // before locking: may use the network
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.flow != flow {
+				return i18n.Error("pam.authentication_canceled")
+			}
+			a.flow = nil
+			a.addTenantLocked(t)
 			return nil
 		},
 	)
+	return flow
 }
 
 // addTenant registers a signed-in tenant; signing in again to the same
 // tenant replaces its session.
 func (a *App) addTenant(client *pam.Client) {
-	t := &tenant{key: tenantKey(client), client: client}
+	t := newTenant(client)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.addTenantLocked(t)
+}
+
+func (a *App) addTenantLocked(t *tenant) {
 	for i, old := range a.tenants {
 		if old.key == t.key {
 			a.tenants[i] = t
@@ -482,11 +578,13 @@ func (a *App) AuthStart(username, password, tenantSubdomain, identityURL string)
 	})
 	flow := a.newFlow()
 	a.mu.Lock()
-	if a.flow != nil {
-		a.flow.Cancel()
-	}
+	old := a.flow
 	a.flow = flow
 	a.mu.Unlock()
+	// Canceled without a.mu: a flow delivering its sign-in needs it.
+	if old != nil {
+		old.Cancel()
+	}
 	return flow.Start(username, password, strings.TrimSpace(tenantSubdomain), strings.TrimSpace(identityURL))
 }
 
@@ -520,10 +618,12 @@ func (a *App) AuthAnswer(answer string) (pam.Step, error) {
 // AuthCancel aborts the authentication in progress.
 func (a *App) AuthCancel() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.flow != nil {
-		a.flow.Cancel()
-		a.flow = nil
+	flow := a.flow
+	a.flow = nil
+	a.mu.Unlock()
+	// Canceled without a.mu: a flow delivering its sign-in needs it.
+	if flow != nil {
+		flow.Cancel()
 	}
 }
 
@@ -622,7 +722,7 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 
 func entryToConnection(e store.Entry) Connection {
 	return Connection{
-		ID: e.ID, Source: "local", Tenant: e.Tenant, Name: e.Name, Protocol: e.Protocol, Address: e.Address, Port: e.Port,
+		ID: e.ID, Source: "local", Tenant: e.Tenant, Service: e.Service, Name: e.Name, Protocol: e.Protocol, Address: e.Address, Port: e.Port,
 		TargetUser: e.TargetUser, Domain: e.Domain, NetworkName: e.NetworkName, Folder: e.Folder,
 		Description: e.Description, AccessMethod: "local",
 	}
@@ -639,10 +739,20 @@ func (a *App) decorate(c Connection, legacyID string) Connection {
 	} else if t, ok := a.store.LastUsed(legacyID); ok {
 		c.LastUsed = t.Format(time.RFC3339)
 	}
-	return c
+	return a.withNetwork(c)
 }
 
+// findConnection returns a connection with its effective network (withNetwork).
 func (a *App) findConnection(id string) (Connection, error) {
+	c, err := a.findTarget(id)
+	if err != nil {
+		return c, err
+	}
+	return a.withNetwork(c), nil
+}
+
+// findTarget returns a connection as the portal or the local entry gives it.
+func (a *App) findTarget(id string) (Connection, error) {
 	if e, ok := a.store.Entry(id); ok {
 		return entryToConnection(e), nil
 	}
@@ -665,7 +775,7 @@ func (a *App) SaveEntry(e store.Entry) (store.Entry, error) {
 	if e.Address == "" {
 		return e, i18n.Error("app.address_required")
 	}
-	if e.Protocol != "rdp" && e.Protocol != "ssh" && e.Protocol != "postgres" && e.Protocol != "mysql" {
+	if e.Protocol != protoRDP && e.Protocol != protoSSH && !isDBProtocol(e.Protocol) {
 		return e, i18n.Error("app.invalid_protocol")
 	}
 	if e.Name == "" {
@@ -709,12 +819,11 @@ func targetWithPort(address string, port, defaultPort int) string {
 // FreeRDP window), an external terminal, or tells the UI to open an embedded
 // SSH tab (then SSHStart is called). width/height is the size available for
 // an embedded RDP tab in physical pixels, scale the display scaling in percent.
-func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error) {
-	c, err := a.findConnection(id)
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	client, err := a.clientFor(c)
+//
+// The stages of the RDP and external SSH paths are reported ("connect:stage",
+// for the connection: the tab of an embedded RDP session does not exist yet).
+func (a *App) Connect(id string, width, height, scale int) (res ConnectResult, err error) {
+	c, client, claims, err := a.resolveTarget(id)
 	if err != nil {
 		return ConnectResult{}, err
 	}
@@ -722,45 +831,64 @@ func (a *App) Connect(id string, width, height, scale int) (ConnectResult, error
 	s := a.store.Settings()
 
 	switch c.Protocol {
-	case "rdp":
-		embedded := rdpembed.Available() && s.RDPClient != "external" && width > 0 && height > 0
-		if !embedded {
-			width, height = 0, 0
-		}
-		sessionID, err := a.connectRDP(client, s, c, width, height, scale)
+	case protoRDP:
+		st := a.stages("", c.ID)
+		defer func() { st.fail(err) }()
+		width, height, scale = rdpEmbedding(s, width, height, scale)
+		sessionID, err := a.connectRDP(client, claims, s, c, width, height, scale, st)
 		if err != nil {
 			return ConnectResult{}, err
 		}
-		if embedded {
-			url, err := a.rdp.URL(sessionID)
-			if err != nil {
-				return ConnectResult{}, err
-			}
-			return ConnectResult{Action: "rdp-embedded", SessionID: sessionID, URL: url, Name: c.Name}, nil
-		}
-		return ConnectResult{Action: "rdp", SessionID: sessionID, Name: c.Name}, nil
-	case "ssh":
+		return a.rdpResult(c, sessionID, width > 0)
+	case protoSSH:
 		if s.SSHMode == "external" {
-			claims, err := client.Claims()
-			if err != nil {
-				return ConnectResult{}, err
-			}
-			key, err := client.MFACachingSSHKey()
+			st := a.stages("", c.ID)
+			defer func() { st.fail(err) }()
+			st.stage(stageCredentials)
+			key, err := pamSecrets(client).MFACachingSSHKey()
 			if err != nil {
 				return ConnectResult{}, i18n.Errorf("common.mfa_caching_ssh_key", err)
 			}
-			user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
-			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)); err != nil {
+			// The terminal connects to the gateway on its own.
+			st.stage(stageGateway)
+			gateway, user := sshEndpoint(claims, c)
+			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, gateway); err != nil {
 				return ConnectResult{}, err
 			}
+			st.stage(stageDone)
 			return ConnectResult{Action: "ssh-external", Name: c.Name}, nil
 		}
 		return ConnectResult{Action: "ssh-embedded", SessionID: newID("ssh-"), Name: c.Name}, nil
-	case "postgres", "mysql":
+	case protoPostgres, protoMySQL, protoOracle:
 		// The database tab connects itself (DBOpen).
 		return ConnectResult{Action: "db", SessionID: newID("db-"), Name: c.Name}, nil
 	}
 	return ConnectResult{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
+}
+
+// rdpEmbedding returns the size of an embedded RDP tab (0×0: the external
+// client) and the scale of the session.
+func rdpEmbedding(s store.Settings, width, height, scale int) (int, int, int) {
+	if !rdpembed.Available() || s.RDPClient == "external" || width <= 0 || height <= 0 {
+		width, height = 0, 0
+	}
+	if s.Resolution() == "logical" || scale < 100 {
+		scale = 100
+	}
+	return width, height, scale
+}
+
+// rdpResult tells the UI where an RDP session opened: in a tab (embedded),
+// or in an external client.
+func (a *App) rdpResult(c Connection, sessionID string, embedded bool) (ConnectResult, error) {
+	if !embedded {
+		return ConnectResult{Action: "rdp", SessionID: sessionID, Name: c.Name}, nil
+	}
+	url, err := a.rdp.URL(sessionID)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	return ConnectResult{Action: "rdp-embedded", SessionID: sessionID, URL: url, Name: c.Name}, nil
 }
 
 // rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
@@ -768,10 +896,7 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 	gateway := launch.Expand(s.RDPGatewayHost, map[string]string{
 		"subdomain": claims.Subdomain, "platformDomain": claims.PlatformDomain,
 	})
-	accountID := ""
-	if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.AssetID) {
-		accountID = c.AssetID
-	}
+	accountID := vaultedAccountID(c)
 	user := launch.RDPConnectionString(launch.RDPConnectionParams{
 		Identity:   claims.UniqueName,
 		Subdomain:  claims.Subdomain,
@@ -787,124 +912,271 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 	return gateway, user
 }
 
-func (a *App) connectRDP(client *pam.Client, s store.Settings, c Connection, embedWidth, embedHeight, scale int) (string, error) {
+// connectRDP opens an RDP session through the PAM gateway, with the MFA
+// caching password or the .rdp file generated by the platform (setting).
+// embedWidth/embedHeight come from rdpEmbedding.
+func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Settings, c Connection, embedWidth, embedHeight, scale int, st *stageReporter) (string, error) {
 	sessionID := newID("rdp-")
-	embedded := embedWidth > 0 && embedHeight > 0
-	if s.Resolution() == "logical" || scale < 100 {
-		scale = 100
-	}
+	st.stage(stageCredentials)
 	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
-	var cleanup func()
 	if s.RDPDropFolder {
 		// Redirected as \\tsclient\Transferts (only existing folders are shared).
 		_ = os.MkdirAll(s.DropDir(), 0o755)
 	}
 
 	if s.RDPMode == "rdpfile" {
-		vaultedID := ""
-		if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.AssetID) {
-			vaultedID = c.AssetID
-		}
 		path, err := client.RDPFile(pam.RDPFileRequest{
 			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
-			VaultedAccountID: vaultedID, Elevated: s.RDPElevated,
+			VaultedAccountID: vaultedAccountID(c), Elevated: s.RDPElevated,
 		})
 		if err != nil {
 			return "", i18n.Errorf("app.unable_to_generate_pam", err)
 		}
 		dir := filepath.Dir(path)
 		launch.RemoveLater(dir, 10*time.Minute)
-		cleanup = func() { os.RemoveAll(dir) }
 		target.RDPFile = path
-		if _, err := launch.FindFreeRDP(s.FreeRDPPath); err != nil && !embedded {
-			// No FreeRDP: hand the file to the system client (mstsc, Windows App...).
-			return sessionID, launch.OpenWithSystem(path)
+		return a.startRDP(sessionID, c, s, target, func() { os.RemoveAll(dir) }, st)
+	}
+
+	password, err := pamSecrets(client).MFACachingPassword()
+	if err != nil {
+		return "", i18n.Errorf("app.mfa_caching_password_unavailable", err)
+	}
+	target.Gateway, target.Username = a.rdpGatewayAndUser(claims, s, c)
+	target.Password = password
+	return a.startRDP(sessionID, c, s, target, nil, st)
+}
+
+// startRDP starts an RDP session: in the application (embedded engine) when
+// target has an embedded size, otherwise in the external FreeRDP client, or,
+// for an .rdp file without FreeRDP, in the system's RDP client (no session
+// ID then). cleanup (may be nil) removes the files of the session once they
+// are read: startRDP always runs it, or hands it over to whoever reads them.
+// st reports the stages: gateway when the client starts; the embedded engine
+// then reports its own progress (rdpStage), an external client is done once
+// started.
+func (a *App) startRDP(sessionID string, c Connection, s store.Settings, target launch.RDPTarget, cleanup func(), st *stageReporter) (string, error) {
+	owned := cleanup != nil
+	defer func() {
+		if owned {
+			cleanup()
 		}
-	} else {
-		claims, err := client.Claims()
+	}()
+	embedded := target.EmbedWidth > 0 && target.EmbedHeight > 0
+	if embedded {
+		// The stages now belong to the session (its tab), the engine's included.
+		st.setTab(sessionID)
+		a.rdpConns.Store(sessionID, c.ID)
+	}
+	st.stage(stageGateway)
+	var freerdp string
+	if !embedded {
+		p, err := launch.FindFreeRDP(s.FreeRDPPath)
+		if err != nil && target.RDPFile != "" {
+			// No FreeRDP: hand the file to the system client (mstsc,
+			// Windows App...); it is removed later (launch.RemoveLater).
+			owned = false
+			if err := launch.OpenWithSystem(target.RDPFile); err != nil {
+				return "", err
+			}
+			st.stage(stageDone)
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}
-		password, err := client.MFACachingPassword()
-		if err != nil {
-			return "", i18n.Errorf("app.mfa_caching_password_unavailable", err)
-		}
-		target.Gateway, target.Username = a.rdpGatewayAndUser(claims, s, c)
-		target.Password = password
+		freerdp = p
 	}
-
 	args, err := launch.BuildFreeRDPArgs(s, target)
+	if err == nil && embedded {
+		// The .rdp file (if any) is read while parsing the arguments.
+		_, err = a.rdp.Start(sessionID, c.Name, args, target.EmbedScale > 100)
+	}
 	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
+		a.rdpConns.Delete(sessionID)
 		return "", err
 	}
 	if embedded {
-		_, err := a.rdp.Start(sessionID, c.Name, args, scale > 100)
-		// The .rdp file (if any) is read while parsing the arguments.
-		if cleanup != nil {
-			cleanup()
-		}
-		return sessionID, err
+		return sessionID, nil
 	}
-	freerdp, err := launch.FindFreeRDP(s.FreeRDPPath)
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
+	owned = false // removed by the tracker when the client exits
+	if err := a.procs.Start(sessionID, c.ID, c.Name, protoRDP, c.Address, freerdp, args, cleanup); err != nil {
 		return "", err
 	}
-	return sessionID, a.procs.Start(sessionID, c.ID, c.Name, "rdp", c.Address, freerdp, args, cleanup)
+	st.stage(stageDone)
+	return sessionID, nil
+}
+
+// vaultedAccountID is the vaulted account ID of a connection ("" when it is
+// not a vaulted account of the portal).
+func vaultedAccountID(c Connection) string {
+	if c.AccessMethod == "vaulted" && vaultedAccountIDPattern.MatchString(c.AssetID) {
+		return c.AssetID
+	}
+	return ""
+}
+
+// ConnectPSM opens a vaulted account through PSM: in the HTML5 gateway (the
+// browser, from a private temporary page that posts the one-time request),
+// or, when the platform returns an RDP file (no gateway, or the "rdp"
+// setting), in the RDP client like Connect. reason is the justification
+// asked when the asset requires one.
+func (a *App) ConnectPSM(id, reason string, width, height, scale int) (ConnectResult, error) {
+	return a.ConnectPSMTicket(id, reason, "", "", width, height, scale)
+}
+
+// ConnectPSMTicket is ConnectPSM with a ticket of one of the asset's
+// ticketing systems (Connection.TicketingSystems), when the platform asks for one.
+func (a *App) ConnectPSMTicket(id, reason, ticketingSystem, ticketID string, width, height, scale int) (res ConnectResult, err error) {
+	c, err := a.findConnection(id)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	st := a.stages("", c.ID)
+	defer func() { st.fail(err) }()
+	accountID := vaultedAccountID(c)
+	if accountID == "" {
+		return ConnectResult{}, i18n.Error("pam.psm_vaulted_only")
+	}
+	client, err := a.clientFor(c)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	s := a.store.Settings()
+	component := s.PSMComponentRDP
+	if c.Protocol == protoSSH {
+		component = s.PSMComponentSSH
+	}
+	st.stage(stageCredentials)
+	conn, err := client.PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
+		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID), HTML5: s.PSMMode != "rdp"})
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	_ = a.store.Touch(id)
+	if conn.GatewayURL != "" {
+		page, err := launch.PSMGatewayPage(c.Name, conn.GatewayURL, conn.GatewayRequest)
+		if err != nil {
+			return ConnectResult{}, err
+		}
+		// The page holds the one-time token: private, removed soon after.
+		path, err := launch.WriteSecretFile("privsock-psm-*.html", page, 2*time.Minute)
+		if err != nil {
+			return ConnectResult{}, err
+		}
+		if err := launch.OpenWithSystem(path); err != nil {
+			return ConnectResult{}, err
+		}
+		st.stage(stageDone)
+		return ConnectResult{Action: "psm-html5", Name: c.Name}, nil
+	}
+
+	// RDP file to the PSM server.
+	dir, err := os.MkdirTemp("", "privsock-psm-*")
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	path := filepath.Join(dir, "psm.rdp")
+	if err := os.WriteFile(path, conn.RDPFile, 0o600); err != nil {
+		os.RemoveAll(dir)
+		return ConnectResult{}, err
+	}
+	launch.RemoveLater(dir, 10*time.Minute)
+	width, height, scale = rdpEmbedding(s, width, height, scale)
+	target := launch.RDPTarget{Title: c.Name + " (PSM)", RDPFile: path, EmbedWidth: width, EmbedHeight: height, EmbedScale: scale}
+	sessionID, err := a.startRDP(newID("rdp-"), c, s, target, func() { os.RemoveAll(dir) }, st)
+	if err != nil {
+		return ConnectResult{}, err
+	}
+	return a.rdpResult(c, sessionID, width > 0)
 }
 
 // GetConnectionInfo returns the PAM connection strings of a connection, to
 // use them with another client.
 func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
-	c, err := a.findConnection(id)
+	c, _, claims, err := a.resolveTarget(id)
 	if err != nil {
 		return ConnectionInfo{}, err
-	}
-	client, err := a.clientFor(c)
-	if err != nil {
-		return ConnectionInfo{}, err
-	}
-	claims, err := client.Claims()
-	if err != nil {
-		return ConnectionInfo{}, err
-	}
-	if c.Protocol == "postgres" {
-		host, user := launch.DBProxy(claims.Subdomain, claims.PlatformDomain), launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName)
-		return ConnectionInfo{
-			Protocol: "postgres", Host: host, Port: launch.DBProxyPort, Username: user,
-			Command: fmt.Sprintf("psql %s", launch.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=require", host, launch.DBProxyPort, user, a.store.Settings().DBDefaultDatabase))),
-		}, nil
-	}
-	if c.Protocol == "mysql" {
-		host, user := launch.MySQLProxy(claims.Subdomain, claims.PlatformDomain), launch.DBConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.NetworkName)
-		args := launch.MySQLCommand("mysql", host, user, "")
-		quoted := make([]string, len(args))
-		for i, a := range args {
-			quoted[i] = launch.ShellQuote(a)
-		}
-		return ConnectionInfo{
-			Protocol: "mysql", Host: host, Port: launch.MySQLProxyPort, Username: user,
-			Command: strings.Join(quoted, " ") + " -p",
-		}, nil
-	}
-	if c.Protocol == "ssh" {
-		user := launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
-		gw := launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)
-		return ConnectionInfo{
-			Protocol: "ssh", Host: gw, Port: launch.SSHGatewayPort, Username: user,
-			Command: fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gw),
-		}, nil
 	}
 	s := a.store.Settings()
+	switch c.Protocol {
+	case protoRDP:
+		return a.rdpInfo(claims, s, c), nil
+	case protoSSH:
+		return sshInfo(claims, c), nil
+	case protoPostgres:
+		return postgresInfo(claims, s, c), nil
+	case protoMySQL:
+		return mysqlInfo(claims, s, c), nil
+	case protoOracle:
+		return a.oracleInfo(claims, c), nil
+	}
+	return ConnectionInfo{}, i18n.Errorf("common.unsupported_protocol", c.Protocol)
+}
+
+// rdpInfo is the FreeRDP command line of an RDP target (the MFA caching
+// token left to fill in).
+func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) ConnectionInfo {
 	gateway, user := a.rdpGatewayAndUser(claims, s, c)
 	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:%s %s",
 		gateway, launch.ShellQuote(user), i18n.T("app.mfa_caching_token"), launch.GatewayOption(gateway))
-	return ConnectionInfo{Protocol: "rdp", Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
+	return ConnectionInfo{Protocol: protoRDP, Host: gateway, Gateway: gateway, Username: user, Command: cmd}
+}
+
+// sshInfo is the ssh command line of an SSH target (MFA caching key).
+func sshInfo(claims *pam.Claims, c Connection) ConnectionInfo {
+	gateway, user := sshEndpoint(claims, c)
+	return ConnectionInfo{
+		Protocol: protoSSH, Host: gateway, Port: launch.SSHGatewayPort, Username: user,
+		Command: fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gateway),
+	}
+}
+
+// postgresInfo is the psql command line of a PostgreSQL target, with the TLS
+// setting of the database tabs (as DBPsqlStart).
+func postgresInfo(claims *pam.Claims, s store.Settings, c Connection) ConnectionInfo {
+	host, user := launch.DBProxy(claims.Subdomain, claims.PlatformDomain), dbUser(claims, c)
+	db := s.DBDefaultDatabase
+	if db == "" {
+		db = "postgres"
+	}
+	sslmode, env := psqlTLS(s.DBSSLMode)
+	cmd := "psql " + launch.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s", host, launch.DBProxyPort, user, db, sslmode))
+	if len(env) > 0 {
+		cmd = strings.Join(env, " ") + " " + cmd
+	}
+	return ConnectionInfo{Protocol: protoPostgres, Host: host, Port: launch.DBProxyPort, Username: user, Command: cmd}
+}
+
+// mysqlInfo is the mysql command line of a MySQL target (the token typed at
+// the password prompt), with the TLS setting of the database tabs.
+func mysqlInfo(claims *pam.Claims, s store.Settings, c Connection) ConnectionInfo {
+	host, user := launch.MySQLProxy(claims.Subdomain, claims.PlatformDomain), dbUser(claims, c)
+	args := launch.MySQLCommand("mysql", host, user, launch.MySQLOptions{SSLMode: s.DBSSLMode})
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = launch.ShellQuote(arg)
+	}
+	return ConnectionInfo{
+		Protocol: protoMySQL, Host: host, Port: launch.MySQLProxyPort, Username: user,
+		Command: strings.Join(quoted, " ") + " -p",
+	}
+}
+
+// oracleInfo is the sqlplus command line of an Oracle target: the MFA
+// caching wallet authenticates the user ("/"); the target is in the service
+// name.
+func (a *App) oracleInfo(claims *pam.Claims, c Connection) ConnectionInfo {
+	host := launch.OracleProxy(claims.Subdomain, claims.PlatformDomain)
+	service := a.dbService(c)
+	if service == "" {
+		service = "<service>"
+	}
+	descriptor := launch.OracleDescriptor(host, launch.OracleProxyPort, launch.OracleService(launch.OracleTarget(c.TargetUser, c.Address), service))
+	return ConnectionInfo{
+		Protocol: protoOracle, Host: host, Port: launch.OracleProxyPort, Username: "/",
+		Command: "sqlplus " + launch.ShellQuote("/@"+descriptor),
+	}
 }
 
 // GetMFAPassword returns a fresh PAM MFA caching password (RDP) of a tenant
@@ -940,33 +1212,34 @@ func (a *App) SaveMFASSHKey(tenant string) (string, error) {
 // ---------------------------------------------------------------- embedded SSH
 
 // SSHStart opens an embedded SSH session for the given tab.
-func (a *App) SSHStart(tabID, connectionID string, cols, rows int) error {
-	c, err := a.findConnection(connectionID)
+// Stages: credentials (the MFA caching key), gateway (dial), session (the
+// gateway authenticated the key: native engine only), done (the shell runs;
+// with OpenSSH, at its first output).
+func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
+	st := a.stages(tabID, connectionID)
+	defer func() { st.fail(err) }()
+	c, client, claims, err := a.resolveTarget(connectionID)
 	if err != nil {
 		return err
 	}
-	client, err := a.clientFor(c)
-	if err != nil {
-		return err
-	}
-	claims, err := client.Claims()
-	if err != nil {
-		return err
-	}
-	key, err := client.MFACachingSSHKey()
+	st.stage(stageCredentials)
+	key, err := pamSecrets(client).MFACachingSSHKey()
 	if err != nil {
 		return i18n.Errorf("common.mfa_caching_ssh_key", err)
 	}
 	s := a.store.Settings()
+	gateway, user := sshEndpoint(claims, c)
+	st.stage(stageGateway)
 	err = a.ssh.Open(tabID, sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
-		Host:       launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
+		Host:       gateway,
 		Port:       launch.SSHGatewayPort,
-		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
+		User:       user,
 		PrivateKey: []byte(key),
 		Cols:       cols,
 		Rows:       rows,
+		OnStage:    st.sshStage,
 	})
 	if err == nil {
 		a.emit("sessions:changed")
@@ -1002,8 +1275,9 @@ func (a *App) RDPClose(sessionID string) {
 	a.rdp.Stop(sessionID)
 }
 
-// RDPDetach shows an embedded session in its own window. The session keeps
-// running: the window is a second viewer of the same stream.
+// RDPDetach shows an embedded session in its own window (the one already
+// open, if any). The session keeps running: the window is a second viewer of
+// the same stream.
 func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 	url, err := a.rdp.URL(sessionID)
 	if err != nil {
@@ -1014,8 +1288,16 @@ func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 	}
 	info := ViewerInfo{SessionID: sessionID, URL: url, Title: title, Width: width, Height: height}
 	a.viewersMu.Lock()
-	a.viewers[sessionID] = info
+	_, open := a.viewers[sessionID]
+	if !open {
+		a.viewers[sessionID] = info
+	}
 	a.viewersMu.Unlock()
+	if open {
+		// Already detached: bring that window forward rather than open a second one.
+		a.ui.FocusViewer(sessionID)
+		return nil
+	}
 	err = a.ui.OpenViewer(info, func() {
 		a.viewersMu.Lock()
 		delete(a.viewers, sessionID)

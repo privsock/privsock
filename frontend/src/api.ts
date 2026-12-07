@@ -1,163 +1,80 @@
 // Typed facade over the Wails bindings generated from app.go.
 import { Clipboard, Events } from '@wailsio/runtime';
 import * as Go from '../bindings/privsock/app';
+import type * as M from '../bindings/privsock/models';
+import type * as Files from '../bindings/privsock/internal/files/models';
+import type * as Launch from '../bindings/privsock/internal/launch/models';
+import type * as Pam from '../bindings/privsock/internal/pam/models';
+import type * as Store from '../bindings/privsock/internal/store/models';
 import type { CustomTheme } from './terminal/themes';
 
-export type Protocol = 'rdp' | 'ssh' | 'postgres' | 'mysql';
+export type Protocol = 'rdp' | 'ssh' | 'postgres' | 'mysql' | 'oracle';
 
 /** Database protocols (opened in a database tab). */
-export const isDatabase = (p: Protocol) => p === 'postgres' || p === 'mysql';
+export const isDatabase = (p: Protocol) => p === 'postgres' || p === 'mysql' || p === 'oracle';
 
-export interface Connection {
-  id: string;
-  source: 'pam' | 'local';
-  name: string;
-  protocol: Protocol;
-  address: string;
-  port: number;
-  targetUser: string;
-  domain: string;
-  networkName: string;
-  accessMethod: string;
-  platformId: string;
-  platformType: string;
-  osType: string;
-  folder: string;
-  description: string;
-  favorite: boolean;
-  lastUsed: string;
-  /** PAM tenant (subdomain): the portal's, or the one chosen for a local entry ("" = the only one signed in). */
-  tenant: string;
-  assetId: string;
-}
+/**
+ * A generated binding type with some fields narrowed (Go strings to the
+ * values the backend sends, nullable lists to lists). Only existing fields
+ * can be narrowed, to a type assignable to the generated one: a field renamed
+ * or retyped in Go breaks the build here instead of at run time.
+ */
+type Narrow<T, O extends { [K in keyof O]: K extends keyof T ? T[K] : never }> = Omit<T, keyof O> & O;
 
-export interface Entry {
-  id: string;
-  name: string;
-  folder: string;
-  protocol: Protocol;
-  address: string;
-  port: number;
-  targetUser: string;
-  domain: string;
-  networkName: string;
-  description: string;
-  /** PAM tenant to connect through ("" = the only one signed in). */
-  tenant?: string;
-}
+/** Merged view of a PAM asset or a local entry. */
+/**
+ * Where the PAM network of a connection comes from: the target ("portal": the
+ * portal asset, or the local entry's own field), chosen on this computer
+ * ("override"), the tenant's default ("default"), none ("").
+ */
+export type NetworkSource = 'portal' | 'override' | 'default' | '';
 
-export interface Settings {
-  lastUsername: string;
-  tenantSubdomain: string;
-  identityUrl: string;
-  rdpMode: 'password' | 'rdpfile';
-  rdpClient: 'embedded' | 'external';
-  freerdpPath: string;
-  freerdpExtraArgs: string;
-  rdpGatewayHost: string;
-  rdpFullscreen: boolean;
-  rdpWidth: number;
-  rdpHeight: number;
-  rdpDynamicResolution: boolean;
-  rdpClipboard: boolean;
-  rdpIgnoreCert: boolean;
-  rdpElevated: boolean;
-  rdpCodec: 'rfx' | 'h264';
-  rdpNla: boolean;
-  rdpLightProfile: boolean;
-  rdpNoHiDpi: boolean;
-  rdpResolution: string;
-  rdpKeyboard: 'scancode' | 'unicode';
-  rdpKeyboardLayout: string;
-  rdpDropFolder: boolean;
-  rdpDropDir: string;
-  rdpDrives: Drive[] | null;
-  sshMode: 'embedded' | 'external';
-  sshEngine: 'openssh' | 'native';
-  sshPath: string;
-  sshTerminal: string;
-  terminalFontSize: number;
-  terminalFont: string;
-  /** "" follows the application theme; otherwise a built-in or custom theme ID. */
-  terminalTheme: string;
-  terminalThemes: CustomTheme[] | null;
-  diagnostics: boolean;
-  dbDefaultDatabase: string;
-  dbSslMode: string;
-  dbMaxRows: number;
-  psqlPath: string;
-  /** mysql client of the CLI tabs (MySQL / MariaDB). */
-  mysqlPath: string;
-  language: string;
-  theme: 'dark' | 'light';
-  groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
-  /** Closing the main window keeps the application in the system tray. */
-  closeToTray: boolean;
-  /** The "still running in the background" notice is not shown any more. */
-  trayNoticeDismissed: boolean;
-}
+export type Connection = Narrow<M.Connection, { source: 'pam' | 'local'; protocol: Protocol; networkSource: NetworkSource }>;
 
-export interface TenantInfo {
-  key: string;
-  username: string;
-  subdomain: string;
-  platformDomain: string;
-  expiresAt: string;
-}
+/** PAM network of a tenant, with the connector pools it is assigned to. */
+export type PamNetwork = Narrow<Pam.Network, { pools: string[] }>;
 
-export interface AppState {
-  loggedIn: boolean;
-  /** Signed-in PAM tenants, in sign-in order. */
-  tenants: TenantInfo[];
-  username: string;
-  subdomain: string;
-  platformDomain: string;
-  expiresAt: string;
-  version: string;
-  os: string;
-  freerdp: string;
-  freerdpError: string;
-  language: string;
-  dbDev?: boolean;
-  dbDevAutopilot?: boolean;
-  rdpEmbedded: boolean;
-  benchUrl?: string;
-}
+/** Vaulted account of the portal, that can be opened through PSM (RDP and SSH targets). */
+export const canUsePSM = (c: Connection) =>
+  c.source === 'pam' && c.accessMethod === 'vaulted' && /^[0-9]+_[0-9]+$/.test(c.assetId) && (c.protocol === 'rdp' || c.protocol === 'ssh');
 
-export interface Mechanism {
-  id: string;
-  name: string;
-  label: string;
-}
+/** Connection defined locally (tenant "": the only one signed in; service "": asked when connecting). */
+export type Entry = Narrow<Store.Entry, { protocol: Protocol }>;
 
-export interface AuthStep {
-  kind: 'mechanisms' | 'password' | 'answer' | 'waiting' | 'idp' | 'done' | 'error';
-  prompt?: string;
-  message?: string;
-  mechanisms?: Mechanism[];
-  mechanism?: Mechanism;
-  generatedValue?: string;
-  canAnswer?: boolean;
-  url?: string;
-}
+export type Drive = Store.Drive;
 
-export interface ConnectResult {
-  action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db';
-  url: string;
-  sessionId: string;
-  name: string;
-}
+export type Settings = Narrow<
+  Store.Settings,
+  {
+    rdpMode: 'password' | 'rdpfile';
+    rdpClient: 'embedded' | 'external';
+    rdpCodec: 'rfx' | 'h264';
+    rdpKeyboard: 'scancode' | 'unicode';
+    sshMode: 'embedded' | 'external';
+    sshEngine: 'openssh' | 'native';
+    /** PSM connections: HTML5 gateway (browser) or RDP file. */
+    psmMode: 'html5' | 'rdp';
+    theme: 'dark' | 'light';
+    groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
+    terminalThemes: CustomTheme[] | null;
+  }
+>;
 
-export interface ExternalSession {
-  id: string;
-  connectionId: string;
-  name: string;
-  protocol: string;
-  target: string;
-  startedAt: string;
-  pid: number;
-}
+export type TenantInfo = M.TenantInfo;
 
+/** Session summary; tenants is never null here (an empty list when signed out). */
+export type AppState = Narrow<M.AppState, { tenants: TenantInfo[] }>;
+
+export type Mechanism = Pam.Mechanism;
+
+export type AuthStep = Narrow<Pam.Step, { kind: 'mechanisms' | 'password' | 'answer' | 'new_password' | 'waiting' | 'idp' | 'done' | 'error' }>;
+
+export type ConnectResult = Narrow<M.ConnectResult, { action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db' | 'psm-html5' }>;
+
+/** External client process (FreeRDP, terminal). */
+export type ExternalSession = Launch.Session;
+
+/** Payload of the "rdp:exit" event. */
 export interface RdpExit {
   id: string;
   name: string;
@@ -165,107 +82,128 @@ export interface RdpExit {
   output: string;
 }
 
+/** Payload of the "rdp:state" event. */
 export interface RdpStateEvent {
   id: string;
   state: 'connecting' | 'connected' | 'closed';
   message: string;
 }
 
-export interface ViewerInfo {
-  sessionId: string;
-  url: string;
-  title: string;
-  width: number;
-  height: number;
-}
+export type ViewerInfo = M.ViewerInfo;
 
-export interface ConnectionInfo {
-  protocol: Protocol;
-  gateway: string;
-  host: string;
-  port: number;
-  username: string;
-  command: string;
-}
+export type ConnectionInfo = Narrow<M.ConnectionInfo, { protocol: Protocol }>;
 
-export interface Drive {
-  name: string;
-  path: string;
-}
+export type KeyboardInfo = Narrow<M.KeyboardInfo, { layouts: Launch.KeyboardLayout[] }>;
 
 export type FileSide = 'local' | 'remote';
 
-export interface FileEntry {
-  name: string;
-  path: string;
-  dir: boolean;
-  link: boolean;
-  size: number;
-  mode: string;
-  modTime: number;
-}
+export type FileEntry = Files.Entry;
 
-export interface Listing {
-  path: string;
-  parent: string;
-  entries: FileEntry[] | null;
-}
+export type Listing = M.Listing;
 
-export interface Transfer {
-  id: string;
-  tabId: string;
-  direction: 'upload' | 'download';
-  label: string;
-  destDir: string;
-  done: number;
-  total: number;
-  current: string;
-  state: 'queued' | 'running' | 'done' | 'error' | 'canceled';
-  error?: string;
-}
+export type Transfer = Narrow<M.Transfer, { direction: 'upload' | 'download'; state: 'queued' | 'running' | 'done' | 'error' | 'canceled' }>;
 
-export interface DropResult {
-  count: number;
-  dir: string;
-  share: string;
-}
+export type DropResult = M.DropResult;
 
-const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
+/** Access request (dual control) statuses and sources, as normalized by the backend. */
+export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'canceled' | 'failed' | 'unknown';
+export type AccessSource = 'vault' | 'zsp';
+const ACCESS_STATUSES: readonly AccessStatus[] = ['pending', 'approved', 'rejected', 'expired', 'canceled', 'failed', 'unknown'];
+
+/** Access request of the user (vault: vaulted accounts; zsp: zero standing privileges machines). */
+export type AccessRequest = Narrow<M.AccessRequest, { source: AccessSource; status: AccessStatus; approvers: string[]; details: Record<string, string> }>;
+export type AccessRequestList = Narrow<M.AccessRequestList, { requests: AccessRequest[]; errors: string[] }>;
+export type AccessRequestInput = M.AccessRequestInput;
+/** Question of the platform's request form (ZSP machines). */
+export type AccessFormField = Narrow<Pam.FormField, { choices: string[] }>;
+export type AccessForm = Narrow<M.AccessForm, { kind: AccessSource; ticketingSystems: string[]; fields: AccessFormField[] }>;
+
+const accessSource = (s: string): AccessSource => (s === 'zsp' ? 'zsp' : 'vault');
+const toAccessRequest = (r: M.AccessRequest): AccessRequest => ({
+  ...r,
+  source: accessSource(r.source),
+  status: ACCESS_STATUSES.find((x) => x === r.status) ?? 'unknown',
+  approvers: r.approvers ?? [],
+  details: Object.fromEntries(Object.entries(r.details ?? {}).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]]))),
+});
+const toAccessList = (l: M.AccessRequestList): AccessRequestList => ({ requests: (l.requests ?? []).map(toAccessRequest), errors: l.errors ?? [] });
+const toAccessForm = (f: M.AccessForm): AccessForm => ({
+  ...f,
+  kind: accessSource(f.kind),
+  ticketingSystems: f.ticketingSystems ?? [],
+  fields: (f.fields ?? []).map((x) => ({ ...x, choices: x.choices ?? [] })),
+});
+
+/** Section of a custom view: connection IDs in their manual order. */
+export type ViewSection = Narrow<Store.ViewSection, { items: string[] }>;
+
+/** Custom view of the sidebar (sections in their manual order). */
+export type CustomView = Narrow<Store.View, { sections: ViewSection[] }>;
+
+/** Null lists of a view (older or hand-edited configuration) as empty ones. */
+const toView = (v: Store.View): CustomView => ({ ...v, sections: (v.sections ?? []).map((s) => ({ ...s, items: s.items ?? [] })) });
+
+// Narrowing of the values returned by Go (checked against the generated types,
+// see Narrow): the backend only sends the listed values.
+const asSettings = (s: Store.Settings) => s as Settings;
+const asConnectResult = (r: M.ConnectResult) => r as ConnectResult;
+const asAuthStep = (s: Pam.Step) => s as AuthStep;
 
 export const api = {
-  state: () => cast<AppState>(Go.GetState()),
-  settings: () => cast<Settings>(Go.GetSettings()),
-  defaultSettings: () => cast<Settings>(Go.GetDefaultSettings()),
-  saveSettings: (s: Settings) => Go.SaveSettings(s as never),
+  state: () => Go.GetState().then((s): AppState => ({ ...s, tenants: s.tenants ?? [] })),
+  settings: () => Go.GetSettings().then(asSettings),
+  defaultSettings: () => Go.GetDefaultSettings().then(asSettings),
+  saveSettings: (s: Settings) => Go.SaveSettings(s satisfies Store.Settings),
   detectFreeRDP: (path: string) => Go.DetectFreeRDP(path),
   browseFile: (title: string) => Go.BrowseFile(title),
 
-  authStart: (user: string, password: string, subdomain: string, identityUrl: string) =>
-    cast<AuthStep>(Go.AuthStart(user, password, subdomain, identityUrl)),
-  authSelect: (id: string) => cast<AuthStep>(Go.AuthSelect(id)),
-  authAnswer: (answer: string) => cast<AuthStep>(Go.AuthAnswer(answer)),
+  authStart: (user: string, password: string, subdomain: string, identityUrl: string) => Go.AuthStart(user, password, subdomain, identityUrl).then(asAuthStep),
+  authSelect: (id: string) => Go.AuthSelect(id).then(asAuthStep),
+  authAnswer: (answer: string) => Go.AuthAnswer(answer).then(asAuthStep),
   authCancel: () => Go.AuthCancel(),
   logout: () => Go.Logout(),
   logoutTenant: (key: string) => Go.LogoutTenant(key),
 
-  connections: (refresh: boolean) => cast<Connection[]>(Go.ListConnections(refresh)),
-  saveEntry: (e: Entry) => cast<Entry>(Go.SaveEntry(e as never)),
+  connections: (refresh: boolean) => Go.ListConnections(refresh).then((l) => (l ?? []) as Connection[]),
+  saveEntry: (e: Entry) => Go.SaveEntry(e satisfies Store.Entry).then((r) => r as Entry),
   deleteEntry: (id: string) => Go.DeleteEntry(id),
   toggleFavorite: (id: string) => Go.ToggleFavorite(id),
+  /** PAM networks of a tenant; may be refused to end users (the UI then takes free text). */
+  listNetworks: (tenant: string) => Go.ListNetworks(tenant).then((l): PamNetwork[] => (l ?? []).map((n) => ({ ...n, pools: n.pools ?? [] }))),
+  /** Network of a connection chosen on this computer ("" clears it); a local entry gets it in its own field. */
+  setNetworkOverride: (connectionId: string, network: string) => Go.SetNetworkOverride(connectionId, network),
+  /** Default network of a tenant's targets without one ("" removes it). */
+  setDefaultNetwork: (tenant: string, network: string) => Go.SetDefaultNetwork(tenant, network),
+  listViews: () => Go.ListViews().then((l) => (l ?? []).map(toView)),
+  /** Creates (id "") or replaces a view; returns it as saved (IDs generated, names trimmed). */
+  saveView: (v: CustomView) => Go.SaveView(v satisfies Store.View).then(toView),
+  deleteView: (id: string) => Go.DeleteView(id),
+  /** Remembers the view of the sidebar ("" = every target). */
+  setCurrentView: (id: string) => Go.SetCurrentView(id),
 
-  connect: (id: string, width: number, height: number, scale: number) => cast<ConnectResult>(Go.Connect(id, width, height, scale)),
+  connect: (id: string, width: number, height: number, scale: number) => Go.Connect(id, width, height, scale).then(asConnectResult),
+  /** Opens a vaulted account through PSM (reason: justification, when required). */
+  connectPSM: (id: string, reason: string, width: number, height: number, scale: number) => Go.ConnectPSM(id, reason, width, height, scale).then(asConnectResult),
+  /** PSM with a ticket of one of the connection's ticketing systems. */
+  connectPSMTicket: (id: string, reason: string, ticketingSystem: string, ticketId: string, width: number, height: number, scale: number) =>
+    Go.ConnectPSMTicket(id, reason, ticketingSystem, ticketId, width, height, scale).then(asConnectResult),
+  /** Access requests (dual control) of every signed-in tenant, and the sources that could not be read. */
+  accessRequests: () => Go.ListAccessRequests().then(toAccessList),
+  accessRequestForm: (connectionId: string) => Go.AccessRequestForm(connectionId).then(toAccessForm),
+  requestAccess: (connectionId: string, input: AccessRequestInput) => Go.RequestAccess(connectionId, input).then(toAccessRequest),
+  cancelAccessRequest: (r: Pick<AccessRequest, 'tenant' | 'source' | 'id'>, reason: string) => Go.CancelAccessRequest(r.tenant, r.source, r.id, reason),
   rdpClose: (id: string) => Go.RDPClose(id),
   rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
   rdpAttach: (id: string) => Go.RDPAttach(id),
   benchReport: (r: string) => Go.BenchReport(r),
   /** Session of a detached window (its URL: /?viewer=<id>), null in the main window. */
-  viewerInfo: () => {
+  viewerInfo: (): Promise<ViewerInfo | null> => {
     const id = new URLSearchParams(location.search).get('viewer');
-    return id ? cast<ViewerInfo>(Go.ViewerInfo(id)) : Promise.resolve(null);
+    return id ? Go.ViewerInfo(id) : Promise.resolve(null);
   },
   /** System tray menu: the open tabs and the favorites. */
-  setTray: (state: { sessions: { id: string; label: string }[]; favorites: { id: string; label: string }[] }) => Go.SetTray(state),
-  connectionInfo: (id: string) => cast<ConnectionInfo>(Go.GetConnectionInfo(id)),
+  setTray: (state: { sessions: M.TrayItem[]; favorites: M.TrayItem[] }) => Go.SetTray(state satisfies M.TrayState),
+  connectionInfo: (id: string) => Go.GetConnectionInfo(id).then((i) => i as ConnectionInfo),
   mfaPassword: (tenant: string) => Go.GetMFAPassword(tenant),
   saveMfaKey: (tenant: string) => Go.SaveMFASSHKey(tenant),
 
@@ -274,25 +212,25 @@ export const api = {
   sshResize: (tab: string, cols: number, rows: number) => Go.SSHResize(tab, cols, rows),
   sshClose: (tab: string) => Go.SSHClose(tab),
 
-  sftpOpen: (tab: string, conn: string) => cast<{ localHome: string; remoteHome: string }>(Go.SFTPOpen(tab, conn)),
+  sftpOpen: (tab: string, conn: string) => Go.SFTPOpen(tab, conn),
   sftpClose: (tab: string) => Go.SFTPClose(tab),
-  filesList: (tab: string, side: FileSide, dir: string) => cast<Listing>(Go.FilesList(tab, side, dir)),
+  filesList: (tab: string, side: FileSide, dir: string) => Go.FilesList(tab, side, dir),
   filesMkdir: (tab: string, side: FileSide, dir: string, name: string) => Go.FilesMkdir(tab, side, dir, name),
   filesRename: (tab: string, side: FileSide, path: string, name: string) => Go.FilesRename(tab, side, path, name),
   filesDelete: (tab: string, side: FileSide, paths: string[]) => Go.FilesDelete(tab, side, paths),
   filesOpenLocal: (path: string) => Go.FilesOpenLocal(path),
-  filesTransfer: (tab: string, direction: 'upload' | 'download', sources: string[], destDir: string) =>
-    cast<Transfer>(Go.FilesTransfer(tab, direction, sources, destDir)),
+  filesTransfer: (tab: string, direction: Transfer['direction'], sources: string[], destDir: string) =>
+    Go.FilesTransfer(tab, direction, sources, destDir).then((x) => x as Transfer),
   filesCancel: (id: string) => Go.FilesCancel(id),
-  rdpDropFiles: (paths: string[]) => cast<DropResult>(Go.RDPDropFiles(paths)),
+  rdpDropFiles: (paths: string[]) => Go.RDPDropFiles(paths),
   openDropFolder: () => Go.OpenDropFolder(),
   browseFolder: (title: string) => Go.BrowseFolder(title),
   openLogsFolder: () => Go.OpenLogsFolder(),
   clearLogs: () => Go.ClearLogs(),
   createDiagnosticReport: () => Go.CreateDiagnosticReport(),
-  keyboardInfo: () => cast<{ layouts: { id: number; name: string }[]; detected: number }>(Go.GetKeyboardInfo()),
+  keyboardInfo: () => Go.GetKeyboardInfo().then((k): KeyboardInfo => ({ ...k, layouts: k.layouts ?? [] })),
 
-  sessions: () => cast<ExternalSession[]>(Go.ListSessions()),
+  sessions: () => Go.ListSessions().then((l) => l ?? []),
   killSession: (id: string) => Go.KillSession(id),
 
   copy: (text: string) => Clipboard.SetText(text),

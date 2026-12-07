@@ -1,44 +1,40 @@
 /* SQL console, result grid and data editor of the database tabs. */
 
+/* Syntax and grid tokens: the text colours per theme, the backgrounds from
+   the accent and the status colours. */
 :root,
 [data-theme='dark'] {
-  --sql-kw: #cc7832;
-  --sql-str: #6a9955;
-  --sql-num: #6897bb;
-  --sql-comment: #7a8290;
-  --sql-type: #b5a1e0;
-  --sql-ident: #d8b46a;
-  --sql-selection: rgba(59, 142, 234, 0.32);
-  --sql-active-line: rgba(255, 255, 255, 0.035);
-  --sql-bracket: rgba(59, 142, 234, 0.3);
-  --sql-match: rgba(240, 180, 76, 0.18);
-  --sql-error-bg: rgba(242, 97, 94, 0.18);
-  --sql-error-line: rgba(242, 97, 94, 0.07);
-  --sql-exec: rgba(60, 207, 145, 0.12);
-  --grid-odd: rgba(255, 255, 255, 0.018);
-  --grid-new: rgba(60, 207, 145, 0.12);
-  --grid-deleted: rgba(242, 97, 94, 0.12);
-  --grid-modified: rgba(240, 180, 76, 0.2);
+  --sql-kw: #cc8f5c;
+  --sql-str: #7fa96e;
+  --sql-num: #7fa2c4;
+  --sql-comment: #7a7e86;
+  --sql-type: #b5a8dc;
+  --sql-ident: #d4b77a;
+  --sql-active-line: color-mix(in srgb, var(--text) 4%, transparent);
+  --grid-odd: color-mix(in srgb, var(--text) 2%, transparent);
 }
 
 [data-theme='light'] {
-  --sql-kw: #0033b3;
-  --sql-str: #067d17;
-  --sql-num: #1750eb;
-  --sql-comment: #8c8c8c;
-  --sql-type: #871094;
-  --sql-ident: #9e6a00;
-  --sql-selection: rgba(31, 111, 209, 0.22);
-  --sql-active-line: rgba(31, 111, 209, 0.05);
-  --sql-bracket: rgba(31, 111, 209, 0.2);
-  --sql-match: rgba(183, 121, 31, 0.18);
-  --sql-error-bg: rgba(217, 58, 55, 0.14);
-  --sql-error-line: rgba(217, 58, 55, 0.06);
-  --sql-exec: rgba(20, 147, 94, 0.1);
-  --grid-odd: rgba(20, 30, 50, 0.025);
-  --grid-new: rgba(20, 147, 94, 0.1);
-  --grid-deleted: rgba(217, 58, 55, 0.1);
-  --grid-modified: rgba(183, 121, 31, 0.16);
+  --sql-kw: #1f45a8;
+  --sql-str: #2d7a35;
+  --sql-num: #2457c5;
+  --sql-comment: #8a8e96;
+  --sql-type: #7a2d86;
+  --sql-ident: #8a6200;
+  --sql-active-line: color-mix(in srgb, var(--accent) 5%, transparent);
+  --grid-odd: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+
+:root {
+  --sql-selection: color-mix(in srgb, var(--accent) 28%, transparent);
+  --sql-bracket: color-mix(in srgb, var(--accent) 26%, transparent);
+  --sql-match: var(--warn-soft);
+  --sql-error-bg: color-mix(in srgb, var(--danger) 17%, transparent);
+  --sql-error-line: color-mix(in srgb, var(--danger) 7%, transparent);
+  --sql-exec: var(--ok-soft);
+  --grid-new: var(--ok-soft);
+  --grid-deleted: var(--danger-soft);
+  --grid-modified: color-mix(in srgb, var(--warn) 18%, transparent);
 }
 
 body.resizing-row {
@@ -57,7 +53,7 @@ body.resizing-row {
   min-height: 0;
   overflow: hidden;
   background: var(--bg);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .dbc-toolbar {
@@ -71,24 +67,38 @@ body.resizing-row {
   flex-shrink: 0;
   flex-wrap: wrap;
 }
-.dbc-toolbar .btn.small {
+/* Execute, Script, Explain (and ANALYZE): one compact group. */
+.btn-group.dbc-run {
+  height: 26px;
+}
+.btn-group.dbc-run .btn.small {
+  height: 24px;
+}
+.btn-group.dbc-run .icon-btn.small {
+  border-radius: 0;
+}
+.dbc-analyze {
   height: 24px;
   padding: 0 8px;
-  gap: 5px;
-}
-.dbc-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--text-dim);
+  letter-spacing: 0.4px;
   cursor: pointer;
-  margin: 0 4px 0 2px;
 }
-.dbc-check input {
-  accent-color: var(--accent);
-  margin: 0;
+.dbc-analyze:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.dbc-analyze.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.dbc-analyze:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .btn.dbc-cancel {
   color: var(--danger);
@@ -98,40 +108,36 @@ body.resizing-row {
   width: 1px;
   height: 18px;
   background: var(--border-strong);
-  margin: 0 6px;
+  margin: 0 8px;
 }
 .segmented.dbc-seg {
   margin: 0;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--r-md);
 }
 .segmented.dbc-seg button {
-  padding: 2px 9px;
-  font-size: 11.5px;
-  border-radius: 4px;
-}
-.segmented.dbc-seg button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  border-radius: var(--r-sm);
 }
 .dbc-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: var(--bg-hover);
   color: var(--text-dim);
   white-space: nowrap;
 }
 .dbc-badge.warn {
-  background: rgba(240, 180, 76, 0.16);
+  background: var(--warn-soft);
   color: var(--warn);
 }
 .dbc-badge.danger {
-  background: rgba(242, 97, 94, 0.16);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 .dbc-time {
@@ -142,16 +148,12 @@ body.resizing-row {
   justify-content: flex-end;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
-}
-.icon-btn.on {
-  background: var(--bg-hover);
-  color: var(--text);
+  font-size: var(--fs-xs);
 }
 .dbc-db {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--text-dim);
   margin-left: 4px;
 }
@@ -159,12 +161,12 @@ body.resizing-row {
 .dbe-select {
   height: 24px;
   max-width: 200px;
-  padding: 0 6px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-input);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 .dbc-db select:focus,
@@ -216,7 +218,7 @@ body.resizing-row {
   align-items: center;
   gap: 1px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   flex-shrink: 0;
@@ -226,15 +228,15 @@ body.resizing-row {
 .dbc-rtab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 27px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 .dbc-rtab:hover {
@@ -252,9 +254,9 @@ body.resizing-row {
   border-bottom-color: var(--danger);
 }
 .dbc-rcount {
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 8px;
+  font-size: var(--fs-xs);
+  padding: 0 4px;
+  border-radius: var(--r-md);
   background: var(--bg-hover);
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
@@ -262,9 +264,9 @@ body.resizing-row {
 .dbc-running {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding-right: 4px;
   font-variant-numeric: tabular-nums;
 }
@@ -287,11 +289,11 @@ body.resizing-row {
   text-align: center;
 }
 .dbc-empty-hint {
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .dbc-error {
-  padding: 12px 14px;
+  padding: 12px 16px;
   overflow: auto;
   user-select: text;
   -webkit-user-select: text;
@@ -303,8 +305,8 @@ body.resizing-row {
   align-items: flex-start;
   color: var(--danger);
   font-weight: 600;
-  font-size: 12.5px;
-  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  margin-bottom: 8px;
   white-space: pre-wrap;
 }
 .dbc-error-title svg {
@@ -313,8 +315,8 @@ body.resizing-row {
 }
 .dbc-error-row {
   display: flex;
-  gap: 10px;
-  margin: 2px 0 2px 23px;
+  gap: 8px;
+  margin: 2px 0 2px 24px;
   white-space: pre-wrap;
 }
 .dbc-error-row b {
@@ -324,20 +326,20 @@ body.resizing-row {
 }
 .dbc-error-meta {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   align-items: center;
-  margin: 8px 0 4px 23px;
+  margin: 8px 0 4px 24px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .dbc-error .hint {
-  margin: 6px 0 0 23px;
+  margin: 8px 0 0 24px;
 }
 .dbc-messages,
 .dbc-output {
   flex: 1;
   overflow: auto;
-  padding: 6px 0;
+  padding: 8px 0;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -345,12 +347,12 @@ body.resizing-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 12px;
+  padding: 4px 12px;
 }
 .dbc-plan {
   flex: 1;
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   overflow: auto;
   user-select: text;
   -webkit-user-select: text;
@@ -361,7 +363,7 @@ body.resizing-row {
   align-items: baseline;
   gap: 8px;
   padding: 1px 12px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .dbc-out:hover {
@@ -425,24 +427,27 @@ body.resizing-row {
   flex-direction: column;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
 .dbc-pop-search {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 8px;
+  padding: 8px 8px;
   border-bottom: 1px solid var(--border);
   color: var(--text-faint);
+}
+.dbc-pop-search:focus-within {
+  border-bottom-color: var(--accent);
 }
 .dbc-pop-search input {
   flex: 1;
   border: none;
   outline: none;
   background: transparent;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .dbc-pop-list {
   overflow: auto;
@@ -453,9 +458,9 @@ body.resizing-row {
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -467,14 +472,14 @@ body.resizing-row {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 .dbc-hist-err {
   color: var(--danger);
 }
 .dbc-hist-sql {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   white-space: pre-wrap;
   overflow: hidden;
   display: -webkit-box;
@@ -483,13 +488,13 @@ body.resizing-row {
   word-break: break-all;
 }
 .dbc-pop-empty {
-  padding: 14px;
+  padding: 16px;
   text-align: center;
   color: var(--text-faint);
 }
 .check.dbc-inline-check {
-  margin: 0 6px 0 0;
-  font-size: 12px;
+  margin: 0 8px 0 0;
+  font-size: var(--fs-sm);
 }
 
 /* ------------------------------------------------------------------ grid */
@@ -501,6 +506,10 @@ body.resizing-row {
   flex-direction: column;
   position: relative;
 }
+.rg-scroll:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
 .rg-scroll {
   flex: 1;
   min-height: 0;
@@ -508,8 +517,8 @@ body.resizing-row {
   position: relative;
   outline: none;
   background: var(--bg);
-  font-family: 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
 }
 .rg-head {
   position: sticky;
@@ -552,14 +561,14 @@ body.resizing-row {
 }
 .rg-hname {
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
 }
 .rg-htype {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
@@ -597,10 +606,10 @@ body.resizing-row {
   left: 0;
   z-index: 1;
   flex-shrink: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   line-height: 21px;
   text-align: right;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -615,7 +624,7 @@ body.resizing-row {
 .rg-cell {
   position: relative;
   flex-shrink: 0;
-  padding: 0 7px;
+  padding: 0 8px;
   line-height: 21px;
   white-space: nowrap;
   overflow: hidden;
@@ -649,21 +658,21 @@ body.resizing-row {
 .rg-foot {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: 24px;
-  padding: 0 4px 0 10px;
+  padding: 0 4px 0 8px;
   border-top: 1px solid var(--border);
   background: var(--bg-panel);
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   flex-shrink: 0;
   white-space: nowrap;
   overflow: hidden;
 }
 .rg-trunc {
-  padding: 0 7px;
-  border-radius: 8px;
-  background: rgba(240, 180, 76, 0.16);
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
   color: var(--warn);
   font-weight: 600;
 }
@@ -710,32 +719,32 @@ body.resizing-row {
   display: flex;
   background: var(--bg-input);
   box-shadow: 0 0 0 2px var(--accent), var(--shadow);
-  border-radius: 2px;
+  border-radius: var(--r-sm);
 }
 .rg-editor textarea {
   flex: 1;
   min-width: 120px;
   min-height: 22px;
   max-height: 180px;
-  padding: 2px 6px;
+  padding: 2px 8px;
   border: none;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--text);
   line-height: 18px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: pre;
 }
 .rg-editor-null {
   align-self: flex-start;
   height: 22px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: none;
   border-left: 1px solid var(--border);
   background: var(--bg-panel);
   color: var(--text-faint);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-style: italic;
   cursor: pointer;
 }
@@ -748,17 +757,20 @@ body.resizing-row {
   height: 100%;
   min-height: 420px;
   resize: none;
-  padding: 10px;
+  padding: 8px;
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: var(--bg-input);
   color: var(--text);
   outline: none;
   line-height: 1.5;
   white-space: pre;
 }
+.rg-viewer:focus {
+  border-color: var(--accent);
+}
 .rg-viewer-null {
-  padding: 30px;
+  padding: 32px;
   text-align: center;
   font-style: italic;
   color: var(--text-faint);
@@ -778,14 +790,14 @@ body.resizing-row {
   white-space: nowrap;
 }
 .dbe-select {
-  margin-left: 6px;
+  margin-left: 8px;
 }
 .dbe-count {
   min-width: 16px;
   padding: 0 4px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.25);
-  font-size: 10px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--on-accent) 25%, transparent);
+  font-size: var(--fs-xs);
   line-height: 15px;
 }
 .dbe-filter {
@@ -803,7 +815,7 @@ body.resizing-row {
   min-width: 0;
   height: 24px;
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--bg-input);
   overflow: hidden;
 }
@@ -814,8 +826,8 @@ body.resizing-row {
   flex: 1.6;
 }
 .dbe-filter span {
-  padding: 0 7px;
-  font-size: 10.5px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--sql-kw);
   border-right: 1px solid var(--border);
@@ -827,7 +839,7 @@ body.resizing-row {
   height: 100%;
   border: none;
   outline: none;
-  padding: 0 7px;
+  padding: 0 8px;
   background: transparent;
 }
 .dbe-grid {
@@ -859,11 +871,11 @@ body.resizing-row {
 }
 .dbe-error {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin: 16px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: rgba(242, 97, 94, 0.1);
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
   color: var(--danger);
   user-select: text;
   -webkit-user-select: text;
@@ -879,13 +891,13 @@ body.resizing-row {
 .dbe-error-msg {
   color: var(--text);
   white-space: pre-wrap;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .dbe-preview {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: var(--bg-input);
   white-space: pre-wrap;
   user-select: text;
@@ -896,10 +908,10 @@ body.resizing-row {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 7px;
-  background: rgba(242, 97, 94, 0.1);
+  padding: 8px 8px;
+  margin-bottom: 8px;
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
   color: var(--danger);
   white-space: pre-wrap;
   user-select: text;

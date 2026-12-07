@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // TableData returns a page of a table or view for the data editor (schema is
@@ -17,7 +19,11 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 	if schema == "" {
 		schema = db
 	}
-	pool, err := m.poolOf(tabID, "")
+	t, err := m.tab(tabID)
+	if err != nil {
+		return TableData{}, err
+	}
+	pool, err := t.pool("")
 	if err != nil {
 		return TableData{}, err
 	}
@@ -69,14 +75,26 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 	if len(sets) > 0 {
 		out.Result = sets[0]
 	}
-	// Total, abandoned (-1) when it takes too long.
-	cctx, ccancel := context.WithTimeout(ctx, countTimeout)
+	// Total, abandoned (-1) when it takes too long: stopped by the server
+	// (the client deadline, a bit later, only covers a server that ignores the
+	// limit, and costs the connection).
+	cctx, ccancel := context.WithTimeout(ctx, countTimeout+2*time.Second)
 	var total int64
-	if conn.QueryRowContext(cctx, "SELECT COUNT(*)"+from+where).Scan(&total) == nil {
+	if conn.QueryRowContext(cctx, countSQL(t.mariadb, from+where)).Scan(&total) == nil {
 		out.Total = total
 	}
 	ccancel()
 	return out, nil
+}
+
+// countSQL counts the rows of "FROM … WHERE …" within countTimeout on the
+// server: MAX_EXECUTION_TIME hint for MySQL (a comment for MariaDB), SET
+// STATEMENT max_statement_time for MariaDB (a syntax error for MySQL).
+func countSQL(mariadb bool, fromWhere string) string {
+	if mariadb {
+		return "SET STATEMENT max_statement_time = " + strconv.FormatFloat(countTimeout.Seconds(), 'f', -1, 64) + " FOR SELECT COUNT(*)" + fromWhere
+	}
+	return "SELECT /*+ MAX_EXECUTION_TIME(" + strconv.FormatInt(countTimeout.Milliseconds(), 10) + ") */ COUNT(*)" + fromWhere
 }
 
 // stripStrings removes the quoted parts of an SQL fragment.
@@ -133,7 +151,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	for _, ch := range changes {
 		switch ch.Kind {
 		case "insert":
-			cols := orderedKeys(ch.Values, columns)
+			cols := sqldb.OrderedKeys(ch.Values, columns)
 			if len(cols) == 0 {
 				s := "INSERT INTO " + qname + " () VALUES ();"
 				stmts = append(stmts, stmt{preview: s, sql: s})
@@ -149,7 +167,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			head := fmt.Sprintf("INSERT INTO %s (%s)\nVALUES ", qname, strings.Join(names, ", "))
 			stmts = append(stmts, stmt{preview: head + "(" + strings.Join(lits, ", ") + ");", sql: head + "(" + strings.Join(marks, ", ") + ")", args: args})
 		case "update":
-			cols := orderedKeys(ch.Values, columns)
+			cols := sqldb.OrderedKeys(ch.Values, columns)
 			if len(cols) == 0 {
 				continue
 			}
@@ -214,9 +232,10 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	return script, nil
 }
 
-// arg is the driver argument of a cell value (string or nil).
+// arg is the driver argument of a cell value (string, nil, JSON number or
+// boolean: sqldb.FormatValue), sent as text.
 func arg(v interface{}) any {
-	if s, ok := v.(string); ok {
+	if s, ok := sqldb.FormatValue(v, true); ok {
 		return s
 	}
 	return nil
@@ -243,25 +262,4 @@ func keyCondition(keys []string, values map[string]interface{}) (string, string,
 		args = append(args, arg(v))
 	}
 	return strings.Join(prev, " AND "), strings.Join(conds, " AND "), args, nil
-}
-
-// orderedKeys returns the keys of m in the order of the table columns
-// (unknown names last, sorted).
-func orderedKeys(m map[string]interface{}, columns []string) []string {
-	keys := make([]string, 0, len(m))
-	seen := map[string]bool{}
-	for _, c := range columns {
-		if _, ok := m[c]; ok {
-			keys = append(keys, c)
-			seen[c] = true
-		}
-	}
-	var rest []string
-	for k := range m {
-		if !seen[k] {
-			rest = append(rest, k)
-		}
-	}
-	sort.Strings(rest)
-	return append(keys, rest...)
 }

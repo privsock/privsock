@@ -188,3 +188,63 @@ func TestFlowMissingPasswordAndRejection(t *testing.T) {
 		t.Fatal("a wrong password must be reported")
 	}
 }
+
+// An expired password: after the password, the identity service sends a new
+// package with a RESET mechanism whose answer is the new password (sent as
+// typed, spaces included); it then confirms without logging in
+// (NoncommitalSuccess) and the flow starts again with the new password.
+func TestFlowExpiredPasswordReset(t *testing.T) {
+	config.DisableCertificateVerification()
+	mux := http.NewServeMux()
+	reply := func(w http.ResponseWriter, v interface{}) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("/Security/StartAuthentication", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]interface{}{"Success": true, "Result": map[string]interface{}{"SessionId": "s1", "Challenges": []interface{}{
+			map[string]interface{}{"Mechanisms": []interface{}{map[string]interface{}{"Name": "UP", "AnswerType": "Text", "MechanismId": "m-up", "PromptMechChosen": "Password"}}},
+		}}})
+	})
+	var newPassword string
+	mux.HandleFunc("/Security/AdvanceAuthentication", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch body["MechanismId"] {
+		case "m-up":
+			if body["Answer"] == newPassword {
+				reply(w, map[string]interface{}{"Success": true, "Result": map[string]interface{}{"Summary": "LoginSuccess", "Token": fakeJWT(map[string]interface{}{"subdomain": "acme"})}})
+				return
+			}
+			reply(w, map[string]interface{}{"Success": true, "Result": map[string]interface{}{"Summary": "NewPackage", "Challenges": []interface{}{
+				map[string]interface{}{"Mechanisms": []interface{}{map[string]interface{}{
+					"Name": "RESET", "AnswerType": "Text", "MechanismId": "m-reset",
+					"PasswordComplexityHint": "Must be at least 8 characters long.",
+				}}},
+			}}})
+		case "m-reset":
+			// As the real service: the change is confirmed without logging
+			// in, the authentication starts again with the new password.
+			newPassword = body["Answer"]
+			reply(w, map[string]interface{}{"Success": true, "Result": map[string]interface{}{"Summary": "NoncommitalSuccess"}})
+		}
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+
+	done := false
+	flow := newTestFlow(func(Step) {}, func(*Result) { done = true })
+	step, err := flow.Start("john@example.cloud.1", "old", "", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Kind != StepNewPassword || step.Message != "Must be at least 8 characters long." || step.Mechanism == nil || step.Mechanism.Name != "reset" {
+		t.Fatalf("expected the new password step, got %+v", step)
+	}
+	step, err = flow.Answer(" New pass 1 ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Kind != StepDone || !done || newPassword != " New pass 1 " {
+		t.Fatalf("step %+v, done %v, sent %q", step, done, newPassword)
+	}
+}

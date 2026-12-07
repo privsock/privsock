@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
-import { api } from '../api';
-import { Modal } from '../components/Dialogs';
+import { CopyButton } from '../components/CopyButton';
+import { Modal } from '../components/Modal';
 import { t } from '../i18n';
 import type { Cell } from './dbapi';
 import { prettyJson } from './grid-format';
@@ -10,18 +9,13 @@ import { prettyJson } from './grid-format';
 export default function ValueViewer({ column, type, value, onClose }: { column: string; type: string; value: Cell; onClose: () => void }) {
   const pretty = useMemo(() => (value === null ? null : prettyJson(value)), [value]);
   const [formatted, setFormatted] = useState(pretty !== null);
-  const [copied, setCopied] = useState(false);
   const text = value === null ? '' : formatted && pretty !== null ? pretty : value;
-  const copy = async () => {
-    await api.copy(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
-  };
   return (
     <Modal
       title={column}
-      wide
+      size="lg"
       onClose={onClose}
+      closeOnBackdrop
       footer={
         <>
           <span className="muted mono">{type}</span>
@@ -33,10 +27,7 @@ export default function ValueViewer({ column, type, value, onClose }: { column: 
               {t('db.formatted_json')}
             </label>
           )}
-          <button className="btn small" onClick={copy} disabled={value === null}>
-            {copied ? <Check size={14} className="ok" /> : <Copy size={14} />}
-            {t('common.copy')}
-          </button>
+          <CopyButton className="btn small" text={text} label={t('common.copy')} size={14} disabled={value === null} />
           <button className="btn small primary" onClick={onClose}>{t('common.close')}</button>
         </>
       }

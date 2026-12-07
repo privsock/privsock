@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
 	"privsock/internal/i18n"
 	"privsock/internal/store"
@@ -14,7 +15,14 @@ var assets embed.FS
 func main() {
 	st, err := store.Open()
 	if err != nil {
-		log.Fatalf("configuration illisible : %v", err)
+		// A corrupted config.json: tell the user where it is and why it
+		// cannot be read (not only on the standard error, unseen when the
+		// application starts from Finder or Explorer), then exit.
+		path, _ := store.ConfigPath()
+		log.Printf("unreadable configuration %s: %v", path, err)
+		i18n.Set(i18n.Resolve(""))
+		showFatalError(i18n.T("app.config_unreadable_title"), i18n.Tf("app.config_unreadable", path, err))
+		os.Exit(1)
 	}
 	dataDir, err := store.Dir()
 	if err != nil {

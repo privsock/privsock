@@ -1,0 +1,138 @@
+/* Access requests (dual control): badges, request dialog, "My access requests". */
+.access-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.access-badge.tone-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.access-badge.tone-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.access-badge.tone-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.access-badge.tone-muted {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.access-required {
+  color: var(--danger);
+}
+.access-invalid {
+  margin: -4px 0 12px;
+  font-size: var(--fs-sm);
+  color: var(--danger);
+}
+.access-field-help {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+
+/* Detail panel: approval status and the justification notice. */
+.access-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+.access-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.access-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warn);
+}
+.access-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+.access-notice-text strong {
+  display: block;
+  font-weight: 600;
+}
+.access-notice-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* "My access requests" list. */
+.access-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+}
+.access-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.access-row {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.access-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+.access-row-target {
+  font-weight: 600;
+  font-size: var(--fs-md);
+  padding: 0;
+}
+.access-row-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+.access-kv {
+  display: block;
+}
+.access-kv .kv-row {
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  padding: 2px 0;
+}
+.access-details {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+}
+.access-details summary {
+  cursor: pointer;
+  color: var(--text-dim);
+}

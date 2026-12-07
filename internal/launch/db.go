@@ -1,6 +1,9 @@
 package launch
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // DBProxyPort is the port of the PAM PostgreSQL proxy.
 const DBProxyPort = 5432
@@ -13,19 +16,84 @@ func DBProxy(subdomain, platformDomain string) string {
 	return fmt.Sprintf("%s.postgres.%s", subdomain, platformDomain)
 }
 
+// OracleProxyPort is the port of the PAM Oracle proxy (TCPS).
+const OracleProxyPort = 2484
+
+// OracleProxy is the Oracle proxy host of the tenant.
+func OracleProxy(subdomain, platformDomain string) string {
+	return fmt.Sprintf("%s.oracle.%s", subdomain, platformDomain)
+}
+
+// OracleTarget is the target part of the Oracle service name: the address,
+// preceded by the vaulted account when there is one ("<account>@<address>";
+// the address alone for zero standing privileges), as in the tnsnames.ora
+// the platform generates.
+func OracleTarget(targetUser, address string) string {
+	if targetUser == "" {
+		return address
+	}
+	return targetUser + "@" + address
+}
+
+// OracleService is the service name asked of the proxy: the target (from
+// OracleTarget), then the service of the target database
+// ("[<account>@]<address>@<service>").
+func OracleService(target, service string) string {
+	if target == "" {
+		return service
+	}
+	return target + "@" + service
+}
+
+// OracleDescriptor is the connect descriptor of the proxy (TCPS) for a
+// service name (from OracleService), as in the platform's tnsnames.ora. The
+// user is authenticated by the MFA caching wallet: "/@<descriptor>".
+func OracleDescriptor(host string, port int, service string) string {
+	clean := strings.NewReplacer("(", "", ")", "", "=", "", " ", "").Replace
+	return fmt.Sprintf("(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=%s)(PORT=%d))(CONNECT_DATA=(SERVER=DEDICATED)(SERVICE_NAME=%s)))",
+		clean(host), port, clean(service))
+}
+
+// OracleConnect is the EZConnect string of a server and a service, with the
+// user name quoted (the PAM user names hold @ and #), for sqlplus and SQLcl:
+// "user"@<scheme>://host:port/service. scheme is "tcps" (the proxy, or a
+// development server with TLS) or "tcp".
+func OracleConnect(scheme, host string, port int, user, service string) string {
+	return fmt.Sprintf(`"%s"@%s://%s:%d/%s`, strings.ReplaceAll(user, `"`, ""), scheme, host, port, service)
+}
+
 // MySQLProxy is the MySQL / MariaDB proxy host of the tenant.
 func MySQLProxy(subdomain, platformDomain string) string {
 	return fmt.Sprintf("%s.mysql.%s", subdomain, platformDomain)
 }
 
+// MySQLOptions are the options of the mysql client command line.
+type MySQLOptions struct {
+	Port     int    // 0 = MySQLProxyPort
+	SSLMode  string // "verify-full" ("" too), "require" (no verification) or "disable" (development)
+	Database string // "" = none
+}
+
 // MySQLCommand is the mysql client command line to the proxy (the token is
 // typed at the password prompt, or MYSQL_PWD): the proxy needs the password
-// in clear text (over TLS), and its certificate is verified.
-func MySQLCommand(client, host, user, db string) []string {
-	args := []string{client, "--host=" + host, fmt.Sprintf("--port=%d", MySQLProxyPort), "--user=" + user,
-		"--enable-cleartext-plugin", "--ssl-mode=VERIFY_IDENTITY"}
-	if db != "" {
-		args = append(args, "--database="+db)
+// in clear text, over TLS, and its certificate is verified unless SSLMode is
+// "require". Without TLS ("disable", development servers) the clear text
+// password is not enabled either.
+func MySQLCommand(client, host, user string, o MySQLOptions) []string {
+	port := o.Port
+	if port == 0 {
+		port = MySQLProxyPort
+	}
+	args := []string{client, "--host=" + host, fmt.Sprintf("--port=%d", port), "--user=" + user}
+	switch o.SSLMode {
+	case "disable":
+	case "require":
+		args = append(args, "--enable-cleartext-plugin", "--ssl-mode=REQUIRED")
+	default:
+		args = append(args, "--enable-cleartext-plugin", "--ssl-mode=VERIFY_IDENTITY")
+	}
+	if o.Database != "" {
+		args = append(args, "--database="+o.Database)
 	}
 	return args
 }

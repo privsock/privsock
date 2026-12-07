@@ -1,0 +1,551 @@
+package oracle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/sijms/go-ora/v2/network"
+
+	"privsock/internal/i18n"
+)
+
+// queryRows runs a dictionary query and calls fn for each row, the values
+// formatted as text ("" for NULL).
+func queryRows(ctx context.Context, q querier, query string, args []any, fn func(cols []string, null []bool)) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	names, _ := rows.Columns()
+	vals := make([]any, len(names))
+	ptrs := make([]any, len(names))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	cols := make([]string, len(names))
+	null := make([]bool, len(names))
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		for i, v := range vals {
+			if s := textValue(v); s != nil {
+				cols[i], null[i] = *s, false
+			} else {
+				cols[i], null[i] = "", true
+			}
+		}
+		fn(cols, null)
+	}
+	return rows.Err()
+}
+
+func atoi64(s string) int64 {
+	var n int64
+	for _, c := range strings.TrimSpace(s) {
+		if c < '0' || c > '9' {
+			return n
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n
+}
+
+// metaError reports an error of a dictionary query: a refusal of the proxy
+// (opening a connection) as such, a timeout, an error of the server, a lost
+// connection, or a request the driver refused.
+func metaError(err error) error {
+	var pr *proxyRefusedError
+	if errors.As(err, &pr) {
+		return connectError(err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return i18n.Error("db.statement_timeout")
+	}
+	if q := toQueryError(err, ""); q != nil {
+		return i18n.Errorf("oracle.server_error", q.Message)
+	}
+	if isConnError(err) {
+		return i18n.Errorf("oracle.connection_lost", err)
+	}
+	return i18n.Errorf("oracle.request_failed", err)
+}
+
+// invalidIdentifier tells ORA-00904 (a column the server does not have).
+func invalidIdentifier(err error) bool {
+	var oe *network.OracleError
+	return errors.As(err, &oe) && oe.ErrCode == 904
+}
+
+// Databases returns the service the tab is connected to (the only database).
+func (m *Manager) Databases(tabID string) ([]Database, error) {
+	t, err := m.tab(tabID)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := t.db()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	d := Database{Name: t.params.Database, SizeBytes: -1, AllowConn: true}
+	_ = pool.QueryRowContext(ctx, `SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_CHARACTERSET'`).Scan(&d.Encoding)
+	_ = pool.QueryRowContext(ctx, `SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_SORT'`).Scan(&d.Collation)
+	return []Database{d}, nil
+}
+
+// Schemas lists the users of the database (the schemas), the ones maintained
+// by Oracle marked as system (12c+).
+func (m *Manager) Schemas(tabID, db string) ([]Schema, error) {
+	pool, err := m.poolOf(tabID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	out := []Schema{}
+	err = queryRows(ctx, pool, `SELECT username, oracle_maintained FROM all_users ORDER BY username`, nil, func(c []string, _ []bool) {
+		out = append(out, Schema{Name: c[0], System: c[1] == "Y"})
+	})
+	if err != nil {
+		// Before 12c: no oracle_maintained column.
+		out = out[:0]
+		err = queryRows(ctx, pool, `SELECT username FROM all_users ORDER BY username`, nil, func(c []string, _ []bool) {
+			out = append(out, Schema{Name: c[0], System: systemSchema(c[0])})
+		})
+	}
+	if err != nil {
+		return nil, metaError(err)
+	}
+	return out, nil
+}
+
+func systemSchema(name string) bool {
+	switch name {
+	case "SYS", "SYSTEM", "XDB", "OUTLN", "DBSNMP", "APPQOSSYS", "AUDSYS", "CTXSYS", "DVSYS", "GSMADMIN_INTERNAL",
+		"LBACSYS", "MDSYS", "OJVMSYS", "OLAPSYS", "ORDDATA", "ORDSYS", "WMSYS", "ANONYMOUS", "GGSYS", "DBSFWUSER":
+		return true
+	}
+	return false
+}
+
+// Objects lists the tables, views, materialized views, sequences, routines
+// (functions, procedures, packages) and types of a schema.
+func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
+	pool, err := m.poolOf(tabID)
+	if err != nil {
+		return SchemaObjects{}, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	out := SchemaObjects{Relations: []Relation{}, Routines: []Routine{}, Types: []string{}}
+	comments := map[string]string{}
+	_ = queryRows(ctx, pool, `SELECT table_name, comments FROM all_tab_comments WHERE owner = :1 AND comments IS NOT NULL`, []any{schema},
+		func(c []string, _ []bool) { comments[c[0]] = c[1] })
+	mviews := map[string]bool{}
+	_ = queryRows(ctx, pool, `SELECT mview_name FROM all_mviews WHERE owner = :1`, []any{schema}, func(c []string, _ []bool) { mviews[c[0]] = true })
+	err = queryRows(ctx, pool, `SELECT table_name, num_rows FROM all_tables WHERE owner = :1 AND nested = 'NO' AND secondary = 'N' ORDER BY table_name`,
+		[]any{schema}, func(c []string, null []bool) {
+			if mviews[c[0]] {
+				return // the container table of a materialized view
+			}
+			r := Relation{Name: c[0], Kind: "table", Comment: comments[c[0]], RowEstimate: -1, SizeBytes: -1}
+			if !null[1] {
+				r.RowEstimate = atoi64(c[1])
+			}
+			out.Relations = append(out.Relations, r)
+		})
+	if err != nil {
+		return SchemaObjects{}, metaError(err)
+	}
+	_ = queryRows(ctx, pool, `SELECT view_name FROM all_views WHERE owner = :1 ORDER BY view_name`, []any{schema}, func(c []string, _ []bool) {
+		out.Relations = append(out.Relations, Relation{Name: c[0], Kind: "view", Comment: comments[c[0]], RowEstimate: -1, SizeBytes: -1})
+	})
+	for name := range mviews {
+		out.Relations = append(out.Relations, Relation{Name: name, Kind: "matview", Comment: comments[name], RowEstimate: -1, SizeBytes: -1})
+	}
+	_ = queryRows(ctx, pool, `SELECT sequence_name FROM all_sequences WHERE sequence_owner = :1 ORDER BY sequence_name`, []any{schema}, func(c []string, _ []bool) {
+		out.Relations = append(out.Relations, Relation{Name: c[0], Kind: "sequence", RowEstimate: -1, SizeBytes: -1})
+	})
+	sort.SliceStable(out.Relations, func(i, j int) bool { return out.Relations[i].Name < out.Relations[j].Name })
+
+	args := map[string]string{}
+	returns := map[string]string{}
+	_ = queryRows(ctx, pool, `SELECT object_name, argument_name, in_out, data_type, position FROM all_arguments
+		WHERE owner = :1 AND package_name IS NULL AND data_level = 0 ORDER BY object_name, overload, sequence`, []any{schema},
+		func(c []string, null []bool) {
+			if c[4] == "0" || null[1] { // the return value of a function
+				if c[4] == "0" {
+					returns[c[0]] = c[3]
+				}
+				return
+			}
+			a := c[1] + " " + strings.ReplaceAll(c[2], "/", " ") + " " + c[3]
+			if args[c[0]] != "" {
+				a = args[c[0]] + ", " + a
+			}
+			args[c[0]] = a
+		})
+	_ = queryRows(ctx, pool, `SELECT object_name, object_type, status FROM all_objects
+		WHERE owner = :1 AND object_type IN ('FUNCTION', 'PROCEDURE', 'PACKAGE') ORDER BY object_name`, []any{schema},
+		func(c []string, _ []bool) {
+			r := Routine{Name: c[0], Kind: strings.ToLower(c[1]), Arguments: args[c[0]], Returns: returns[c[0]], Language: "plsql", Owner: schema}
+			if c[2] != "VALID" {
+				r.Comment = strings.ToLower(c[2])
+			}
+			out.Routines = append(out.Routines, r)
+		})
+	_ = queryRows(ctx, pool, `SELECT type_name FROM all_types WHERE owner = :1 ORDER BY type_name`, []any{schema}, func(c []string, _ []bool) {
+		out.Types = append(out.Types, c[0])
+	})
+	return out, nil
+}
+
+// TableDetails describes a table, view or materialized view.
+func (m *Manager) TableDetails(tabID, db, schema, table string) (TableDetails, error) {
+	pool, err := m.poolOf(tabID)
+	if err != nil {
+		return TableDetails{}, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	return tableDetails(ctx, pool, schema, table)
+}
+
+func tableDetails(ctx context.Context, q querier, schema, table string) (TableDetails, error) {
+	d := TableDetails{Schema: schema, Name: table, Columns: []Column{}, Constraints: []Constraint{}, Indexes: []Index{}, Triggers: []Trigger{}, PrimaryKey: []string{}}
+	err := queryRows(ctx, q, `SELECT object_type FROM all_objects WHERE owner = :1 AND object_name = :2
+		AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW') ORDER BY DECODE(object_type, 'MATERIALIZED VIEW', 0, 1)`,
+		[]any{schema, table}, func(c []string, _ []bool) {
+			if d.Kind != "" {
+				return
+			}
+			d.Kind = map[string]string{"TABLE": "table", "VIEW": "view", "MATERIALIZED VIEW": "matview"}[c[0]]
+		})
+	if err != nil {
+		return d, metaError(err)
+	}
+	if d.Kind == "" {
+		return d, i18n.Errorf("oracle.table_not_found", schema, table)
+	}
+	_ = queryRows(ctx, q, `SELECT comments FROM all_tab_comments WHERE owner = :1 AND table_name = :2`, []any{schema, table},
+		func(c []string, _ []bool) { d.Comment = c[0] })
+
+	colComments := map[string]string{}
+	_ = queryRows(ctx, q, `SELECT column_name, comments FROM all_col_comments WHERE owner = :1 AND table_name = :2 AND comments IS NOT NULL`,
+		[]any{schema, table}, func(c []string, _ []bool) { colComments[c[0]] = c[1] })
+	identity := map[string]string{}
+	_ = queryRows(ctx, q, `SELECT column_name, generation_type FROM all_tab_identity_cols WHERE owner = :1 AND table_name = :2`,
+		[]any{schema, table}, func(c []string, _ []bool) { identity[c[0]] = strings.ToLower(c[1]) })
+	err = queryRows(ctx, q, `SELECT column_name, data_type, data_length, data_precision, data_scale, char_length, char_used,
+		nullable, data_default, column_id, virtual_column
+		FROM all_tab_cols WHERE owner = :1 AND table_name = :2 AND hidden_column = 'NO' ORDER BY column_id`,
+		[]any{schema, table}, func(c []string, null []bool) {
+			col := Column{Name: c[0], Type: columnType(c, null), Nullable: c[7] == "Y", Comment: colComments[c[0]], Position: int(atoi64(c[9]))}
+			if !null[8] {
+				col.Default = strings.TrimSpace(c[8])
+			}
+			if g, ok := identity[c[0]]; ok {
+				col.Identity, col.Default = g, ""
+			}
+			col.Generated = c[10] == "YES"
+			d.Columns = append(d.Columns, col)
+		})
+	if err != nil {
+		return d, metaError(err)
+	}
+
+	// Constraints with their columns.
+	type cons struct {
+		Constraint
+		refOwner, refName string
+	}
+	byName := map[string]*cons{}
+	var order []string
+	consQuery := `SELECT c.constraint_name, c.constraint_type, %s, c.r_owner, c.r_constraint_name, cc.column_name
+		FROM all_constraints c LEFT JOIN all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+		WHERE c.owner = :1 AND c.table_name = :2 AND c.constraint_type IN ('P', 'U', 'R', 'C')
+		ORDER BY c.constraint_name, cc.position`
+	scan := func(c []string, null []bool) {
+		k := byName[c[0]]
+		if k == nil {
+			kind := map[string]string{"P": "primary", "U": "unique", "R": "foreign", "C": "check"}[c[1]]
+			k = &cons{Constraint: Constraint{Name: c[0], Kind: kind, Columns: []string{}, RefColumns: []string{}}, refOwner: c[3], refName: c[4]}
+			if kind == "check" {
+				k.Definition = "CHECK (" + c[2] + ")"
+			}
+			byName[c[0]] = k
+			order = append(order, c[0])
+		}
+		if !null[5] {
+			k.Columns = append(k.Columns, c[5])
+		}
+	}
+	// search_condition_vc: 12.2+; search_condition (LONG) before. Any other
+	// failure is reported: without the primary key the data editor would
+	// fall back to ROWID.
+	if err := queryRows(ctx, q, fmt.Sprintf(consQuery, "c.search_condition_vc"), []any{schema, table}, scan); err != nil {
+		if !invalidIdentifier(err) {
+			return d, metaError(err)
+		}
+		byName, order = map[string]*cons{}, nil
+		if err := queryRows(ctx, q, fmt.Sprintf(consQuery, "c.search_condition"), []any{schema, table}, scan); err != nil {
+			return d, metaError(err)
+		}
+	}
+	for _, n := range order {
+		k := byName[n]
+		// NOT NULL constraints are checks too: shown as the column's nullability.
+		if k.Kind == "check" && strings.HasSuffix(strings.ToUpper(k.Definition), "IS NOT NULL)") && len(k.Columns) == 1 {
+			continue
+		}
+		switch k.Kind {
+		case "primary":
+			d.PrimaryKey = k.Columns
+			k.Definition = "PRIMARY KEY (" + quoteList(k.Columns) + ")"
+		case "unique":
+			k.Definition = "UNIQUE (" + quoteList(k.Columns) + ")"
+		case "foreign":
+			k.RefSchema = k.refOwner
+			_ = queryRows(ctx, q, `SELECT c.table_name, cc.column_name FROM all_constraints c
+				JOIN all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+				WHERE c.owner = :1 AND c.constraint_name = :2 ORDER BY cc.position`, []any{k.refOwner, k.refName}, func(c []string, _ []bool) {
+				k.RefTable = c[0]
+				k.RefColumns = append(k.RefColumns, c[1])
+			})
+			k.Definition = "FOREIGN KEY (" + quoteList(k.Columns) + ") REFERENCES " + qualify(k.RefSchema, k.RefTable) + " (" + quoteList(k.RefColumns) + ")"
+		}
+		d.Constraints = append(d.Constraints, k.Constraint)
+	}
+
+	// Indexes.
+	idx := map[string]*Index{}
+	var idxOrder []string
+	_ = queryRows(ctx, q, `SELECT i.index_name, i.uniqueness, i.index_type, ic.column_name, e.column_expression
+		FROM all_indexes i JOIN all_ind_columns ic ON ic.index_owner = i.owner AND ic.index_name = i.index_name
+		LEFT JOIN all_ind_expressions e ON e.index_owner = ic.index_owner AND e.index_name = ic.index_name AND e.column_position = ic.column_position
+		WHERE i.table_owner = :1 AND i.table_name = :2 ORDER BY i.index_name, ic.column_position`, []any{schema, table},
+		func(c []string, null []bool) {
+			ix := idx[c[0]]
+			if ix == nil {
+				ix = &Index{Name: c[0], Unique: c[1] == "UNIQUE", Method: strings.ToLower(c[2]), Columns: []string{}}
+				idx[c[0]] = ix
+				idxOrder = append(idxOrder, c[0])
+			}
+			col := c[3]
+			if !null[4] {
+				col = "(" + strings.TrimSpace(c[4]) + ")"
+			}
+			ix.Columns = append(ix.Columns, col)
+		})
+	for _, n := range idxOrder {
+		ix := idx[n]
+		for _, k := range d.Constraints {
+			if k.Kind == "primary" && k.Name == ix.Name {
+				ix.Primary = true
+			}
+		}
+		kw := "CREATE INDEX "
+		if ix.Unique {
+			kw = "CREATE UNIQUE INDEX "
+		}
+		ix.Definition = kw + qualify(schema, ix.Name) + " ON " + qualify(schema, table) + " (" + quoteList(ix.Columns) + ")"
+		d.Indexes = append(d.Indexes, *ix)
+	}
+
+	// Triggers.
+	_ = queryRows(ctx, q, `SELECT trigger_name, trigger_type, triggering_event, status FROM all_triggers
+		WHERE table_owner = :1 AND table_name = :2 ORDER BY trigger_name`, []any{schema, table}, func(c []string, _ []bool) {
+		d.Triggers = append(d.Triggers, Trigger{Name: c[0], Enabled: c[3] == "ENABLED", Definition: strings.ToUpper(c[1]) + " " + c[2]})
+	})
+	return d, nil
+}
+
+// columnType formats a column type as written in DDL: VARCHAR2(30 CHAR),
+// NUMBER(10,2)…
+func columnType(c []string, null []bool) string {
+	t := c[1]
+	switch t {
+	case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR":
+		size := c[5]
+		if c[6] == "B" && (t == "VARCHAR2" || t == "CHAR") {
+			return t + "(" + size + ")"
+		}
+		if t == "NVARCHAR2" || t == "NCHAR" {
+			return t + "(" + size + ")"
+		}
+		return t + "(" + size + " CHAR)"
+	case "RAW":
+		return t + "(" + c[2] + ")"
+	case "NUMBER":
+		switch {
+		case null[3] && null[4]:
+			return "NUMBER"
+		case null[3]:
+			return "NUMBER(*," + c[4] + ")"
+		case c[4] == "0" || null[4]:
+			return "NUMBER(" + c[3] + ")"
+		default:
+			return "NUMBER(" + c[3] + "," + c[4] + ")"
+		}
+	case "FLOAT":
+		if !null[3] {
+			return "FLOAT(" + c[3] + ")"
+		}
+	}
+	return t
+}
+
+func quoteList(cols []string) string {
+	q := make([]string, len(cols))
+	for i, c := range cols {
+		if strings.HasPrefix(c, "(") {
+			q[i] = c
+		} else {
+			q[i] = QuoteIdent(c)
+		}
+	}
+	return strings.Join(q, ", ")
+}
+
+// Roles lists the users and the roles of the database with their system
+// privileges and granted roles. Needs the DBA_* views (SELECT_CATALOG_ROLE);
+// otherwise the users of ALL_USERS and the roles of the session.
+func (m *Manager) Roles(tabID string) ([]Role, error) {
+	pool, err := m.poolOf(tabID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	return rolesOf(ctx, pool)
+}
+
+func rolesOf(ctx context.Context, q querier) ([]Role, error) {
+	byName := map[string]*Role{}
+	var order []string
+	add := func(name string) *Role {
+		if r := byName[name]; r != nil {
+			return r
+		}
+		r := &Role{Name: name, Login: true, Inherit: true, ConnLimit: -1, Privileges: []string{}, MemberOf: []string{}, Members: []string{}}
+		byName[name] = r
+		order = append(order, name)
+		return r
+	}
+	err := queryRows(ctx, q, `SELECT username, account_status, oracle_maintained, expiry_date FROM dba_users`, nil, func(c []string, _ []bool) {
+		r := add(c[0])
+		r.Login = c[1] == "OPEN" || strings.HasPrefix(c[1], "EXPIRED(GRACE)")
+		r.System = c[2] == "Y"
+		r.ValidUntil = c[3]
+	})
+	full := err == nil
+	if !full {
+		if err := queryRows(ctx, q, `SELECT username FROM all_users`, nil, func(c []string, _ []bool) {
+			add(c[0]).System = systemSchema(c[0])
+		}); err != nil {
+			return nil, metaError(err)
+		}
+	}
+	if full {
+		_ = queryRows(ctx, q, `SELECT role, oracle_maintained FROM dba_roles`, nil, func(c []string, _ []bool) {
+			r := add(c[0])
+			r.IsRole, r.Login, r.System = true, false, c[1] == "Y"
+		})
+		_ = queryRows(ctx, q, `SELECT grantee, privilege FROM dba_sys_privs`, nil, func(c []string, _ []bool) {
+			if r := byName[c[0]]; r != nil {
+				r.Privileges = append(r.Privileges, c[1])
+			}
+		})
+		_ = queryRows(ctx, q, `SELECT grantee, granted_role FROM dba_role_privs`, nil, func(c []string, _ []bool) {
+			if r := byName[c[0]]; r != nil {
+				r.MemberOf = append(r.MemberOf, c[1])
+			}
+			if role := byName[c[1]]; role != nil {
+				role.Members = append(role.Members, c[0])
+			}
+		})
+	} else {
+		_ = queryRows(ctx, q, `SELECT role FROM session_roles`, nil, func(c []string, _ []bool) {
+			r := add(c[0])
+			r.IsRole, r.Login = true, false
+		})
+	}
+	out := make([]Role, 0, len(order))
+	for _, n := range order {
+		r := byName[n]
+		r.Superuser = contains(r.MemberOf, "DBA")
+		r.CreateRole = contains(r.Privileges, "CREATE ROLE")
+		r.CreateDB = contains(r.Privileges, "CREATE TABLE")
+		switch {
+		case r.IsRole:
+			r.Login = false
+		case full && !r.Superuser && !contains(r.Privileges, "CREATE SESSION") && !hasSessionRole(byName, r):
+			r.Login = false // without CREATE SESSION a user cannot connect (a schema owner)
+		}
+		sort.Strings(r.Privileges)
+		sort.Strings(r.MemberOf)
+		out = append(out, *r)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].System != out[j].System {
+			return !out[i].System
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+// hasSessionRole reports whether a granted role gives CREATE SESSION
+// (CONNECT, or a role holding it).
+func hasSessionRole(roles map[string]*Role, r *Role) bool {
+	for _, g := range r.MemberOf {
+		if g == "CONNECT" {
+			return true
+		}
+		if role := roles[g]; role != nil && contains(role.Privileges, "CREATE SESSION") {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// Completion returns the schemas, and the columns of the tables and views of
+// the current user (as "TABLE" and "OWNER.TABLE").
+func (m *Manager) Completion(tabID, db string) (Completion, error) {
+	pool, err := m.poolOf(tabID)
+	if err != nil {
+		return Completion{}, err
+	}
+	ctx, cancel := metaCtx()
+	defer cancel()
+	out := Completion{Schemas: []string{}, Tables: map[string][]string{}}
+	_ = queryRows(ctx, pool, `SELECT username FROM all_users ORDER BY username`, nil, func(c []string, _ []bool) {
+		out.Schemas = append(out.Schemas, c[0])
+	})
+	var user string
+	_ = pool.QueryRowContext(ctx, `SELECT USER FROM dual`).Scan(&user)
+	err = queryRows(ctx, pool, `SELECT table_name, column_name FROM all_tab_columns WHERE owner = :1 ORDER BY table_name, column_id`,
+		[]any{user}, func(c []string, _ []bool) {
+			out.Tables[c[0]] = append(out.Tables[c[0]], c[1])
+			out.Tables[user+"."+c[0]] = append(out.Tables[user+"."+c[0]], c[1])
+		})
+	if err != nil {
+		return Completion{}, metaError(err)
+	}
+	return out, nil
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, XCircle } from 'lucide-react';
-import { Modal } from '../components/Dialogs';
+import { Modal } from '../components/Modal';
 import { t } from '../i18n';
 import type { Cell } from './dbapi';
 
@@ -73,7 +73,7 @@ export function ChangesPreview({ count, sql, error, loading, applying, onApply, 
   return (
     <Modal
       title={t('db.submit_changes')}
-      wide
+      size="lg"
       onClose={() => !applying && onClose()}
       footer={
         <>

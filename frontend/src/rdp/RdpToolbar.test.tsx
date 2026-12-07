@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,87 +13,83 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), api: mocks }));
 
-// jsdom has no layout: the toolbar's room and the widths of its parts are set
-// by the test (every button 100 px, the options group 600 px).
-let room = 2000;
-let observers: (() => void)[] = [];
 beforeEach(() => {
-  room = 2000;
-  observers = [];
   mocks.keyboardInfo.mockResolvedValue({ detected: 0x40c, layouts: [] });
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(private cb: () => void) {
-        observers.push(() => this.cb());
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-    if (this.classList.contains('rdp-options')) return 600;
-    return this.tagName === 'BUTTON' ? 100 : 0;
-  });
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains('rdp-toolbar') ? room : 0;
-  });
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
-function setup() {
+function setup(props: { status?: string; display?: boolean; onKeyboard?: (m: string) => void } = {}) {
   const view = createRef<RdpViewHandle>() as React.MutableRefObject<RdpViewHandle | null>;
   const handle = { ctrlAltDel: vi.fn(), typeText: vi.fn(), focus: vi.fn(), refreshSize: vi.fn() };
   view.current = handle;
   render(
-    <RdpToolbar title="srv01" status="connected" view={view} keyboard="scancode" onKeyboard={() => {}} serverLayout={0} onServerLayout={() => {}}>
+    <RdpToolbar
+      title="srv01"
+      status={props.status ?? 'connected'}
+      view={view}
+      keyboard="scancode"
+      onKeyboard={props.onKeyboard ?? (() => {})}
+      serverLayout={0}
+      onServerLayout={() => {}}
+      display={props.display}
+    >
       <button>Disconnect</button>
     </RdpToolbar>,
   );
   return handle;
 }
 
-const resize = (w: number) =>
-  act(() => {
-    room = w;
-    observers.forEach((o) => o());
-  });
+const openMenu = () => userEvent.click(screen.getByRole('button', { name: t('rdp.session_options') }));
 
 describe('RdpToolbar', () => {
-  it('shows the options inline when there is room', () => {
-    setup();
-    expect(screen.queryByTitle(t('rdp.session_options'))).toBeNull();
-    expect(document.querySelector('.rdp-options')!.classList.contains('measure')).toBe(false);
-  });
-
-  it('moves the options into the "…" menu when the window is narrow, and back', async () => {
+  it('shows Ctrl+Alt+Del and the caller actions as buttons with accessible names', async () => {
     const view = setup();
-    resize(700);
-    const options = document.querySelector('.rdp-options')!;
-    expect(options.classList.contains('measure')).toBe(true);
-    expect(options.hasAttribute('inert')).toBe(true);
-
-    await userEvent.click(screen.getByTitle(t('rdp.session_options')));
-    const item = screen.getByRole('menuitem', { name: t('rdp.refresh_resolution') });
-    await userEvent.click(item);
-    expect(view.refreshSize).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('menu')).toBeNull(); // closed after the action
-
-    resize(2000);
-    expect(screen.queryByTitle(t('rdp.session_options'))).toBeNull();
-    expect(options.classList.contains('measure')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: t('rdp.send_ctrl_alt_del') }));
+    expect(view.ctrlAltDel).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    // The session options are not in the bar itself.
+    expect(screen.queryByRole('button', { name: t('rdp.refresh_resolution') })).toBeNull();
   });
 
-  it('closes the menu with Escape', async () => {
+  it('keeps the session options in the "…" menu and closes it after an action', async () => {
+    const view = setup();
+    await openMenu();
+    await userEvent.click(screen.getByRole('menuitem', { name: t('rdp.refresh_resolution') }));
+    expect(view.refreshSize).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('switches the keyboard mode from the menu', async () => {
+    const onKeyboard = vi.fn();
+    setup({ onKeyboard });
+    await openMenu();
+    await userEvent.click(screen.getByRole('menuitem', { name: t('rdp.keyboard_physical') }));
+    expect(onKeyboard).toHaveBeenCalledWith('unicode');
+  });
+
+  it('disables Resolution when the server has no dynamic resolution', async () => {
+    setup({ display: false });
+    await openMenu();
+    const item = screen.getByRole('menuitem', { name: new RegExp(t('rdp.refresh_resolution')) }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+  });
+
+  it('disables the session actions until connected', async () => {
+    setup({ status: 'connecting' });
+    expect((screen.getByRole('button', { name: t('rdp.send_ctrl_alt_del') }) as HTMLButtonElement).disabled).toBe(true);
+    await openMenu();
+    expect((screen.getByRole('menuitem', { name: t('rdp.type_clipboard') }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('closes the menu with Escape, focus back on its button', async () => {
     setup();
-    resize(700);
-    await userEvent.click(screen.getByTitle(t('rdp.session_options')));
+    await openMenu();
     expect(screen.getByRole('menu')).toBeTruthy();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: t('rdp.session_options') }));
   });
 });

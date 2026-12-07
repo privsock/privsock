@@ -15,6 +15,7 @@ import { Braces, Copy, Download, Eye, FileJson, FileSpreadsheet, Tag } from 'luc
 import { api, errorMessage } from '../api';
 import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
+import { useDragResize } from '../components/useDragResize';
 import { locale, t } from '../i18n';
 import type { Cell, ResultColumn } from './dbapi';
 import { columnWidth, download, toCSV, toInsert, toJSON, toTSV } from './grid-format';
@@ -103,6 +104,7 @@ export default function ResultGrid(p: ResultGridProps) {
   const dialect = useDialect();
   const { columns, rows } = p;
   const toast = useToast();
+  const drag = useDragResize();
   const scroll = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
@@ -274,24 +276,15 @@ export default function ResultGrid(p: ResultGridProps) {
   };
 
   const startResize = (e: ReactMouseEvent, col: number) => {
-    e.preventDefault();
     e.stopPropagation();
     const x0 = e.clientX;
     const w0 = colW[col];
     const base = colW.slice();
-    document.body.classList.add('resizing');
-    const move = (ev: MouseEvent) => {
+    drag(e, (ev) => {
       const nw = base.slice();
       nw[col] = Math.max(40, w0 + ev.clientX - x0);
       setWidths({ sig: signature, w: nw });
-    };
-    const up = () => {
-      document.body.classList.remove('resizing');
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-    };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    });
   };
 
   const activate = (row: number, col: number) => {

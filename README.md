@@ -15,6 +15,7 @@ handling connection strings or tokens.
 | **SFTP** | Two-pane file transfer (your computer / the server) |
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
 | **MySQL / MariaDB** | The same database tab: explorer, SQL editor, data editing, account management, `mysql` console |
+| **Oracle** | The same database tab: schemas, PL/SQL, `DBMS_OUTPUT`, users and roles, `sqlplus` console |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and
 Italian. Website and downloads: **https://privsock.gitlab.io/privsock/**
@@ -138,9 +139,9 @@ Tabs can be reordered by drag and drop.
   - folders are copied with their content, and the application asks before overwriting a
     file.
 
-## Databases (PostgreSQL, MySQL, MariaDB)
+## Databases (PostgreSQL, MySQL, MariaDB, Oracle)
 
-Double-clicking a PostgreSQL, MySQL or MariaDB database opens a tab with:
+Double-clicking a PostgreSQL, MySQL, MariaDB or Oracle database opens a tab with:
 
 - the **explorer**: databases, schemas (PostgreSQL), tables, views, functions and
   procedures, columns, indexes, roles or accounts… Right-click for administration actions;
@@ -148,13 +149,22 @@ Double-clicking a PostgreSQL, MySQL or MariaDB database opens a tab with:
 - **SQL consoles** with syntax highlighting, completion and results in a grid, in
   auto-commit or manual transaction mode;
 - the **data editor**: filter, sort, edit cells, add or delete rows, then save everything at
-  once (MySQL: tables with a primary key);
-- the **command-line console** (right-click → psql console / mysql console), if `psql` 16 or
-  later, or the `mysql` client of MySQL 5.7+ or MariaDB, is installed.
+  once (MySQL: tables with a primary key; Oracle: by primary key or `ROWID`);
+- the **command-line console** (right-click → psql / mysql / sqlplus console), if `psql` 16
+  or later, the `mysql` client of MySQL 5.7+ or MariaDB, or `sqlplus` (Instant Client) /
+  `sql` (SQLcl) is installed.
 
 MySQL accounts (`user@host`) are edited with their password, lock, global privileges and
 roles. MySQL has no schemas, sequences or materialized views: those actions are only offered
 for PostgreSQL.
+
+Oracle needs the **service name** of the database (for example `FREEPDB1`): it is asked the
+first time and remembered for the connection (local entries have a "Service name" field; the
+"Service name…" button of the tab changes it). The console runs SQL and PL/SQL scripts the
+SQL*Plus way (`;` ends a SQL statement, a line holding only `/` ends a PL/SQL block),
+shows `DBMS_OUTPUT` and compilation errors, and EXPLAIN shows the `DBMS_XPLAN` plan. Schemas
+are users: users and roles are edited with their password, lock, system privileges, granted
+roles and the DBA role.
 
 ## MFA caching
 

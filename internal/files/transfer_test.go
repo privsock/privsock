@@ -265,9 +265,17 @@ func TestCopyIntoExistingFolder(t *testing.T) {
 			}
 
 			// Without overwriting: "docs (2)" and "notes (2).txt".
+			unique := func(name string) string {
+				t.Helper()
+				p, err := UniqueName(dst.fs, dir, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
 			pairs := []Pair{
-				{Src: filepath.Join(src, "docs"), Dst: UniqueName(dst.fs, dir, "docs")},
-				{Src: filepath.Join(src, "notes.txt"), Dst: UniqueName(dst.fs, dir, "notes.txt")},
+				{Src: filepath.Join(src, "docs"), Dst: unique("docs")},
+				{Src: filepath.Join(src, "notes.txt"), Dst: unique("notes.txt")},
 			}
 			if pairs[0].Dst != dst.fs.Join(dir, "docs (2)") || pairs[1].Dst != dst.fs.Join(dir, "notes (2).txt") {
 				t.Fatalf("unique names %+v", pairs)
@@ -309,8 +317,8 @@ func TestUniqueNameCases(t *testing.T) {
 				"dir":            "dir (2)", // folders too
 				"folder.d":       "folder (2).d",
 			} {
-				if got := UniqueName(s.fs, dir, name); got != s.fs.Join(dir, want) {
-					t.Errorf("UniqueName(%q) = %q, want %q", name, got, s.fs.Join(dir, want))
+				if got, err := UniqueName(s.fs, dir, name); err != nil || got != s.fs.Join(dir, want) {
+					t.Errorf("UniqueName(%q) = %q, %v, want %q", name, got, err, s.fs.Join(dir, want))
 				}
 			}
 		})

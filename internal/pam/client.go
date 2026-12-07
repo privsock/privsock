@@ -187,14 +187,20 @@ type Asset struct {
 	Favorite     bool   `json:"favorite"`
 	LastAccessed string `json:"lastAccessed"`
 	Location     string `json:"location"`
+	// Access workflow of the asset (from the portal's workflowStatus).
+	RequireReason  bool   `json:"requireReason"`  // a justification is required
+	ApprovalStatus string `json:"approvalStatus"` // dual control: Not_Required, Pending, Approved…
+	// Ticketing systems a ticket ID can be given for (workflowStatus.ticketing_systems).
+	TicketingSystems []string `json:"ticketingSystems"`
 }
 
-// ListAssets returns the RDP/SSH machines the user can access.
+// ListAssets returns the targets of the access portal the user can access
+// (RDP, SSH, PostgreSQL, MySQL / MariaDB and Oracle).
 func (c *Client) ListAssets() ([]Asset, error) {
 	if _, err := c.currentToken(); err != nil {
 		return nil, err
 	}
-	list, err := c.assets.ListBy(&assetsmodels.IdsecAccessAssetsListAssetsRequest{Limit: 1000})
+	list, err := listAllAssets(c.assets.ISPClient())
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +249,7 @@ func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 			Favorite:     a.IsFavorite,
 			LastAccessed: a.LastAccessed,
 			Location:     a.LocationType,
-		})
+		}.withWorkflow(a.WorkflowStatus))
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
@@ -271,6 +277,8 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 			return "postgres"
 		case strings.Contains(c, "mysql") || strings.Contains(c, "mariadb"):
 			return "mysql"
+		case strings.Contains(c, "oracle"):
+			return "oracle"
 		}
 	}
 	hint := strings.ToLower(a.PlatformType + " " + a.OsType + " " + a.PlatformID + " " + a.AssetType)
@@ -283,6 +291,8 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 		return "postgres"
 	case strings.Contains(hint, "mysql") || strings.Contains(hint, "mariadb"):
 		return "mysql"
+	case strings.Contains(hint, "oracle"):
+		return "oracle"
 	}
 	return ""
 }
@@ -351,4 +361,20 @@ func (c *Client) RDPFile(req RDPFileRequest) (string, error) {
 		return "", i18n.Error("pam.pam_returned_no_rdp")
 	}
 	return matches[0], nil
+}
+
+// withWorkflow reads the access workflow of an asset: whether a reason is
+// required and the dual control (approval) status.
+func (a Asset) withWorkflow(w map[string]interface{}) Asset {
+	if w == nil {
+		return a
+	}
+	if r, ok := w["require_reason"].(bool); ok {
+		a.RequireReason = r
+	}
+	if dc, ok := w["dual_control"].(map[string]interface{}); ok {
+		a.ApprovalStatus, _ = dc["status"].(string)
+	}
+	a.TicketingSystems = ticketingSystems(w["ticketing_systems"])
+	return a
 }

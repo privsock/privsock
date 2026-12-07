@@ -29,13 +29,14 @@ const (
 
 // Step kinds sent to the UI.
 const (
-	StepMechanisms = "mechanisms" // pick an MFA mechanism
-	StepPassword   = "password"   // the password is required
-	StepAnswer     = "answer"     // type a code (OATH, security question, IdP PIN)
-	StepWaiting    = "waiting"    // out-of-band challenge in progress (push, SMS link, e-mail link, call)
-	StepIdp        = "idp"        // external IdP authentication in the browser
-	StepDone       = "done"
-	StepError      = "error"
+	StepMechanisms  = "mechanisms"   // pick an MFA mechanism
+	StepPassword    = "password"     // the password is required
+	StepAnswer      = "answer"       // type a code (OATH, security question, IdP PIN)
+	StepNewPassword = "new_password" // the password has expired: choose a new one (RESET mechanism)
+	StepWaiting     = "waiting"      // out-of-band challenge in progress (push, SMS link, e-mail link, call)
+	StepIdp         = "idp"          // external IdP authentication in the browser
+	StepDone        = "done"
+	StepError       = "error"
 )
 
 // Mechanism is an MFA mechanism as displayed in the UI.
@@ -72,6 +73,8 @@ func mechanismLabel(name string) string {
 	switch name {
 	case "up":
 		return i18n.T("pam.password")
+	case "reset":
+		return i18n.T("pam.new_password")
 	case "otp":
 		return i18n.T("pam.mobile_notification")
 	case "oath":
@@ -103,8 +106,14 @@ type advanceResponse struct {
 }
 
 // Flow is one interactive authentication attempt.
+//
+// Locking: op serializes the steps of the dialog (Start, Select, Answer and
+// the outcome of a poll) and is held across their calls to the identity
+// service; mu guards the cancellation state only and is never held across a
+// call, so Cancel neither waits for a request (it aborts it) nor for
+// onSuccess, which is called with no lock held. Lock order: op, then mu.
 type Flow struct {
-	mu sync.Mutex
+	op sync.Mutex
 
 	emit      func(Step)
 	openURL   func(string)
@@ -123,14 +132,27 @@ type Flow struct {
 	idpSessionID string
 	idpPin       bool
 
+	// Password rules of the RESET mechanisms (by mechanism ID), sent by the
+	// identity service beside the challenges.
+	passwordHints map[string]string
+	restarted     bool    // started again after a password change
+	result        *Result // successful outcome, handed to onSuccess once op is released
+
+	mu         sync.Mutex
+	ctx        context.Context // canceled by Cancel: aborts the requests in flight
+	cancel     context.CancelFunc
 	cancelPoll context.CancelFunc
-	finished   bool
+	gen        uint64 // incremented when a poll is stopped: a poll applies its outcome only in its generation
+	finished   bool   // signed in
+	canceled   bool
 }
 
 // NewFlow creates a flow. emit is called for asynchronous transitions
 // (polling results), openURL opens the system browser, onSuccess receives the token.
 func NewFlow(emit func(Step), openURL func(string), onSuccess func(*Result) error) *Flow {
-	return &Flow{emit: emit, openURL: openURL, onSuccess: onSuccess}
+	f := &Flow{emit: emit, openURL: openURL, onSuccess: onSuccess}
+	f.ctx, f.cancel = context.WithCancel(context.Background())
+	return f
 }
 
 // ResolveIdentityURL finds the Identity tenant URL for a user.
@@ -153,24 +175,58 @@ func ResolveIdentityURL(username, tenantSubdomain, identityURL string) (string, 
 	return sdkidentity.ResolveTenantFqdnFromTenantSuffix(username[at:], "")
 }
 
+// step runs one step of the dialog under op, then hands a successful outcome
+// to onSuccess with no lock held.
+func (f *Flow) step(fn func() (Step, error)) (Step, error) {
+	f.op.Lock()
+	st, err := fn()
+	res := f.result
+	f.result = nil
+	f.op.Unlock()
+	return f.deliver(res, st, err)
+}
+
+// deliver calls onSuccess with the outcome of a step that signed in, unless
+// the flow was canceled meanwhile.
+func (f *Flow) deliver(res *Result, st Step, err error) (Step, error) {
+	if err != nil || res == nil {
+		return st, err
+	}
+	f.mu.Lock()
+	canceled := f.canceled
+	f.mu.Unlock()
+	if canceled {
+		return Step{}, i18n.Error("pam.authentication_canceled")
+	}
+	if err := f.onSuccess(res); err != nil {
+		return Step{}, err
+	}
+	return st, nil
+}
+
 // Start begins the authentication.
 func (f *Flow) Start(username, password, tenantSubdomain, identityURL string) (Step, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	return f.step(func() (Step, error) {
+		url, err := ResolveIdentityURL(username, tenantSubdomain, identityURL)
+		if err != nil {
+			return Step{}, i18n.Errorf("pam.unable_to_find_tenant", err)
+		}
+		f.username = username
+		f.password = password
+		f.identityURL = url
+		return f.startLocked()
+	})
+}
 
-	url, err := ResolveIdentityURL(username, tenantSubdomain, identityURL)
-	if err != nil {
-		return Step{}, i18n.Errorf("pam.unable_to_find_tenant", err)
-	}
-	f.username = username
-	f.password = password
-	f.identityURL = url
-	f.client = common.NewSimpleIdsecClient(url)
+// startLocked (re)starts the authentication of f.username on f.identityURL.
+func (f *Flow) startLocked() (Step, error) {
+	f.client = common.NewSimpleIdsecClient(f.identityURL)
 	f.client.SetHeaders(sdkidentity.DefaultHeaders())
+	f.mech = nil
 
 	var start identitymodels.StartAuthResponse
 	if err := f.post("Security/StartAuthentication", map[string]interface{}{
-		"User":                  username,
+		"User":                  f.username,
 		"Version":               "1.0",
 		"PlatformTokenResponse": true,
 		"AssociatedEntityType":  "API",
@@ -196,78 +252,147 @@ func (f *Flow) Start(username, password, tenantSubdomain, identityURL string) (S
 
 // Select picks the mechanism of the current challenge.
 func (f *Flow) Select(mechanismID string) (Step, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.idx >= len(f.challenges) {
-		return Step{}, i18n.Error("pam.no_challenge_in_progress")
-	}
-	for _, m := range f.challenges[f.idx].Mechanisms {
-		if m.MechanismID == mechanismID {
-			mech := m
-			return f.selectLocked(&mech)
+	return f.step(func() (Step, error) {
+		if f.idx >= len(f.challenges) {
+			return Step{}, i18n.Error("pam.no_challenge_in_progress")
 		}
-	}
-	return Step{}, i18n.Error("pam.unknown_mfa_method")
+		for _, m := range f.challenges[f.idx].Mechanisms {
+			if m.MechanismID == mechanismID {
+				mech := m
+				return f.selectLocked(&mech)
+			}
+		}
+		return Step{}, i18n.Error("pam.unknown_mfa_method")
+	})
+}
+
+// isPasswordMech tells whether the answer of a mechanism is a password (the
+// password, or a new one after it expired): it is sent as typed.
+func isPasswordMech(m *identitymodels.Mechanism) bool {
+	return m != nil && (strings.EqualFold(m.Name, "up") || strings.EqualFold(m.Name, "reset"))
 }
 
 // Answer submits a password, a code or an IdP PIN for the current mechanism.
 func (f *Flow) Answer(answer string) (Step, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		return Step{}, i18n.Error("pam.answer_cannot_empty")
-	}
-	if f.idpPin {
-		return f.answerIdpPinLocked(answer)
-	}
-	if f.mech == nil {
-		return Step{}, i18n.Error("pam.no_mfa_method_selected")
-	}
-	if strings.EqualFold(f.mech.Name, "up") {
-		f.password = answer
-	}
-	resp, err := f.advance("Answer", f.mech.MechanismID, answer)
-	if err != nil {
-		return Step{}, err
-	}
-	return f.handleAdvanceLocked(resp)
+	return f.step(func() (Step, error) {
+		// A password is sent as typed; a code without its surrounding blanks.
+		password := !f.idpPin && isPasswordMech(f.mech)
+		if !password {
+			answer = strings.TrimSpace(answer)
+		}
+		if strings.TrimSpace(answer) == "" {
+			return Step{}, i18n.Error("pam.answer_cannot_empty")
+		}
+		if f.idpPin {
+			return f.answerIdpPinLocked(answer)
+		}
+		if f.mech == nil {
+			return Step{}, i18n.Error("pam.no_mfa_method_selected")
+		}
+		if password {
+			f.password = answer
+		}
+		resp, err := f.advance("Answer", f.mech.MechanismID, answer)
+		if err != nil {
+			return Step{}, err
+		}
+		return f.handleAdvanceLocked(resp)
+	})
 }
 
-// Cancel stops any background polling.
+// Cancel stops the flow: polling and requests in flight are aborted, and a
+// sign-in that completes meanwhile is not handed to onSuccess. It never
+// waits for a request.
 func (f *Flow) Cancel() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.finished = true
-	f.stopPollLocked()
+	f.canceled = true
+	f.gen++
+	if f.cancelPoll != nil {
+		f.cancelPoll()
+		f.cancelPoll = nil
+	}
+	f.cancel()
 }
 
-func (f *Flow) post(route string, body interface{}, out interface{}) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// request sends one call to the identity service and returns the body of
+// its answer. It uses no state of the flow: it runs without lock.
+func request(ctx context.Context, client *common.IdsecClient, route string, body interface{}) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	resp, err := f.client.Post(ctx, route, body)
+	resp, err := client.Post(ctx, route, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return i18n.Errorf("pam.identity_service_returned_for", resp.StatusCode, route)
+		return nil, i18n.Errorf("pam.identity_service_returned_for", resp.StatusCode, route)
 	}
+	return raw, nil
+}
+
+// post (op held) sends a call of the dialog and decodes its answer, keeping
+// the password rules it carries.
+func (f *Flow) post(route string, body interface{}, out interface{}) error {
+	raw, err := request(f.ctx, f.client, route, body)
+	if err != nil {
+		return err
+	}
+	f.collectPasswordHints(raw)
 	return json.Unmarshal(raw, out)
+}
+
+// collectPasswordHints keeps the password rules of the RESET mechanisms of a
+// StartAuthentication / AdvanceAuthentication response.
+func (f *Flow) collectPasswordHints(raw []byte) {
+	var r struct {
+		Result struct {
+			Challenges []struct {
+				Mechanisms []struct {
+					MechanismID string `json:"MechanismId"`
+					Hint        string `json:"PasswordComplexityHint"`
+					Additional  string `json:"AdvancePasswordRequirementsList"`
+				} `json:"Mechanisms"`
+			} `json:"Challenges"`
+		} `json:"Result"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	for _, ch := range r.Result.Challenges {
+		for _, m := range ch.Mechanisms {
+			hint := m.Hint
+			if hint == "" {
+				hint = m.Additional
+			}
+			if hint != "" {
+				if f.passwordHints == nil {
+					f.passwordHints = map[string]string{}
+				}
+				f.passwordHints[m.MechanismID] = hint
+			}
+		}
+	}
+}
+
+const advanceRoute = "Security/AdvanceAuthentication"
+
+func advanceBody(sessionID, action, mechanismID, answer string) map[string]interface{} {
+	return map[string]interface{}{
+		"SessionId":   sessionID,
+		"MechanismId": mechanismID,
+		"Action":      action,
+		"Answer":      answer,
+	}
 }
 
 func (f *Flow) advance(action, mechanismID, answer string) (*advanceResponse, error) {
 	var resp advanceResponse
-	err := f.post("Security/AdvanceAuthentication", map[string]interface{}{
-		"SessionId":   f.sessionID,
-		"MechanismId": mechanismID,
-		"Action":      action,
-		"Answer":      answer,
-	}, &resp)
+	err := f.post(advanceRoute, advanceBody(f.sessionID, action, mechanismID, answer), &resp)
 	return &resp, err
 }
 
@@ -338,6 +463,11 @@ func (f *Flow) selectLocked(m *identitymodels.Mechanism) (Step, error) {
 		return f.handleAdvanceLocked(resp)
 	}
 
+	if name == "reset" {
+		// Expired password: the answer is the new password.
+		return Step{Kind: StepNewPassword, Prompt: i18n.T("pam.password_expired_choose_new"), Message: f.passwordHints[m.MechanismID], Mechanism: &ui}, nil
+	}
+
 	if strings.EqualFold(m.AnswerType, "Text") {
 		return Step{Kind: StepAnswer, Prompt: m.PromptMechChosen, Mechanism: &ui}, nil
 	}
@@ -349,7 +479,7 @@ func (f *Flow) selectLocked(m *identitymodels.Mechanism) (Step, error) {
 	if !resp.Success {
 		return Step{}, i18n.Errorf("pam.unable_to_start_method", ui.Label, resp.Message)
 	}
-	f.startPollLocked()
+	f.startOOBPollLocked()
 	return Step{
 		Kind:           StepWaiting,
 		Prompt:         m.PromptMechChosen,
@@ -385,6 +515,14 @@ func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
 		f.challenges = resp.Result.Challenges
 		f.idx = 0
 		return f.nextChallengeLocked()
+	case "NoncommitalSuccess":
+		// After a password change the identity service confirms without
+		// logging in: start again, with the new password.
+		if f.mech != nil && strings.EqualFold(f.mech.Name, "reset") && !f.restarted {
+			f.restarted = true
+			return f.startLocked()
+		}
+		return Step{}, i18n.Errorf("pam.unexpected_response_from_identity", resp.Result.Summary)
 	case "OobPending":
 		ui := toUIMechanism(f.mech)
 		return Step{Kind: StepWaiting, Prompt: f.mech.PromptMechChosen, Mechanism: &ui, CanAnswer: true}, nil
@@ -393,6 +531,8 @@ func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
 	}
 }
 
+// finishLocked records the outcome of a successful sign-in (handed to
+// onSuccess by step once op is released) and forgets the password.
 func (f *Flow) finishLocked(token, refresh string, lifetime int) (Step, error) {
 	f.stopPollLocked()
 	if token == "" {
@@ -402,70 +542,121 @@ func (f *Flow) finishLocked(token, refresh string, lifetime int) (Step, error) {
 	if err != nil {
 		return Step{}, err
 	}
+	f.mu.Lock()
 	f.finished = true
-	err = f.onSuccess(&Result{
+	f.mu.Unlock()
+	f.password = ""
+	f.result = &Result{
 		Username:      f.username,
 		IdentityURL:   f.identityURL,
 		Token:         token,
 		RefreshToken:  refresh,
 		TokenLifetime: lifetime,
 		Cookies:       cookies,
-	})
-	if err != nil {
-		return Step{}, err
 	}
 	return Step{Kind: StepDone}, nil
 }
 
+// stopPollLocked (op held) stops the poll in progress: a request in flight is
+// aborted and an outcome it would bring is dropped.
 func (f *Flow) stopPollLocked() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gen++
 	if f.cancelPoll != nil {
 		f.cancelPoll()
 		f.cancelPoll = nil
 	}
 }
 
-// startPollLocked polls AdvanceAuthentication while an out-of-band challenge
-// (push, e-mail link...) is pending, and pushes transitions to the UI.
-func (f *Flow) startPollLocked() {
+// current tells whether a poll of generation gen may still apply its outcome.
+func (f *Flow) current(gen uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.canceled && !f.finished && f.gen == gen
+}
+
+// pollCheck asks the identity service once whether a pending challenge is
+// complete, without lock. It returns nil and no error to poll again, an
+// error to end the flow, or the outcome to apply (with op held).
+type pollCheck func(ctx context.Context) (apply func() (Step, error), err error)
+
+// startPollLocked (op held) runs check every pollInterval until it brings an
+// outcome, the poll is stopped (another step, Cancel) or pollTimeout passes
+// (timeoutKey). The outcome is pushed to the UI through emit.
+func (f *Flow) startPollLocked(timeoutKey string, check pollCheck) {
 	f.stopPollLocked()
-	ctx, cancel := context.WithTimeout(context.Background(), pollTimeout)
+	f.mu.Lock()
+	ctx, cancel := context.WithTimeout(f.ctx, pollTimeout)
 	f.cancelPoll = cancel
-	mech := f.mech
+	gen := f.gen
+	f.mu.Unlock()
 	go func() {
+		defer cancel()
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					f.emit(Step{Kind: StepError, Message: i18n.T("pam.timed_out_waiting_for")})
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) && f.current(gen) {
+					f.emit(Step{Kind: StepError, Message: i18n.T(timeoutKey)})
 				}
 				return
 			case <-ticker.C:
 			}
-			f.mu.Lock()
-			if ctx.Err() != nil || f.finished || f.mech != mech {
-				f.mu.Unlock()
-				return
+			apply, checkErr := check(ctx)
+			if ctx.Err() != nil {
+				continue // stopped or timed out during the request
 			}
-			resp, err := f.advance("Poll", mech.MechanismID, "")
-			if err == nil && resp.Success && resp.Result.Summary == "OobPending" {
-				f.mu.Unlock()
+			if checkErr == nil && apply == nil {
 				continue
 			}
-			var step Step
-			if err == nil {
-				step, err = f.handleAdvanceLocked(resp)
-			}
-			f.mu.Unlock()
-			if err != nil {
+			st, err := f.step(func() (Step, error) {
+				if !f.current(gen) {
+					return Step{}, errStalePoll
+				}
+				if checkErr != nil {
+					return Step{}, checkErr
+				}
+				return apply()
+			})
+			switch {
+			case errors.Is(err, errStalePoll):
+			case err != nil:
 				f.emit(Step{Kind: StepError, Message: err.Error()})
-				return
+			default:
+				f.emit(st)
 			}
-			f.emit(step)
 			return
 		}
 	}()
+}
+
+// errStalePoll ends a poll whose challenge was answered, changed or canceled
+// while its request was in flight.
+var errStalePoll = errors.New("stale poll")
+
+// startOOBPollLocked polls AdvanceAuthentication while an out-of-band
+// challenge (push, e-mail link...) is pending.
+func (f *Flow) startOOBPollLocked() {
+	client, body := f.client, advanceBody(f.sessionID, "Poll", f.mech.MechanismID, "")
+	f.startPollLocked("pam.timed_out_waiting_for", func(ctx context.Context) (func() (Step, error), error) {
+		raw, err := request(ctx, client, advanceRoute, body)
+		if err != nil {
+			return nil, err
+		}
+		var resp advanceResponse
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Success && resp.Result.Summary == "OobPending" {
+			return nil, nil
+		}
+		return func() (Step, error) {
+			f.collectPasswordHints(raw)
+			return f.handleAdvanceLocked(&resp)
+		}, nil
+	})
 }
 
 func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, error) {
@@ -480,66 +671,40 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 		return Step{Kind: StepAnswer, URL: url, Prompt: i18n.T("pam.enter_pin_code_displayed")}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), pollTimeout)
-	f.cancelPoll = cancel
-	go func() {
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					f.emit(Step{Kind: StepError, Message: i18n.T("pam.timed_out_waiting_for_authentication")})
-				}
-				return
-			case <-ticker.C:
-			}
-			f.mu.Lock()
-			if ctx.Err() != nil || f.finished {
-				f.mu.Unlock()
-				return
-			}
-			var status identitymodels.IdpAuthStatusResponse
-			err := f.post("Security/OobAuthStatus", map[string]interface{}{"SessionId": f.idpSessionID}, &status)
-			if err == nil && !status.Success {
-				err = i18n.Errorf("pam.idp_authentication_failed", status.Message)
-			}
-			if err == nil && status.Result.State == "NotFound" {
-				err = i18n.Error("pam.idp_session_has_expired")
-			}
-			if err != nil {
-				f.mu.Unlock()
-				f.emit(Step{Kind: StepError, Message: err.Error()})
-				return
-			}
-			token := status.Result.Token
-			if token == "" {
-				token = status.Result.Auth
-			}
-			if (status.Result.State == "Success" || status.Result.State == "LoginSuccess") && token != "" {
-				step, err := f.finishLocked(token, status.Result.RefreshToken, status.Result.TokenLifetime)
-				f.mu.Unlock()
-				if err != nil {
-					f.emit(Step{Kind: StepError, Message: err.Error()})
-				} else {
-					f.emit(step)
-				}
-				return
-			}
-			f.mu.Unlock()
+	// The IdP session is polled until the user completes it in the browser.
+	client, body := f.client, map[string]interface{}{"SessionId": f.idpSessionID}
+	f.startPollLocked("pam.timed_out_waiting_for_authentication", func(ctx context.Context) (func() (Step, error), error) {
+		raw, err := request(ctx, client, "Security/OobAuthStatus", body)
+		if err != nil {
+			return nil, err
 		}
-	}()
+		var status identitymodels.IdpAuthStatusResponse
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return nil, err
+		}
+		if !status.Success {
+			return nil, i18n.Errorf("pam.idp_authentication_failed", status.Message)
+		}
+		if status.Result.State == "NotFound" {
+			return nil, i18n.Error("pam.idp_session_has_expired")
+		}
+		token := status.Result.Token
+		if token == "" {
+			token = status.Result.Auth
+		}
+		if (status.Result.State == "Success" || status.Result.State == "LoginSuccess") && token != "" {
+			return func() (Step, error) {
+				return f.finishLocked(token, status.Result.RefreshToken, status.Result.TokenLifetime)
+			}, nil
+		}
+		return nil, nil
+	})
 	return Step{Kind: StepIdp, URL: url, Prompt: i18n.T("pam.complete_authentication_in_browser")}, nil
 }
 
 func (f *Flow) answerIdpPinLocked(pin string) (Step, error) {
 	var status identitymodels.IdpAuthStatusResponse
-	if err := f.post("Security/AdvanceAuthentication", map[string]interface{}{
-		"SessionId":   f.idpSessionID,
-		"MechanismId": "OOBAUTHPIN",
-		"Action":      "Answer",
-		"Answer":      pin,
-	}, &status); err != nil {
+	if err := f.post(advanceRoute, advanceBody(f.idpSessionID, "Answer", "OOBAUTHPIN", pin), &status); err != nil {
 		return Step{}, err
 	}
 	if !status.Success || status.Result.Summary != "LoginSuccess" || status.Result.Token == "" {

@@ -1,8 +1,12 @@
 package mysql
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
+
+	"privsock/internal/i18n"
 
 	"privsock/internal/sqldb"
 )
@@ -132,5 +136,30 @@ func TestBuildSQL(t *testing.T) {
 	}
 	if _, err := buildSQL(sqldb.Operation{Kind: "drop_table", Schema: "db"}); err == nil {
 		t.Error("missing name accepted")
+	}
+}
+
+// The PAM proxy does not relay server-side prepared statements (it reports
+// no parameter: "sql: expected 0 arguments, got 1" on every query with
+// arguments): the driver must escape the arguments into the statement.
+func TestConfigInterpolatesParams(t *testing.T) {
+	for _, mode := range []string{"verify-full", "require", "disable"} {
+		cfg, err := config(ConnParams{Host: "acme.mysql.example.test", Port: 3306, User: "u", Password: "p", SSLMode: mode}, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.InterpolateParams || cfg.MultiStatements {
+			t.Fatalf("%s: InterpolateParams %v, MultiStatements %v", mode, cfg.InterpolateParams, cfg.MultiStatements)
+		}
+	}
+}
+
+func TestMetaErrorKinds(t *testing.T) {
+	if got, want := metaError(io.ErrUnexpectedEOF).Error(), i18n.Errorf("mysql.connection_lost", io.ErrUnexpectedEOF).Error(); got != want {
+		t.Errorf("network error: %s", got)
+	}
+	drv := errors.New("sql: expected 0 arguments, got 1")
+	if got, want := metaError(drv).Error(), i18n.Errorf("mysql.request_failed", drv).Error(); got != want {
+		t.Errorf("driver error: %s", got)
 	}
 }

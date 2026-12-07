@@ -1,6 +1,7 @@
 // SQL script helpers of the console: statement splitting (on ';' outside
 // quotes, dollar-quotes and comments; MySQL: backticks, # comments, backslash
-// escapes and the DELIMITER directive) and error position mapping.
+// escapes and the DELIMITER directive; Oracle: PL/SQL blocks ended by a "/"
+// line, q'[...]' quotes) and error position mapping.
 
 export interface Statement {
   /** Offsets in the script: from the first significant character to the end
@@ -29,8 +30,9 @@ const identChar = /[A-Za-z0-9_\u0080-￿]/;
 /** Splits a script into statements. Statements made only of comments or
  *  blanks are dropped. BEGIN ... END blocks of SQL-standard function bodies
  *  are not detected (use dollar quotes). */
-export function splitStatements(src: string, dialect: 'postgres' | 'mysql' = 'postgres'): Statement[] {
+export function splitStatements(src: string, dialect: 'postgres' | 'mysql' | 'oracle' = 'postgres'): Statement[] {
   if (dialect === 'mysql') return splitMySQL(src);
+  if (dialect === 'oracle') return splitOracle(src);
   const out: Statement[] = [];
   const n = src.length;
   let first = -1; // first significant (non blank, non comment) character
@@ -214,6 +216,99 @@ function splitMySQL(src: string): Statement[] {
     } else {
       mark(i, i + 1);
       i++;
+    }
+  }
+  flush();
+  return out;
+}
+
+// ------------------------------------------------------------------ Oracle
+
+/** Statements that are PL/SQL (blocks, stored units): their inner ';' belong
+ *  to them, they end with a line holding only "/" (or the end of the script). */
+const PLSQL_START = /^(DECLARE|BEGIN|CREATE\s+(OR\s+REPLACE\s+)?((NON)?EDITIONABLE\s+)?(FUNCTION|PROCEDURE|PACKAGE|TRIGGER|TYPE|LIBRARY|JAVA))\b/i;
+const oraIdent = /[A-Za-z0-9_$#]/;
+
+/** Oracle script, split the way SQL*Plus does (same rules as the server side,
+ *  internal/oracle/split.go): SQL statements end with ';' (left out) or a "/"
+ *  line, PL/SQL blocks keep their final ';' and end with a "/" line. */
+function splitOracle(src: string): Statement[] {
+  const out: Statement[] = [];
+  const n = src.length;
+  let first = -1;
+  let lastSig = -1;
+  let plsql: boolean | null = null; // decided at the first significant character
+
+  const mark = (from: number, to: number) => {
+    if (first < 0) {
+      first = from;
+      plsql = PLSQL_START.test(src.slice(from, from + 80));
+    }
+    lastSig = to;
+  };
+  const flush = () => {
+    if (first >= 0) out.push({ from: first, to: lastSig, text: src.slice(first, lastSig) });
+    first = -1;
+    lastSig = -1;
+    plsql = null;
+  };
+  const slashLine = (i: number) => {
+    if (i > 0 && src[i - 1] !== '\n') return -1;
+    let j = i;
+    while (j < n && (src[j] === ' ' || src[j] === '\t')) j++;
+    if (src[j] !== '/') return -1;
+    j++;
+    while (j < n && (src[j] === ' ' || src[j] === '\t' || src[j] === '\r')) j++;
+    return j >= n || src[j] === '\n' ? j : -1;
+  };
+
+  let i = 0;
+  while (i < n) {
+    const end = slashLine(i);
+    if (end >= 0) {
+      flush();
+      i = end + 1;
+      continue;
+    }
+    const c = src[i];
+    const next = src[i + 1];
+    if (isSpace(c)) {
+      i++;
+    } else if (c === '-' && next === '-') {
+      const e = src.indexOf('\n', i);
+      i = e < 0 ? n : e;
+    } else if (c === '/' && next === '*') {
+      const e = src.indexOf('*/', i + 2);
+      i = e < 0 ? n : e + 2;
+    } else if ((c === 'q' || c === 'Q') && next === "'" && i + 2 < n && (i === 0 || !oraIdent.test(src[i - 1]))) {
+      const open = src[i + 2];
+      const close = ({ '[': ']', '{': '}', '(': ')', '<': '>' } as Record<string, string>)[open] || open;
+      const e = src.indexOf(close + "'", i + 3);
+      const j = e < 0 ? n : e + 2;
+      mark(i, j);
+      i = j;
+    } else if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < n) {
+        if (src[j] === c) {
+          if (src[j + 1] === c) j += 2;
+          else {
+            j++;
+            break;
+          }
+        } else j++;
+      }
+      mark(i, j);
+      i = j;
+    } else if (c === ';') {
+      if (plsql) mark(i, i + 1);
+      else flush();
+      i++;
+    } else {
+      let j = i + 1;
+      if (oraIdent.test(c)) while (j < n && oraIdent.test(src[j])) j++;
+      mark(i, j);
+      i = j;
     }
   }
   flush();
