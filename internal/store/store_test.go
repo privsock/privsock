@@ -54,6 +54,7 @@ func TestDefaultSettings(t *testing.T) {
 		{"RDPDropDir", s.RDPDropDir, ""},
 		{"RDPDrives", len(s.RDPDrives), 0},
 		{"RDPKeyboard", s.RDPKeyboard, "scancode"},
+		{"ConfirmCloseSession", s.ConfirmCloseSession, true},
 		{"RDPKeyboardLayout", s.RDPKeyboardLayout, ""},
 		{"RDPNla", s.RDPNla, false},
 		{"RDPIgnoreCert", s.RDPIgnoreCert, false},
@@ -223,7 +224,7 @@ func TestOlderConfigKeepsNewDefaults(t *testing.T) {
 	if got.LastUsername != "jane" || got.Theme != "light" {
 		t.Fatalf("stored values lost: %+v", got)
 	}
-	if !got.RDPDropFolder || got.DBDefaultDatabase != "postgres" || got.DBSSLMode != "verify-full" || got.DBMaxRows != 500 || got.RDPClient != "embedded" {
+	if !got.RDPDropFolder || !got.ConfirmCloseSession || got.DBDefaultDatabase != "postgres" || got.DBSSLMode != "verify-full" || got.DBMaxRows != 500 || got.RDPClient != "embedded" {
 		t.Fatalf("defaults of new options lost: %+v", got)
 	}
 	// A null "recents" must not make Touch panic on a nil map.
@@ -238,14 +239,14 @@ func TestOlderConfigKeepsNewDefaults(t *testing.T) {
 func TestExplicitFalseOverridesDefault(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"settings":{"rdpDropFolder":false,"rdpClipboard":false}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"settings":{"rdpDropFolder":false,"rdpClipboard":false,"confirmCloseSession":false}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s, err := openPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Settings(); got.RDPDropFolder || got.RDPClipboard {
+	if got := s.Settings(); got.RDPDropFolder || got.RDPClipboard || got.ConfirmCloseSession {
 		t.Fatalf("explicit false replaced by the default: %+v", got)
 	}
 }

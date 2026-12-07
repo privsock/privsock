@@ -17,7 +17,8 @@ SITE_URL=${SITE_URL%/}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -R "$ROOT/website/." "$OUT/"
-rm -f "$OUT/build.sh"
+# Not part of the site: the build script and the screenshot tooling (screenshots/, see AGENTS.md).
+rm -rf "$OUT/build.sh" "$OUT/screenshots"
 for f in "$OUT"/*.html; do
   sed -e "s#{{PROJECT_URL}}#$PROJECT_URL#g" -e "s#{{SITE_URL}}#$SITE_URL#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done

@@ -22,6 +22,8 @@ interface Props {
   url: string;
   title: string;
   active: boolean;
+  /** Its tile is the focused one (default true): only then does it take the keyboard focus. */
+  focused?: boolean;
   /** Connection steps of the session (connect:stage events), shown while it connects. */
   progress?: Progress;
   onState?: (state: RdpState, message: string) => void;
@@ -62,7 +64,7 @@ function cursorStyle(png: string, x: number, y: number, dpr: number): string {
  * Displays an embedded RDP session: frames arrive on a local WebSocket as
  * RGBA rectangles, keyboard / mouse / resize events are sent back as JSON.
  */
-const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, progress, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0, resolution = 'auto', onGraphics, initialGraphics, onDisplay }, ref) {
+const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, active, focused = true, progress, onState, onInfo, onReconnect, onStats, onFiles, keyboard = 'scancode', serverLayout = 0, resolution = 'auto', onGraphics, initialGraphics, onDisplay }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -318,8 +320,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
   }, [active, layout, send]);
 
   useEffect(() => {
-    if (active) setTimeout(() => canvas.current?.focus(), 30);
-  }, [active, state]);
+    if (active && focused) setTimeout(() => canvas.current?.focus(), 30);
+  }, [active, state, focused]);
 
   const position = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();

@@ -45,6 +45,9 @@ export default function GeneralSettings({ s, set }: SettingsTabProps) {
           <input type="checkbox" checked={!s.trayNoticeDismissed} onChange={(e) => set('trayNoticeDismissed', !e.target.checked)} /> {t('dialogs.tray_notice')}
         </label>
       )}
+      <label className="check">
+        <input type="checkbox" checked={!!s.confirmCloseSession} onChange={(e) => set('confirmCloseSession', e.target.checked)} /> {t('dialogs.confirm_close_session')}
+      </label>
       <Advanced>
       <h4>{t('dialogs.pam_tenant')}</h4>
       <label className="field">

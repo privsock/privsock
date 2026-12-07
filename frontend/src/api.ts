@@ -89,7 +89,14 @@ export interface RdpStateEvent {
   message: string;
 }
 
-export type ViewerInfo = M.ViewerInfo;
+/** Kind of a detached window: remote desktop, terminal (SSH or database client), database tab. */
+export type DetachKind = 'rdp' | 'ssh' | 'db';
+export type ViewerInfo = Narrow<M.ViewerInfo, { kind: DetachKind }>;
+const DETACH_KINDS: readonly DetachKind[] = ['rdp', 'ssh', 'db'];
+const toViewerInfo = (v: M.ViewerInfo): ViewerInfo => ({ ...v, kind: DETACH_KINDS.find((k) => k === v.kind) ?? 'rdp' });
+
+/** Recent output of a terminal session (base64) and its offset (see "ssh:data"). */
+export type SSHScrollback = M.SSHScrollback;
 
 export type ConnectionInfo = Narrow<M.ConnectionInfo, { protocol: Protocol }>;
 
@@ -196,21 +203,44 @@ export const api = {
   rdpDetach: (id: string, title: string, w: number, h: number) => Go.RDPDetach(id, title, w, h),
   rdpAttach: (id: string) => Go.RDPAttach(id),
   benchReport: (r: string) => Go.BenchReport(r),
-  /** Session of a detached window (its URL: /?viewer=<id>), null in the main window. */
+  /**
+   * Session of a detached window (its URL: /?viewer=<id> for a remote
+   * desktop, /?detached=<kind>&session=<id> otherwise), null in the main window.
+   */
   viewerInfo: (): Promise<ViewerInfo | null> => {
-    const id = new URLSearchParams(location.search).get('viewer');
-    return id ? Go.ViewerInfo(id) : Promise.resolve(null);
+    const q = new URLSearchParams(location.search);
+    const id = q.get('viewer') || (q.get('detached') ? q.get('session') : null);
+    return id ? Go.ViewerInfo(id).then(toViewerInfo) : Promise.resolve(null);
   },
+  /** Shows a terminal or a database tab in its own window (no reconnection); "session:attached" when it closes. */
+  sessionDetach: (kind: 'ssh' | 'db', id: string, title: string, protocol: string, w: number, h: number) => Go.SessionDetach(kind, id, title, protocol, w, h),
+  /** Closes the detached window of a session: its tab shows it again. */
+  sessionAttach: (id: string) => Go.SessionAttach(id),
+  /** Brings the detached window of a session forward; false when it is not detached. */
+  focusDetached: (id: string) => Go.FocusDetached(id),
   /** System tray menu: the open tabs and the favorites. */
   setTray: (state: { sessions: M.TrayItem[]; favorites: M.TrayItem[] }) => Go.SetTray(state satisfies M.TrayState),
   connectionInfo: (id: string) => Go.GetConnectionInfo(id).then((i) => i as ConnectionInfo),
-  mfaPassword: (tenant: string) => Go.GetMFAPassword(tenant),
-  saveMfaKey: (tenant: string) => Go.SaveMFASSHKey(tenant),
+  /** MFA caching password (DPA-RDP) for an RDP connection: fetched on request, never kept. */
+  connectionMfaPassword: (connectionId: string) => Go.ConnectionMFAPassword(connectionId),
+  /** Database MFA caching token (DPA-DB) for a PostgreSQL or MySQL connection. */
+  connectionMfaDbToken: (connectionId: string) => Go.ConnectionMFADBToken(connectionId),
+  /** Saves the MFA caching SSH key of an SSH connection's tenant (path, "" when canceled). */
+  saveConnectionMfaKey: (connectionId: string) => Go.SaveConnectionMFASSHKey(connectionId),
+  /** "Don't ask again" of the close confirmation (settings:changed follows). */
+  setConfirmCloseSession: (on: boolean) => Go.SetConfirmCloseSession(on),
 
   sshStart: (tab: string, conn: string, cols: number, rows: number) => Go.SSHStart(tab, conn, cols, rows),
   sshWrite: (tab: string, data: string) => Go.SSHWrite(tab, data),
   sshResize: (tab: string, cols: number, rows: number) => Go.SSHResize(tab, cols, rows),
   sshClose: (tab: string) => Go.SSHClose(tab),
+  /** Recent output of a running terminal session (a window attaching to it). */
+  sshScrollback: (tab: string): Promise<SSHScrollback> => Go.SSHScrollback(tab),
+  /** Snapshot of a database tab's interface while it moves between windows ("" forgets it). */
+  dbTabStateSet: (tab: string, state: string) => Go.DBTabStateSet(tab, state),
+  dbTabStateGet: (tab: string) => Go.DBTabStateGet(tab),
+  /** Asks the main window to open the command-line client of a database tab (from a detached window). */
+  dbOpenCLI: (tab: string, db: string) => Go.DBOpenCLI(tab, db),
 
   sftpOpen: (tab: string, conn: string) => Go.SFTPOpen(tab, conn),
   sftpClose: (tab: string) => Go.SFTPClose(tab),

@@ -1,5 +1,5 @@
 import { MouseEvent as ReactMouseEvent } from 'react';
-import { Bell, KeyRound, LogOut, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, UserPlus } from 'lucide-react';
+import { Bell, LogOut, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, UserPlus } from 'lucide-react';
 import { Window } from '@wailsio/runtime';
 import type { AppState } from '../api';
 import { MenuButton, MenuItem } from '../components/ContextMenu';
@@ -7,7 +7,7 @@ import { tenantLabel } from '../components/Dialogs';
 import { IconButton } from '../components/IconButton';
 import { t } from '../i18n';
 import logo from '../assets/logo.png';
-import { tokenState, tokenText, useNow } from './tokens';
+import { tokenState, tokenText } from './tokens';
 
 export interface HeaderProps {
   state: AppState;
@@ -18,7 +18,6 @@ export interface HeaderProps {
   onNew: () => void;
   onRefresh: () => void;
   onSettings: () => void;
-  onMfa: () => void;
   onAddTenant: () => void;
   onSignOut: () => void;
   onSignOutTenant: (key: string) => void;
@@ -31,32 +30,31 @@ export interface HeaderProps {
 /**
  * Title bar of the main window: the brand, then the global actions (new
  * entry, refresh, settings) and the account menu (tenants and their tokens,
- * MFA caching tokens, sign-out). Actions on the selection live in the context
+ * access requests, sign-out; the MFA caching secrets are in each connection's
+ * "PAM connection string" dialog). Actions on the selection live in the context
  * menu and the detail panel.
  */
 export default function Header(p: HeaderProps) {
   const { state } = p;
-  const now = useNow();
   const initial = (state.username[0] || '?').toUpperCase();
-  const warn = state.tenants.some((x) => tokenState(x.expiresAt, now) === 'soon' || tokenState(x.expiresAt, now) === 'expired');
+  // Only an expired PAM session (token renewal failed) is worth a warning.
+  const warn = state.tenants.some((x) => x.sessionExpired);
   const several = state.tenants.length > 1;
 
   const items = (): MenuItem[] => [
     ...(several
       ? state.tenants.map((x) => {
-          const st = tokenState(x.expiresAt, now);
           return {
             label: t('app.sign_out_of_tenant', { tenant: tenantLabel(x) }),
             icon: <LogOut size={14} />,
-            hint: tokenText(x, now),
-            hintWarn: st === 'soon' || st === 'expired',
+            hint: tokenText(x),
+            hintWarn: tokenState(x) === 'expired',
             onClick: () => p.onSignOutTenant(x.key),
           };
         })
       : []),
     ...(several ? [{ label: '', separator: true }] : []),
     { label: t('app.add_tenant'), icon: <UserPlus size={14} />, onClick: p.onAddTenant },
-    { label: t('dialogs.pam_mfa_caching_tokens'), icon: <KeyRound size={14} />, onClick: p.onMfa },
     ...(p.onAccessRequests ? [{ label: t('access.my_requests'), icon: <ShieldCheck size={14} />, onClick: p.onAccessRequests }] : []),
     { label: '', separator: true },
     { label: several ? t('app.sign_out_all') : t('app.sign_out'), icon: <LogOut size={14} />, danger: true, onClick: p.onSignOut },
@@ -74,7 +72,7 @@ export default function Header(p: HeaderProps) {
           single && (
             <>
               <span className="muted">{tenantLabel(single)}</span>
-              <span className={`account-token ${tokenState(single.expiresAt, now) === 'ok' ? 'muted' : 'warn'}`}>{tokenText(single, now)}</span>
+              <span className={`account-token ${tokenState(single) === 'expired' ? 'warn' : 'muted'}`}>{tokenText(single)}</span>
             </>
           )
         )}

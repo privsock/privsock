@@ -104,7 +104,7 @@ func TestLocalPane(t *testing.T) {
 		t.Fatal("folder not created")
 	}
 	_, err = a.FilesMkdir("", "local", root, "new")
-	wantErr(t, err, "« new » existe déjà")
+	wantErr(t, err, "«\u202fnew\u202f» existe déjà")
 	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
 		_, err = a.FilesMkdir("", "local", root, bad)
 		wantErr(t, err, "nom invalide")
@@ -118,7 +118,7 @@ func TestLocalPane(t *testing.T) {
 	if readFile(t, filepath.Join(root, "c.txt")) != "bbb" {
 		t.Fatal("rename lost the content")
 	}
-	wantErr(t, a.FilesRename("", "local", filepath.Join(root, "c.txt"), "A.txt"), "« A.txt » existe déjà")
+	wantErr(t, a.FilesRename("", "local", filepath.Join(root, "c.txt"), "A.txt"), "«\u202fA.txt\u202f» existe déjà")
 	if readFile(t, filepath.Join(root, "A.txt")) != "a" {
 		t.Fatal("rename overwrote an existing file")
 	}
@@ -269,7 +269,7 @@ func TestRemotePane(t *testing.T) {
 	if err := a.FilesRename("tab", "remote", remote+"/r.txt", "s.txt"); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, a.FilesRename("tab", "remote", remote+"/s.txt", "made"), "« made » existe déjà")
+	wantErr(t, a.FilesRename("tab", "remote", remote+"/s.txt", "made"), "«\u202fmade\u202f» existe déjà")
 	if err := a.FilesDelete("tab", "remote", []string{remote + "/rdir"}); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestTransfers(t *testing.T) {
 	_, err := a.FilesTransfer("tab", "upload", nil, remote)
 	wantErr(t, err, "aucun fichier sélectionné")
 	_, err = a.FilesTransfer("tab", "sideways", []string{"x"}, remote)
-	wantErr(t, err, "sens de transfert inconnu : sideways")
+	wantErr(t, err, "sens de transfert inconnu\u00a0: sideways")
 
 	// Upload a file and a folder tree.
 	up, err := a.FilesTransfer("tab", "upload", []string{filepath.Join(local, "one.txt"), filepath.Join(local, "tree")}, remote)

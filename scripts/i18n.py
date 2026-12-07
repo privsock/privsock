@@ -9,7 +9,9 @@ translated by the catalogs (French is the reference language):
   internal/i18n/locales/<lang>.json   messages from the Go side
 
   scripts/i18n.py extract   add the new keys (empty) to every catalog, drop the obsolete ones
-  scripts/i18n.py check     fail on a missing or invalid key / translation (used by the CI)
+  scripts/i18n.py check     fail on a missing or invalid key / translation, or on a French
+                            text with a plain space before ? ! ; : » or after « (used by the CI)
+  scripts/i18n.py typography  put the no-break spaces of French typography in the French catalogs
   scripts/i18n.py lint      list French-looking literals not passed to t() / i18n
 """
 import json
@@ -100,6 +102,29 @@ def placeholders(s):
     return sorted(re.findall(r"\{\w+\}|%[-+# 0]*[\d.]*[vsdqwxXftT%]", s))
 
 
+# French typography: a no-break space before the high punctuation and inside
+# the guillemets (a plain space lets "?" wrap alone onto the next line):
+# narrow (U+202F) before ? ! ; and around » «… guillemets, U+00A0 before ":".
+FRENCH_PLAIN_SPACE = re.compile(r" (?=[?!;:»])|(?<=«) ")
+FRENCH_SPACES = {"?": "\u202f", "!": "\u202f", ";": "\u202f", "»": "\u202f", ":": "\u00a0"}
+
+
+def french_typography(text):
+    """The text with no-break spaces where French typography wants them."""
+    text = re.sub(r" ([?!;:»])", lambda m: FRENCH_SPACES[m.group(1)] + m.group(1), text)
+    return text.replace("« ", "«\u202f")
+
+
+def typography():
+    for name, folder, _ in sets():
+        path = folder / "fr.json"
+        cat = load(path)
+        fixed = {k: french_typography(v) for k, v in cat.items()}
+        changed = sum(1 for k in cat if cat[k] != fixed[k])
+        save(path, fixed)
+        print(f"{name} fr: {changed} texte(s) corrigé(s)")
+
+
 def check():
     errors = 0
     for name, folder, found in sets():
@@ -122,6 +147,11 @@ def check():
                 if k not in found:
                     print(f"{name} {lang}: clé obsolète : {k!r}")
                     errors += 1
+            if lang == "fr":
+                for k, v in cat.items():
+                    if FRENCH_PLAIN_SPACE.search(v):
+                        print(f"{name} fr: espace normale avant ? ! ; : » ou après « (scripts/i18n.py typography) : {k!r} → {v!r}")
+                        errors += 1
     if errors:
         print(f"{errors} problème(s) — lancez scripts/i18n.py extract puis traduisez")
         sys.exit(1)
@@ -149,4 +179,4 @@ def lint():
 
 
 if __name__ == "__main__":
-    {"extract": extract, "check": check, "lint": lint}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"extract": extract, "check": check, "typography": typography, "lint": lint}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

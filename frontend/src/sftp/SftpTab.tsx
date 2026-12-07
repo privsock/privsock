@@ -32,6 +32,7 @@ import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { locale, t } from '../i18n';
+import { deleteShortcut } from '../shortcuts';
 
 /** In-page drag of pane entries. */
 const DRAG_TYPE = 'application/x-pam-files';
@@ -281,7 +282,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       items.push(
         { separator: true, label: '' },
         { label: t('common.rename'), icon: <Pencil size={14} />, disabled: paths.length > 1, onClick: () => rename(side, entry), shortcut: 'F2' },
-        { label: t('common.delete_2'), icon: <Trash2 size={14} />, danger: true, onClick: () => remove(side, paths), shortcut: '⌦' },
+        { label: t('common.delete_2'), icon: <Trash2 size={14} />, danger: true, onClick: () => remove(side, paths), shortcut: deleteShortcut() },
         { separator: true, label: '' },
         { label: t('sftp.copy_path'), icon: <Copy size={14} />, onClick: () => api.copy(paths.join('\n')) },
       );

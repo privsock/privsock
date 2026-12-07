@@ -99,7 +99,7 @@ func TestProxyRefusal(t *testing.T) {
 	m := NewManager()
 	defer m.CloseAll()
 	_, err = m.Open("t", ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
-	if err == nil || err.Error() != "connexion PostgreSQL refusée : DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE - There are no connectors for this target." {
+	if err == nil || err.Error() != "connexion PostgreSQL refusée\u00a0: DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE - There are no connectors for this target." {
 		t.Fatalf("err = %v", err)
 	}
 	if attempts != 1 {

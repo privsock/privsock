@@ -2,18 +2,20 @@
 // DDL, table properties, role editor) on the right, like the Database tool
 // window of IntelliJ IDEA.
 import { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, FileCode, KeyRound, Plus, RefreshCw, SquareTerminal, Table2, TableProperties, Terminal, User, X } from 'lucide-react';
-import { errorMessage } from '../api';
+import { ChevronDown, ExternalLink, FileCode, KeyRound, MonitorUp, Plus, Power, RefreshCw, SquareTerminal, Table2, TableProperties, Terminal, User, X } from 'lucide-react';
+import { api, errorMessage } from '../api';
 import { useAsk } from '../components/Ask';
 import { ConnectCard } from '../components/ConnectStepper';
 import { connectStages, useTabProgress } from '../components/connectStages';
 import { IconButton } from '../components/IconButton';
 import { PopoverButton } from '../components/Popover';
 import SessionBar from '../components/SessionBar';
+import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 import { Database, dbapi, RelationKind, ServerInfo } from './dbapi';
-import Explorer, { DdlTarget, ExplorerHandle } from './Explorer';
+import Explorer, { DdlTarget, ExplorerHandle, ExplorerState } from './Explorer';
 import SqlConsole from './SqlConsole';
 import DataEditor from './DataEditor';
 import RoleEditor, { RoleEditorProps } from './RoleEditor';
@@ -21,6 +23,7 @@ import AccountEditor from './AccountEditor';
 import { DdlView, PropertiesView } from './explorer-views';
 import { formatSize } from './explorer-model';
 import { cliName, Dialect, DialectContext, dialectOf, serverLabel } from './dialect';
+import { ConsoleState, DbTabSnapshot, handedOff, InnerTab, parseSnapshot, withoutTransactions } from './tab-state';
 import './explorer.css';
 
 export interface DbTabProps {
@@ -33,31 +36,59 @@ export interface DbTabProps {
   onOpenPsql: (db: string) => void;
   /** Reports whether a data editor of the tab has pending changes. */
   onDirty?: (dirty: boolean) => void;
+  /**
+   * Main window: shown in its own window (the tab keeps its engine
+   * connection; its interface moved there through a snapshot).
+   */
+  detached?: boolean;
+  /** Main window: opens the detached window (once the snapshot is saved); false when it failed. */
+  onDetach?: () => Promise<boolean>;
+  /** Shows the tab in the main window again (closes the detached window). */
+  onAttach?: () => void;
+  /**
+   * Main window: receives the tab's own detach (snapshot and checks first),
+   * for the tab menu and a tab dragged out of the window; null when it goes.
+   */
+  registerDetach?: (detach: (() => void) | null) => void;
+  /**
+   * Detached window: the tab attaches to its engine tab (DBInfo, no new
+   * connection), rebuilt from this snapshot, which it keeps saved.
+   */
+  window?: { snapshot: DbTabSnapshot | null };
 }
-
-type InnerTab =
-  | { id: string; kind: 'console'; consoleId: string; n: number; db: string; initialSql?: string }
-  | { id: string; kind: 'data'; db: string; schema: string; table: string; relKind: RelationKind }
-  | { id: string; kind: 'ddl'; target: DdlTarget }
-  | { id: string; kind: 'props'; db: string; schema: string; table: string }
-  | { id: string; kind: 'role'; role: string | null };
 
 type Status = 'connecting' | 'connected' | 'closed';
 
 let consoleSeq = 0;
+// Console IDs are unique across the windows of the application.
+const windowSeed = Math.random().toString(36).slice(2, 7);
 
-export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql, onDirty }: DbTabProps) {
+export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql: openCli, onDirty, detached, onDetach, onAttach, registerDetach, window: inWindow }: DbTabProps) {
+  const toast = useToast();
+  const initial = inWindow?.snapshot ?? null;
+  // From a detached window, the command-line client opens in the main window.
+  const onOpenPsql = (db: string) => (inWindow ? void api.dbOpenCLI(tabId, db).catch(() => {}) : openCli(db));
   const [status, setStatus] = useState<Status>('connecting');
   const progress = useTabProgress(tabId);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [server, setServer] = useState<ServerInfo | null>(null);
   const [databases, setDatabases] = useState<Database[]>([]);
-  const [selectedDb, setSelectedDb] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<InnerTab[]>([]);
-  const [current, setCurrent] = useState<string | null>(null);
-  const [width, setWidth] = useState(300);
-  const consoleCount = useRef(0);
+  const [selectedDb, setSelectedDb] = useState<string | null>(initial?.selectedDb ?? null);
+  const [tabs, setTabs] = useState<InnerTab[]>(initial?.tabs ?? []);
+  const [current, setCurrent] = useState<string | null>(initial?.current ?? null);
+  const [width, setWidth] = useState(initial?.width ?? 300);
+  const consoleCount = useRef(initial?.consoleCount ?? 0);
+  // Body generation: a restored snapshot remounts the explorer and the inner
+  // tabs with their restored state.
+  const [gen, setGen] = useState(0);
+  const explorerInit = useRef<ExplorerState | undefined>(initial?.explorer);
+  // Snapshot accessors of the consoles, by console ID.
+  const consoleStates = useRef(new Map<string, () => ConsoleState>());
+  useEffect(() => {
+    // The consoles of the snapshot are this window's now.
+    for (const x of initial?.tabs ?? []) if (x.kind === 'console') handedOff.delete(x.consoleId);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const explorer = useRef<ExplorerHandle | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const tabBar = useRef<HTMLDivElement>(null);
@@ -98,6 +129,15 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
       if (cancelled) return;
       setProtocol(target.protocol);
       setService(target.service);
+      // A detached window attaches to the engine tab already connected.
+      if (inWindow && attempt === 0) {
+        const info = await dbapi.info(tabId);
+        if (cancelled) return;
+        setServer(info);
+        setStatus('connected');
+        onStatus(tabId, 'connected');
+        return;
+      }
       if (target.protocol === 'oracle' && !target.service && !(await askService(''))) {
         fail(t('db.oracle_service_required'));
         return;
@@ -114,7 +154,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
     };
   }, [tabId, connectionId, attempt]);
 
-  useEffect(() => () => void dbapi.close(tabId), [tabId]);
+  // The engine tab closes with the tab of the main window (a detached
+  // window gives it back instead).
+  useEffect(() => () => void (!inWindow && dbapi.close(tabId)), [tabId]);
 
   const retry = () => setAttempt((a) => a + 1);
 
@@ -133,7 +175,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
     consoleCount.current += 1;
     consoleSeq += 1;
     const n = consoleCount.current;
-    const tab: InnerTab = { id: `console:${n}`, kind: 'console', consoleId: `${tabId}-console-${consoleSeq}`, n, db, initialSql: sql };
+    const tab: InnerTab = { id: `console:${n}`, kind: 'console', consoleId: `${tabId}-console-${windowSeed}${consoleSeq}`, n, db, initialSql: sql };
     setTabs((l) => [...l, tab]);
     setCurrent(tab.id);
   }, [tabId]);
@@ -161,7 +203,10 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const onDirtyRef = useRef(onDirty);
   onDirtyRef.current = onDirty;
   const anyDirty = dirty.size > 0;
-  useEffect(() => onDirtyRef.current?.(anyDirty), [anyDirty]);
+  // Block body: the callback's result must not become the effect's cleanup.
+  useEffect(() => {
+    onDirtyRef.current?.(anyDirty);
+  }, [anyDirty]);
 
   const closeTab = async (id: string) => {
     if (dirty.has(id)) {
@@ -190,10 +235,212 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   // Close the consoles' connections with the tab.
   useEffect(
     () => () => {
-      for (const x of tabsRef.current) if (x.kind === 'console') dbapi.closeConsole(tabId, x.consoleId).catch(() => {});
+      if (inWindow) return; // given back to the main window
+      for (const x of tabsRef.current) if (x.kind === 'console' && !handedOff.has(x.consoleId)) dbapi.closeConsole(tabId, x.consoleId).catch(() => {});
     },
     [tabId],
   );
+
+  // ------------------------------------------------------------ moving between windows
+
+  /** Snapshot of the interface (resetTx: the consoles' connections were closed). */
+  const takeSnapshot = (resetTx = false): DbTabSnapshot => {
+    const inner = tabsRef.current.map((x): InnerTab => {
+      if (x.kind !== 'console') return x;
+      const st = consoleStates.current.get(x.consoleId)?.();
+      return st ? { ...x, initialSql: st.sql, autoCommit: st.autoCommit, txStatus: st.txStatus } : x;
+    });
+    return {
+      v: 1,
+      connectionId,
+      tabs: resetTx ? withoutTransactions(inner) : inner,
+      current,
+      selectedDb,
+      consoleCount: consoleCount.current,
+      width,
+      explorer: explorer.current?.state() ?? explorerInit.current,
+    };
+  };
+  const snapshotRef = useRef(takeSnapshot);
+  snapshotRef.current = takeSnapshot;
+
+  /** Restores a snapshot: the explorer and the inner tabs are rebuilt with their state. */
+  const restore = (snap: DbTabSnapshot, resetTx: boolean) => {
+    for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
+    const inner = resetTx ? withoutTransactions(snap.tabs) : snap.tabs;
+    tabsRef.current = inner;
+    setTabs(inner);
+    setCurrent(snap.current);
+    setSelectedDb(snap.selectedDb);
+    consoleCount.current = Math.max(consoleCount.current, snap.consoleCount);
+    setWidth(snap.width);
+    explorerInit.current = snap.explorer;
+    setGen((g) => g + 1);
+  };
+
+  const consoleList = () => tabsRef.current.flatMap((x) => (x.kind === 'console' ? [consoleStates.current.get(x.consoleId)?.()] : [])).filter((x): x is ConsoleState => !!x);
+  const anyRunning = () => consoleList().some((c) => c.running);
+  const anyTransaction = () => consoleList().some((c) => !c.autoCommit && (c.txStatus === 'transaction' || c.txStatus === 'failed'));
+
+  /** Hands the consoles to another window: their connections stay open when they leave this one. */
+  const handOff = (snap: DbTabSnapshot) => {
+    for (const x of snap.tabs) if (x.kind === 'console') handedOff.add(x.consoleId);
+  };
+
+  /** Disconnecting loses pending work: asked first. */
+  const confirmDisconnect = async () => {
+    if (anyDirty) {
+      return ask.confirm({ title: t('db.uncommitted_changes'), message: t('db.pending_changes_will_lost'), confirmLabel: t('db.discard_changes'), danger: true });
+    }
+    if (anyRunning() || anyTransaction()) {
+      return ask.confirm({ title: t('db.disconnect_title'), message: t('db.disconnect_pending_work'), confirmLabel: t('rdp.disconnect'), danger: true });
+    }
+    return true;
+  };
+
+  /** Moving to another window needs no unsaved data and no query in flight. */
+  const canMove = () => {
+    if (anyDirty) {
+      toast('warning', t('db.detach_blocked'), t('db.detach_unsaved_changes'));
+      return false;
+    }
+    if (anyRunning()) {
+      toast('warning', t('db.detach_blocked'), t('db.detach_running_query'));
+      return false;
+    }
+    return true;
+  };
+
+  // Detached window: going back to the main window (the periodic save stops).
+  const leaving = useRef(false);
+
+  // Main window: the snapshot of a disconnect asked while detached.
+  const stash = useRef<DbTabSnapshot | null>(null);
+
+  const markClosed = (msg: string) => {
+    setServer(null);
+    setStatus('closed');
+    setError(msg);
+    onStatus(tabId, 'closed');
+  };
+
+  /** Disconnect: the engine tab and its consoles close, the inner tabs stay (Reconnect opens a new connection). */
+  const disconnect = async () => {
+    if (inWindow) {
+      // The main window disconnects once the tab is back there.
+      if (!(await confirmDisconnect())) return;
+      const snap = { ...takeSnapshot(true), disconnect: true };
+      leaving.current = true;
+      handOff(snap);
+      await api.dbTabStateSet(tabId, JSON.stringify(snap)).catch(() => {});
+      api.sessionAttach(tabId);
+      return;
+    }
+    if (detached) {
+      // Shown in the other window: its last saved snapshot comes back.
+      if (!(await ask.confirm({ title: t('db.disconnect_title'), message: t('db.disconnect_detached'), confirmLabel: t('rdp.disconnect'), danger: true }))) return;
+      stash.current = parseSnapshot(await api.dbTabStateGet(tabId).catch(() => ''));
+      dbapi.close(tabId);
+      return;
+    }
+    if (!(await confirmDisconnect())) return;
+    const snap = takeSnapshot(true);
+    handOff(snap); // closed by the backend with the tab: no close per console
+    await dbapi.close(tabId);
+    restore(snap, true);
+    markClosed(t('db.database_connection_closed'));
+  };
+
+  /** Main window: shows the tab in its own window. */
+  const detach = async () => {
+    if (!onDetach || !canMove()) return;
+    const snap = takeSnapshot();
+    try {
+      await api.dbTabStateSet(tabId, JSON.stringify(snap));
+    } catch (e) {
+      toast('error', t('common.detach'), errorMessage(e));
+      return;
+    }
+    handOff(snap);
+    if (!(await onDetach())) {
+      for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
+      api.dbTabStateSet(tabId, '').catch(() => {});
+      return;
+    }
+    wasDetached.current = true;
+    tabsRef.current = [];
+    setTabs([]);
+    setCurrent(null);
+  };
+
+  const detachRef = useRef(detach);
+  detachRef.current = detach;
+  useEffect(() => {
+    if (!registerDetach) return;
+    registerDetach(() => void detachRef.current());
+    return () => {
+      registerDetach(null);
+    };
+  }, []);
+
+  /** Detached window: gives the tab back to the main window. */
+  const reattach = async () => {
+    if (!canMove()) return;
+    const snap = takeSnapshot();
+    leaving.current = true;
+    handOff(snap);
+    await api.dbTabStateSet(tabId, JSON.stringify(snap)).catch(() => {});
+    api.sessionAttach(tabId);
+  };
+
+  // Main window: the tab comes back (window closed, by the user or the
+  // system): its last snapshot is restored on the same engine tab, or the
+  // closed banner when the engine tab is gone.
+  const wasDetached = useRef(false);
+  useEffect(() => {
+    if (detached) {
+      wasDetached.current = true;
+      return;
+    }
+    if (!wasDetached.current || inWindow) return;
+    wasDetached.current = false;
+    (async () => {
+      const saved = parseSnapshot(await api.dbTabStateGet(tabId).catch(() => '')) ?? stash.current;
+      stash.current = null;
+      api.dbTabStateSet(tabId, '').catch(() => {});
+      if (saved?.disconnect) await dbapi.close(tabId);
+      const info = saved?.disconnect ? null : await dbapi.info(tabId).catch(() => null);
+      if (saved) restore(saved, !info);
+      else setGen((g) => g + 1);
+      if (info) {
+        setServer(info);
+        setStatus('connected');
+        onStatus(tabId, 'connected');
+      } else {
+        markClosed(t('db.database_connection_closed'));
+      }
+    })();
+  }, [detached]);
+
+  // Detached window: the snapshot stays saved, so that the tab comes back
+  // as it was even when the window is closed by the system.
+  useEffect(() => {
+    if (!inWindow) return;
+    let last = '';
+    const save = () => {
+      if (leaving.current) return;
+      const json = JSON.stringify(snapshotRef.current());
+      if (json === last) return;
+      last = json;
+      api.dbTabStateSet(tabId, json).catch(() => {});
+    };
+    const id = setInterval(save, 1000);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [tabId]);
 
   // Keep the current inner tab visible in the bar.
   useEffect(() => {
@@ -358,12 +605,30 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
           </div>
         }
       >
-        <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5')} disabled={!connected} onClick={() => explorer.current?.refreshAll()} />
-        <IconButton icon={<Plus size={16} />} label={t('db.new_sql_console_in', { db: currentDb })} disabled={!connected} onClick={() => openConsole(currentDb)} />
-        <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })} disabled={!connected} onClick={() => onOpenPsql(currentDb)} />
+        <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5')} disabled={!connected || detached} onClick={() => explorer.current?.refreshAll()} />
+        <IconButton icon={<Plus size={16} />} label={t('db.new_sql_console_in', { db: currentDb })} disabled={!connected || detached} onClick={() => openConsole(currentDb)} />
+        <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })} disabled={!connected || detached} onClick={() => onOpenPsql(currentDb)} />
+        {inWindow || detached ? (
+          <IconButton icon={<MonitorUp size={16} />} label={t('rdp.reattach')} onClick={inWindow ? reattach : onAttach} />
+        ) : (
+          onDetach && <IconButton icon={<ExternalLink size={16} />} label={t('common.detach')} disabled={!connected} onClick={detach} />
+        )}
+        <IconButton icon={<Power size={16} />} label={t('rdp.disconnect')} danger disabled={!connected} onClick={disconnect} />
       </SessionBar>
 
-      <div className="db-body" ref={body}>
+      {detached ? (
+        <div className="rdp-detached">
+          <ExternalLink size={20} />
+          <strong>{t('rdp.session_displayed_in_separate')}</strong>
+          <span className="muted">{t('db.detached_connection_stays_open')}</span>
+          {onAttach && (
+            <button className="btn primary" onClick={onAttach}>
+              <MonitorUp size={16} /> {t('rdp.reattach_to_tab')}
+            </button>
+          )}
+        </div>
+      ) : (
+      <div className="db-body" ref={body} key={gen}>
         {/* The connection steps, then the failed step with Retry (the tab only
             closes when it fails to connect). */}
         {status === 'connecting' && <ConnectCard title={title} kind="db" progress={progress} />}
@@ -389,6 +654,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
             onOpenConsole={openConsole}
             onOpenPsql={onOpenPsql}
             onOpenRole={openRole}
+            initialState={explorerInit.current}
           />
         </div>
         <div className="db-splitter" onMouseDown={startSplit} />
@@ -405,7 +671,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                 <ul className="db-shortcuts muted">
                   <li><kbd>↵</kbd> {t('db.open_selected_item')}</li>
                   <li><kbd>F4</kbd> {t('db.data_or_ddl')}</li>
-                  <li><kbd>⌘↵</kbd> {t('db.new_console_2')}</li>
+                  <li><kbd>{shortcutLabel('Mod+Enter')}</kbd> {t('db.new_console_2')}</li>
                   <li><kbd>F5</kbd> {t('db.refresh_node')}</li>
                   <li><kbd>F2</kbd> {t('db.rename')}</li>
                 </ul>
@@ -423,6 +689,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                       databases={dbNames.includes(x.db) ? dbNames : [x.db, ...dbNames]}
                       onDbChange={(db) => updateTab(x.id, (tab) => (tab.kind === 'console' ? { ...tab, db } : tab))}
                       initialSql={x.initialSql}
+                      initialAutoCommit={x.autoCommit}
+                      initialTx={x.txStatus}
+                      stateRef={(get) => (get ? consoleStates.current.set(x.consoleId, get) : consoleStates.current.delete(x.consoleId))}
                       active={on}
                     />
                   )}
@@ -477,7 +746,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
           </div>
         </div>
       </div>
-
+      )}
     </div>
     </DialectContext.Provider>
   );

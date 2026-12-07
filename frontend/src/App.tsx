@@ -23,7 +23,8 @@ import RdpTab from './rdp/RdpTab';
 import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
-import { ConnectionInfoDialog, EntryDialog, MfaPasswordDialog } from './components/Dialogs';
+import { ConnectionInfoDialog, EntryDialog } from './components/Dialogs';
+import { confirmCloseSession } from './components/confirmClose';
 import NetworkDialog from './components/NetworkDialog';
 import SettingsDialog from './components/settings/SettingsDialog';
 import { ToastSource, useToast } from './components/Toasts';
@@ -37,7 +38,10 @@ import { legacyGraphics, resolutionMode } from './rdp/resolution';
 import { activeSessionCount, SessionTab } from './sessions';
 import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, tenantRoot, TreeNode, View } from './tree';
 import Header from './app/Header';
-import TabBar from './app/TabBar';
+import TileArea from './app/tiles/TileArea';
+import { useTiles } from './app/tiles/useTiles';
+import { canDetach, tabMenuItems } from './app/tiles/tabMenu';
+import { HOME, orderedTabs, tileOfTab } from './app/tiles/layout';
 import StatusBar from './app/StatusBar';
 import { useShortcuts } from './app/useShortcuts';
 import { InventoryError, SearchBox, TreeSkeleton } from './app/Sidebar';
@@ -51,7 +55,6 @@ import { addToViewItem } from './app/views/menus';
 type Dialog =
   | { kind: 'settings' }
   | { kind: 'add-tenant' }
-  | { kind: 'mfa' }
   | { kind: 'entry'; entry: Entry }
   | { kind: 'info'; conn: Connection }
   | { kind: 'network'; conn: Connection }
@@ -84,7 +87,15 @@ export default function App() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set([ROOT_PAM, ROOT_LOCAL]));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tabs, setTabs] = useState<SessionTab[]>([]);
-  const [activeTab, setActiveTab] = useState('dashboard');
+  // Tiles of the tab area: the layout references the tabs by ID; the
+  // "active tab" is the one shown in the focused tile.
+  const tiles = useTiles(tabs.map((x) => x.tabId));
+  const activeTab = tiles.activeTab;
+  const setActiveTab = tiles.activate;
+  const focusedTileRef = useRef('');
+  focusedTileRef.current = tiles.focusedTile;
+  /** Content area of the focused tile (where a new session opens). */
+  const focusedArea = () => document.querySelector(`[data-tile-body="${CSS.escape(focusedTileRef.current)}"]`)?.getBoundingClientRect();
   const [sessions, setSessions] = useState<ExternalSession[]>([]);
   const [connecting, setConnecting] = useState<Set<string>>(new Set());
   // Last failure to open each connection (detail panel), and of the inventory (tree).
@@ -117,6 +128,8 @@ export default function App() {
 
   // Data editors with pending changes, by tab (closing such a tab asks first).
   const dirtyTabs = useRef(new Set<string>());
+  // Own detach of the database tabs (snapshot and checks first): tab menu, tab dragged out.
+  const detachers = useRef(new Map<string, () => void>());
   const tabsRef = useRef<SessionTab[]>([]);
   tabsRef.current = tabs;
 
@@ -185,13 +198,27 @@ export default function App() {
       api.on('rdp:state', (e: RdpStateEvent) => {
         setTabs((list) => list.map((x) => (x.tabId === e.id ? { ...x, status: e.state } : x)));
       }),
+      // A detached window closed (re-attached, or closed by the user or the system).
       api.on('rdp:attached', (id: string) => {
         setTabs((list) => list.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
+      }),
+      api.on('session:attached', (id: string) => {
+        setTabs((list) => list.map((x) => (x.tabId === id ? { ...x, detached: false } : x)));
+      }),
+      // The command-line client asked from a detached database window.
+      api.on('db:open-cli', (tabId: string, db: string) => {
+        const tab = tabsRef.current.find((x) => x.tabId === tabId);
+        if (tab) openPsqlRef.current(tab.connectionId, db, tab.title);
       }),
       // Settings changed outside the settings dialog (background notice).
       api.on('settings:changed', () => api.settings().then(setSettings)),
       // System tray menu: a tab to show, a favorite to open.
-      api.on('tray:activate', (tabId: string) => setActiveTab(tabId)),
+      // A detached session: its window comes forward.
+      api.on('tray:activate', (tabId: string) => {
+        const tab = tabsRef.current.find((x) => x.tabId === tabId);
+        if (tab?.detached) api.focusDetached(tabId).then((shown) => shown || setActiveTab(tabId)).catch(() => setActiveTab(tabId));
+        else setActiveTab(tabId);
+      }),
       api.on('tray:connect', (id: string) => {
         const c = connectionsRef.current.find((x) => x.id === id);
         if (c) connectRef.current(c);
@@ -211,13 +238,19 @@ export default function App() {
     return () => offs.forEach((off) => off());
   }, [loadSessions, toast]);
 
+  // The tabs in display order (tiles in reading order): tray and dashboard.
+  const ordered = useMemo(() => {
+    const byId = new Map(tabs.map((x) => [x.tabId, x]));
+    return orderedTabs(tiles.layout).flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+  }, [tabs, tiles.layout]);
+
   // System tray menu: the open tabs, then the favorites (at most 15).
-  const trayKey = JSON.stringify([tabs.map((x) => [x.tabId, x.title]), connections.filter((c) => c.favorite).map((c) => [c.id, c.name])]);
+  const trayKey = JSON.stringify([ordered.map((x) => [x.tabId, x.title, !!x.detached]), connections.filter((c) => c.favorite).map((c) => [c.id, c.name])]);
   useEffect(() => {
     if (!state?.loggedIn) return void api.setTray({ sessions: [], favorites: [] }).catch(() => {});
     api
       .setTray({
-        sessions: tabs.map((x) => ({ id: x.tabId, label: x.title })),
+        sessions: ordered.map((x) => ({ id: x.tabId, label: x.detached ? t('app.tray_detached', { name: x.title }) : x.title })),
         favorites: connections
           .filter((c) => c.favorite)
           .sort((a, b) => a.name.localeCompare(b.name))
@@ -265,7 +298,7 @@ export default function App() {
     await api.logout();
     dirtyTabs.current.clear();
     setTabs([]);
-    setActiveTab('dashboard');
+    tiles.reset();
     setConnections([]);
     setSelectedId(null);
     setState(await api.state());
@@ -297,7 +330,7 @@ export default function App() {
     onPortalChange: () => loadConnections(true),
     onOpenConnection: (id) => {
       setSelectedId(id);
-      setActiveTab('dashboard');
+      tiles.showHome();
     },
     onPSM: (c) => connect(c, undefined, 'psm'),
   });
@@ -335,13 +368,14 @@ export default function App() {
       }
       const dropPending = () => {
         if (!pending) return;
+        // Its tile shows another tab (the layout follows the tabs).
         setTabs((list) => list.filter((x) => x.tabId !== pending));
-        setActiveTab((cur) => (cur === pending ? 'dashboard' : cur));
       };
       try {
-        // Room available for an embedded RDP session (tab area minus its
-        // toolbar), in physical pixels: Windows scales its UI on HiDPI screens.
-        const area = document.querySelector('.tab-content')?.getBoundingClientRect();
+        // Room available for an embedded RDP session (the focused tile's
+        // content minus its toolbar), in physical pixels: Windows scales its
+        // UI on HiDPI screens.
+        const area = focusedArea();
         // Logical points when configured, or for a server already seen without
         // graphics pipeline (automatic mode).
         const mode = resolutionMode(settingsRef.current);
@@ -362,7 +396,7 @@ export default function App() {
             api.rdpClose(r.sessionId);
           } else {
             setTabs((list) => list.map((x) => (x.tabId === pending ? tab : x)));
-            setActiveTab((cur) => (cur === pending ? r.sessionId : cur));
+            tiles.rename(pending, r.sessionId);
           }
         } else if (r.action === 'ssh-embedded' || r.action === 'rdp-embedded') {
           dropPending();
@@ -370,7 +404,9 @@ export default function App() {
             kind: r.action === 'rdp-embedded' ? 'rdp' : 'ssh',
             tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', url: r.url, tenant: tenantOf(c),
           };
-          setTabs((list) => [...(replaceTab ? list.filter((x) => x.tabId !== replaceTab) : list), tab]);
+          // A reconnection takes the place of the tab it replaces (same tile).
+          setTabs((list) => (replaceTab && list.some((x) => x.tabId === replaceTab) ? list.map((x) => (x.tabId === replaceTab ? tab : x)) : [...list, tab]));
+          if (replaceTab) tiles.rename(replaceTab, r.sessionId);
           setActiveTab(r.sessionId);
         } else if (r.action === 'db') {
           dropPending();
@@ -404,7 +440,7 @@ export default function App() {
         });
       }
     },
-    [toast, ask, askJustification],
+    [toast, ask, askJustification, tiles.rename, setActiveTab],
   );
   connectRef.current = connect;
 
@@ -451,13 +487,64 @@ export default function App() {
     setActiveTab(tabId);
   };
 
+  const openPsqlRef = useRef(openPsql);
+  openPsqlRef.current = openPsql;
+
+  /** Shows a session tab in its own window (no reconnection); false when it failed. */
+  const detachTab = async (tab: SessionTab): Promise<boolean> => {
+    // The window opens at the size of the tab's pane.
+    const area = document.querySelector(`[data-pane="${CSS.escape(tab.tabId)}"]`)?.getBoundingClientRect();
+    const w = Math.floor(area?.width || 1280);
+    const h = Math.floor(area?.height || 800);
+    try {
+      if (tab.kind === 'rdp') await api.rdpDetach(tab.tabId, tab.title, w, h);
+      else await api.sessionDetach(tab.kind === 'db' ? 'db' : 'ssh', tab.tabId, tab.title, tab.protocol || '', w, h);
+      setTabs((x) => x.map((y) => (y.tabId === tab.tabId ? { ...y, detached: true } : y)));
+      return true;
+    } catch (e) {
+      toast('error', t('common.detach'), errorMessage(e), { source: tab.title });
+      return false;
+    }
+  };
+  /** Closes the detached window of a tab: the tab shows the session again. */
+  const attachTab = (tab: SessionTab) => (tab.kind === 'rdp' ? api.rdpAttach(tab.tabId) : api.sessionAttach(tab.tabId));
+
+  /**
+   * Detach asked from the tab menu or by dragging the tab out of the window:
+   * the tab's own detach (database tabs) or the window directly; a detached
+   * tab brings its window forward. File transfer tabs have no window.
+   */
+  const requestDetach = (tab: SessionTab) => {
+    if (tab.detached) return void api.focusDetached(tab.tabId).catch(() => {});
+    if (!canDetach(tab)) {
+      if (tab.kind === 'sftp') toast('info', t('common.detach'), t('tiles.detach_unavailable'), { source: tab.title });
+      return;
+    }
+    if (tab.kind === 'db') return void detachers.current.get(tab.tabId)?.();
+    void detachTab(tab);
+  };
+
+  /** Context menu of a session tab: split, move to a neighbour tile, detach, close. */
+  const openTabMenu = (tab: SessionTab, x: number, y: number) =>
+    setMenu({
+      x,
+      y,
+      items: tabMenuItems(tiles.layout, tab, {
+        split: (side) => tiles.split(tab.tabId, side),
+        moveTo: (tileId) => tiles.move(tab.tabId, tileId),
+        detach: () => requestDetach(tab),
+        attach: () => void attachTab(tab),
+        close: () => void closeTab(tab.tabId),
+      }),
+    });
+
   const closeTabNow = (tabId: string) => {
     const tab = tabs.find((x) => x.tabId === tabId);
     if (tab?.kind === 'rdp' && tab.url) api.rdpClose(tabId);
     dirtyTabs.current.delete(tabId);
     connectStages.reset({ tabId });
+    // Its tile shows another tab, or collapses when it was the last one.
     setTabs((list) => list.filter((x) => x.tabId !== tabId));
-    setActiveTab((cur) => (cur === tabId ? 'dashboard' : cur));
   };
 
   /**
@@ -470,24 +557,10 @@ export default function App() {
       const ok = await ask.confirm({ title: t('db.uncommitted_changes'), message: t('db.pending_changes_will_lost'), confirmLabel: t('db.discard_changes'), danger: true });
       if (!ok) return;
     } else if (tab?.status === 'connected') {
-      const ok = await ask.confirm({ title: t('app.close_session'), message: t('app.close_session_message', { name: tab.title }), confirmLabel: t('common.close'), danger: true });
-      if (!ok) return;
+      // "Don't ask again" turns this one off; unsaved changes always ask.
+      if (!(await confirmCloseSession(ask, settingsRef.current, tab.title))) return;
     }
     closeTabNow(tabId);
-  };
-
-  // Tab reordering (drag and drop in the tab bar).
-  const moveTab = (id: string, target: string, side: 'before' | 'after') => {
-    if (id === target) return;
-    setTabs((list) => {
-      const moved = list.find((x) => x.tabId === id);
-      if (!moved) return list;
-      const rest = list.filter((x) => x.tabId !== id);
-      const i = rest.findIndex((x) => x.tabId === target);
-      if (i < 0) return list;
-      rest.splice(side === 'before' ? i : i + 1, 0, moved);
-      return rest;
-    });
   };
 
   const setTabStatus = useCallback((tabId: string, status: string) => {
@@ -502,9 +575,10 @@ export default function App() {
       return n;
     });
 
+  // The detail shows in the dashboard, in its tile; the focus stays (new sessions open in the focused tile).
   const selectNode = (node: TreeNode) => {
     setSelectedId(node.id);
-    setActiveTab('dashboard');
+    tiles.showHome();
   };
 
   const newEntryFolder = () => {
@@ -552,6 +626,13 @@ export default function App() {
     },
     newEntry: () => setDialog({ kind: 'entry', entry: emptyEntry(newEntryFolder()) }),
     closeTab,
+    splitRight: () => {
+      const tile = tileOfTab(tiles.layout, activeTab);
+      if (activeTab === HOME || !tile || tile.tabs.length < 2) return false;
+      tiles.split(activeTab, 'right');
+      return true;
+    },
+    focusTile: tiles.focusNeighbour,
   });
 
   // ------------------------------------------------------------ sidebar resize
@@ -597,7 +678,7 @@ export default function App() {
   }
 
   if (state.benchUrl) {
-    return <ViewerRoot bench info={{ sessionId: 'bench', url: state.benchUrl, title: t("app.test_bench"), width: 1344, height: 800 }} />;
+    return <ViewerRoot bench info={{ kind: 'rdp', sessionId: 'bench', url: state.benchUrl, protocol: 'rdp', title: t("app.test_bench"), width: 1344, height: 800 }} />;
   }
 
   if (!state.loggedIn) {
@@ -614,6 +695,138 @@ export default function App() {
     searchRef.current?.select();
   };
 
+  /** Content of a tab in its tile's pane (shown: active in its tile; focused: and that tile is focused). */
+  const renderPane = (id: string, shown: boolean, focused: boolean) => {
+    if (id === HOME) {
+      return (
+        <div style={{ display: shown ? 'block' : 'none' }} className="dashboard-wrap">
+          <Dashboard
+            connections={connections}
+            selectedConn={selectedConn}
+            selectedFolder={selectedFolder}
+            sessions={sessions}
+            tabs={ordered}
+            connecting={connecting}
+            errors={connectErrors}
+            mod={mod}
+            onConnect={(c) => connect(c)}
+            menuFor={(c) => connectionMenu(c, connActions, false)}
+            onRowMenu={(e, c) => openMenu(e, { kind: 'conn', id: c.id, conn: c }, false)}
+            onSelect={(id) => setSelectedId(id)}
+            onDismissError={(id) => setConnectErrors(({ [id]: _, ...rest }) => rest)}
+            onKill={(id) => api.killSession(id).catch((e) => toast('error', t('app.session'), errorMessage(e)))}
+            onFocusTab={setActiveTab}
+            onCloseTab={closeTab}
+            onNewEntry={newEntry}
+            onFocusSearch={focusSearch}
+            onSetNetwork={connActions.setNetwork}
+            access={access.actions}
+          />
+        </div>
+      );
+    }
+    const tab = tabs.find((x) => x.tabId === id);
+    if (!tab) return null;
+    let body;
+    switch (tab.kind) {
+      case 'rdp':
+        body = (
+          <RdpTab
+            connectionId={tab.connectionId}
+            keyboard={settings.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode'}
+            layoutSetting={settings.rdpKeyboardLayout || ''}
+            resolution={resolutionMode(settings)}
+            initialGraphics={legacyGraphics.has(tab.connectionId) ? 'legacy' : undefined}
+            onGraphics={(g) => (g === 'legacy' ? legacyGraphics.add(tab.connectionId) : legacyGraphics.delete(tab.connectionId))}
+            tabId={tab.tabId}
+            title={tab.title}
+            url={tab.url}
+            status={tab.status}
+            active={shown}
+            focused={focused}
+            detached={!!tab.detached}
+            onStatus={(id: string, s: RdpState, msg: string) => {
+              setTabStatus(id, s);
+              // A normal end has no message; anything else is an error to report.
+              if (s === 'closed' && msg) toast('error', t('app.rdp_session', { name: tab.title }), msg, { source: tab.title });
+            }}
+            onInfo={(msg) => toast('info', tab.title, msg, { source: tab.title })}
+            onDetach={() => void detachTab(tab)}
+            onAttach={() => attachTab(tab)}
+            onClose={() => closeTab(tab.tabId)}
+            onReconnect={() => {
+              const c = connections.find((x) => x.id === tab.connectionId);
+              if (!c) return;
+              api.rdpClose(tab.tabId);
+              connect(c, tab.tabId);
+            }}
+          />
+        );
+        break;
+      case 'db':
+        body = (
+          <DbTab
+            tabId={tab.tabId}
+            connectionId={tab.connectionId}
+            title={tab.title}
+            active={shown}
+            onStatus={setTabStatus}
+            onOpenPsql={(db) => openPsql(tab.connectionId, db, tab.title)}
+            onDirty={(d) => (d ? dirtyTabs.current.add(tab.tabId) : dirtyTabs.current.delete(tab.tabId))}
+            detached={!!tab.detached}
+            onDetach={() => detachTab(tab)}
+            onAttach={() => attachTab(tab)}
+            registerDetach={(fn) => {
+              if (fn) detachers.current.set(tab.tabId, fn);
+              else detachers.current.delete(tab.tabId);
+            }}
+          />
+        );
+        break;
+      case 'psql':
+        body = (
+          <TerminalTab
+            tabId={tab.tabId}
+            connectionId={tab.connectionId}
+            title={tab.title}
+            active={shown}
+            focused={focused}
+            settings={settings}
+            onStatus={setTabStatus}
+            start={(cols, rows) => dbapi.psqlStart(tab.tabId, tab.connectionId, tab.db || '', cols, rows)}
+            connectingText={t('app.database_mfa_caching_token')}
+            protocol={tab.protocol}
+            detached={!!tab.detached}
+            onDetach={() => void detachTab(tab)}
+            onAttach={() => attachTab(tab)}
+            onClose={() => closeTab(tab.tabId)}
+          />
+        );
+        break;
+      case 'sftp':
+        body = <SftpTab tabId={tab.tabId} connectionId={tab.connectionId} title={tab.title} active={shown} onStatus={setTabStatus} />;
+        break;
+      default:
+        body = (
+          <TerminalTab
+            tabId={tab.tabId}
+            connectionId={tab.connectionId}
+            title={tab.title}
+            active={shown}
+            focused={focused}
+            settings={settings}
+            onStatus={setTabStatus}
+            protocol={tab.protocol}
+            detached={!!tab.detached}
+            onDetach={() => void detachTab(tab)}
+            onAttach={() => attachTab(tab)}
+            onClose={() => closeTab(tab.tabId)}
+          />
+        );
+    }
+    return <ToastSource.Provider value={tab.title}>{body}</ToastSource.Provider>;
+  };
+
   return (
     <div className="app">
       <Header
@@ -624,7 +837,6 @@ export default function App() {
         onNew={newEntry}
         onRefresh={() => loadConnections(true)}
         onSettings={() => setDialog({ kind: 'settings' })}
-        onMfa={() => setDialog({ kind: 'mfa' })}
         onAddTenant={() => setDialog({ kind: 'add-tenant' })}
         onSignOut={logout}
         onSignOutTenant={logoutTenant}
@@ -652,7 +864,7 @@ export default function App() {
               alt={isMac ? '⌥' : 'Alt+'}
               onSelect={(id) => {
                 setSelectedId(id);
-                setActiveTab('dashboard');
+                tiles.showHome();
               }}
               onOpen={connect}
               onChange={views.update}
@@ -678,126 +890,19 @@ export default function App() {
 
         {/* ---------------------------------------------------- content */}
         <main className="content">
-          <TabBar
+          <TileArea
+            tiles={tiles}
             tabs={tabs}
-            activeTab={activeTab}
+            renderPane={renderPane}
             // The home tab again: back to the home lists (selection cleared).
             onActivate={(id) => {
-              if (id === 'dashboard' && activeTab === 'dashboard') setSelectedId(null);
+              if (id === HOME && tiles.isShown(HOME)) setSelectedId(null);
               setActiveTab(id);
             }}
             onClose={closeTab}
-            onMove={moveTab}
+            onMenu={openTabMenu}
+            onDragOut={requestDetach}
           />
-          <div className="tab-content">
-            <div style={{ display: activeTab === 'dashboard' ? 'block' : 'none' }} className="dashboard-wrap">
-              <Dashboard
-                connections={connections}
-                selectedConn={selectedConn}
-                selectedFolder={selectedFolder}
-                sessions={sessions}
-                tabs={tabs}
-                connecting={connecting}
-                errors={connectErrors}
-                mod={mod}
-                onConnect={(c) => connect(c)}
-                menuFor={(c) => connectionMenu(c, connActions, false)}
-                onRowMenu={(e, c) => openMenu(e, { kind: 'conn', id: c.id, conn: c }, false)}
-                onSelect={(id) => setSelectedId(id)}
-                onDismissError={(id) => setConnectErrors(({ [id]: _, ...rest }) => rest)}
-                onKill={(id) => api.killSession(id).catch((e) => toast('error', t('app.session'), errorMessage(e)))}
-                onFocusTab={setActiveTab}
-                onCloseTab={closeTab}
-                onNewEntry={newEntry}
-                onFocusSearch={focusSearch}
-                onSetNetwork={connActions.setNetwork}
-                access={access.actions}
-              />
-            </div>
-            {tabs.filter((x) => x.kind === 'rdp').map((tab) => (
-              <ToastSource.Provider key={tab.tabId} value={tab.title}>
-                <RdpTab
-                  connectionId={tab.connectionId}
-                  keyboard={settings.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode'}
-                  layoutSetting={settings.rdpKeyboardLayout || ''}
-                  resolution={resolutionMode(settings)}
-                  initialGraphics={legacyGraphics.has(tab.connectionId) ? 'legacy' : undefined}
-                  onGraphics={(g) => (g === 'legacy' ? legacyGraphics.add(tab.connectionId) : legacyGraphics.delete(tab.connectionId))}
-                  tabId={tab.tabId}
-                  title={tab.title}
-                  url={tab.url}
-                  status={tab.status}
-                  active={activeTab === tab.tabId}
-                  detached={!!tab.detached}
-                  onStatus={(id: string, s: RdpState, msg: string) => {
-                    setTabStatus(id, s);
-                    // A normal end has no message; anything else is an error to report.
-                    if (s === 'closed' && msg) toast('error', t('app.rdp_session', { name: tab.title }), msg, { source: tab.title });
-                  }}
-                  onInfo={(msg) => toast('info', tab.title, msg, { source: tab.title })}
-                  onDetach={() => {
-                    const area = document.querySelector('.tab-content')?.getBoundingClientRect();
-                    api
-                      .rdpDetach(tab.tabId, tab.title, Math.floor(area?.width || 1280), Math.floor(area?.height || 800))
-                      .then(() => setTabs((x) => x.map((y) => (y.tabId === tab.tabId ? { ...y, detached: true } : y))))
-                      .catch((e) => toast('error', t('common.detach'), errorMessage(e), { source: tab.title }));
-                  }}
-                  onAttach={() => api.rdpAttach(tab.tabId)}
-                  onClose={() => closeTab(tab.tabId)}
-                  onReconnect={() => {
-                    const c = connections.find((x) => x.id === tab.connectionId);
-                    if (!c) return;
-                    api.rdpClose(tab.tabId);
-                    connect(c, tab.tabId);
-                  }}
-                />
-              </ToastSource.Provider>
-            ))}
-            {tabs.filter((x) => x.kind === 'db').map((tab) => (
-              <ToastSource.Provider key={tab.tabId} value={tab.title}>
-                <DbTab
-                  tabId={tab.tabId}
-                  connectionId={tab.connectionId}
-                  title={tab.title}
-                  active={activeTab === tab.tabId}
-                  onStatus={setTabStatus}
-                  onOpenPsql={(db) => openPsql(tab.connectionId, db, tab.title)}
-                  onDirty={(d) => (d ? dirtyTabs.current.add(tab.tabId) : dirtyTabs.current.delete(tab.tabId))}
-                />
-              </ToastSource.Provider>
-            ))}
-            {tabs.filter((x) => x.kind === 'psql').map((tab) => (
-              <ToastSource.Provider key={tab.tabId} value={tab.title}>
-                <TerminalTab
-                  tabId={tab.tabId}
-                  connectionId={tab.connectionId}
-                  title={tab.title}
-                  active={activeTab === tab.tabId}
-                  settings={settings}
-                  onStatus={setTabStatus}
-                  start={(cols, rows) => dbapi.psqlStart(tab.tabId, tab.connectionId, tab.db || '', cols, rows)}
-                  connectingText={t('app.database_mfa_caching_token')}
-                />
-              </ToastSource.Provider>
-            ))}
-            {tabs.filter((x) => x.kind === 'sftp').map((tab) => (
-              <ToastSource.Provider key={tab.tabId} value={tab.title}>
-                <SftpTab tabId={tab.tabId} connectionId={tab.connectionId} title={tab.title} active={activeTab === tab.tabId} onStatus={setTabStatus} />
-              </ToastSource.Provider>
-            ))}
-            {tabs.filter((x) => x.kind === 'ssh').map((tab) => (
-              <ToastSource.Provider key={tab.tabId} value={tab.title}>
-                <TerminalTab
-                  tabId={tab.tabId}
-                  connectionId={tab.connectionId}
-                  title={tab.title}
-                  active={activeTab === tab.tabId}
-                  settings={settings}
-                  onStatus={setTabStatus}
-                />
-              </ToastSource.Provider>
-            ))}
-          </div>
         </main>
       </div>
 
@@ -822,7 +927,6 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.kind === 'mfa' && <MfaPasswordDialog tenants={state.tenants} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'add-tenant' && <Login settings={settings} onLoggedIn={onLoggedIn} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'info' && <ConnectionInfoDialog conn={dialog.conn} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'network' && (

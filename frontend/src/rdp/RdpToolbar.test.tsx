@@ -14,14 +14,17 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), api: mocks }));
 
 beforeEach(() => {
-  mocks.keyboardInfo.mockResolvedValue({ detected: 0x40c, layouts: [] });
+  // Fetched once per module (cached): the same layouts for every test.
+  mocks.keyboardInfo.mockResolvedValue({ detected: 0x40c, layouts: [{ id: 0x40c, name: 'French' }, { id: 0x409, name: 'US' }] });
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-function setup(props: { status?: string; display?: boolean; onKeyboard?: (m: string) => void } = {}) {
+function setup(
+  props: { status?: string; display?: boolean; keyboard?: 'scancode' | 'unicode'; serverLayout?: number; onKeyboard?: (m: string) => void; onServerLayout?: (id: number) => void } = {},
+) {
   const view = createRef<RdpViewHandle>() as React.MutableRefObject<RdpViewHandle | null>;
   const handle = { ctrlAltDel: vi.fn(), typeText: vi.fn(), focus: vi.fn(), refreshSize: vi.fn() };
   view.current = handle;
@@ -30,10 +33,10 @@ function setup(props: { status?: string; display?: boolean; onKeyboard?: (m: str
       title="srv01"
       status={props.status ?? 'connected'}
       view={view}
-      keyboard="scancode"
+      keyboard={props.keyboard ?? 'scancode'}
       onKeyboard={props.onKeyboard ?? (() => {})}
-      serverLayout={0}
-      onServerLayout={() => {}}
+      serverLayout={props.serverLayout ?? 0}
+      onServerLayout={props.onServerLayout ?? (() => {})}
       display={props.display}
     >
       <button>Disconnect</button>
@@ -42,6 +45,7 @@ function setup(props: { status?: string; display?: boolean; onKeyboard?: (m: str
   return handle;
 }
 
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const openMenu = () => userEvent.click(screen.getByRole('button', { name: t('rdp.session_options') }));
 
 describe('RdpToolbar', () => {
@@ -62,12 +66,45 @@ describe('RdpToolbar', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('switches the keyboard mode from the menu', async () => {
+  it('offers the keyboard modes as an explicit choice, each with what it means', async () => {
+    const onKeyboard = vi.fn();
+    const view = setup({ onKeyboard });
+    await openMenu();
+    // The item says the current mode; its submenu holds the two choices.
+    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(`${t('rdp.keyboard')}.*${t('rdp.keyboard_mode_physical')}`) }));
+    const physical = screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_physical_keys'))) });
+    const typed = screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_typed_characters'))) });
+    expect(physical.getAttribute('aria-checked')).toBe('true');
+    expect(typed.getAttribute('aria-checked')).toBe('false');
+    expect(physical.textContent).toContain(t('rdp.keyboard_physical_keys_hint'));
+    expect(typed.textContent).toContain(t('rdp.keyboard_typed_characters_hint'));
+    // No server layout choice in physical keys mode.
+    expect(screen.queryByText(t('rdp.server_layout_heading'))).toBeNull();
+    await userEvent.click(typed);
+    expect(onKeyboard).toHaveBeenCalledWith('unicode');
+    expect(view.focus).toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('does not switch when the current mode is chosen again', async () => {
     const onKeyboard = vi.fn();
     setup({ onKeyboard });
     await openMenu();
-    await userEvent.click(screen.getByRole('menuitem', { name: t('rdp.keyboard_physical') }));
-    expect(onKeyboard).toHaveBeenCalledWith('unicode');
+    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('rdp.keyboard')) }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_physical_keys'))) }));
+    expect(onKeyboard).not.toHaveBeenCalled();
+  });
+
+  it('shows the server layouts next to the characters mode', async () => {
+    const onServerLayout = vi.fn();
+    setup({ keyboard: 'unicode', serverLayout: 0x40c, onServerLayout });
+    await openMenu();
+    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('rdp.keyboard_mode_characters')) }));
+    expect(screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_typed_characters'))) }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(t('rdp.server_layout_heading'))).toBeTruthy();
+    expect(screen.getByRole('menuitemradio', { name: 'French' }).getAttribute('aria-checked')).toBe('true');
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'US' }));
+    expect(onServerLayout).toHaveBeenCalledWith(0x409);
   });
 
   it('disables Resolution when the server has no dynamic resolution', async () => {

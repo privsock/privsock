@@ -141,6 +141,15 @@ func (c *Client) currentToken() (string, error) {
 	return tok.Token, nil
 }
 
+// Renew renews the platform token when it is about to expire (the SDK
+// refreshes it with the refresh token within a minute of its expiry; it does
+// nothing otherwise). The token lives about 15 minutes; an error means the
+// PAM session itself is over (refresh token expired or revoked).
+func (c *Client) Renew() error {
+	_, err := c.currentToken()
+	return err
+}
+
 // Claims returns the tenant details of the current session.
 func (c *Client) Claims() (*Claims, error) {
 	tok, err := c.currentToken()

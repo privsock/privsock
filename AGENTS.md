@@ -86,10 +86,13 @@ tray (see "Desktop: windows and system tray").
 ## Interface
 
 Clean and functional: a slim header (brand, "+ New entry", Refresh, Settings, one account
-menu with the tenants, their token expiry, add tenant, MFA caching tokens, sign out), the
+menu with the tenants, their token expiry, add tenant, access requests, sign out), the
 sidebar tree (search field with favourites / recents toggles, skeleton rows while loading,
 inline banner with Retry when the inventory fails), tabs (one kind icon tinted by status;
-closing a connected session asks first), a minimal status bar. The home lists active
+closing a connected session asks first — `confirmCloseSession` (`components/confirmClose.ts`):
+`ask.confirmWithCheckbox` with "Don't ask again", saved by `SetConfirmCloseSession` in
+`Settings.ConfirmCloseSession` (default true, Settings → General turns it back on); unsaved
+data-editor changes always ask), a minimal status bar. The home lists active
 sessions, favourites and recents; a connection shows one "Open" button, a "⋯" menu
 (`connectionMenu`, shared with the context menu) and one key/value list. Design tokens in
 `styles.css`: font sizes `--fs-*` (11/12/13/15/20), radii `--r-*` (4/6/10), 4 px spacing,
@@ -155,11 +158,63 @@ status colours only for status, one `:focus-visible` ring.
   centred on the brand; the automatic style is 52 pt or more and put them lower); the header
   reserves 88 px on the left (the buttons end at 72 px). Windows / Linux unchanged.
 
+- **PAM connection string** (`ConnectionInfoDialog`, connection "⋯" menu): the gateway /
+  proxy strings, then the connection's **MFA caching secret** (`MfaSecretSection`), by
+  protocol: RDP the MFA caching password (`ConnectionMFAPassword`, DPA-RDP), SSH the export of
+  the MFA caching SSH key (`SaveConnectionMFASSHKey`, 0600), PostgreSQL / MySQL the database
+  token (`ConnectionMFADBToken`, DPA-DB), Oracle a note (the wallet is handled by the
+  application). Fetched only on an explicit click, through the connection's tenant, masked
+  until revealed, kept in the dialog's state only (gone when it closes), never logged.
+- **Shortcut labels** (`frontend/src/shortcuts.ts`, platform set from `AppState.os` in
+  `main.tsx`): `shortcutLabel('Mod+Enter')` is "⌘↵" on macOS, "Ctrl+Enter" elsewhere;
+  `deleteShortcut()` "⌘⌫" / "Del" (the handlers accept ⌘/Ctrl and Delete / Mod+Backspace).
+  Never write "⌘" in a label by hand.
+- **Tiles** (`frontend/src/app/tiles`): the tab area is a layout tree — splits (`row` side
+  by side / `column` stacked, n children with ratios summing to 1) whose leaves are tiles,
+  each with its own tab bar (`TileTabBar`, `role=tablist`), ordered tabs and active tab. One
+  tile by default (nothing changes without splitting). The dashboard (`HOME`) is pinned first
+  in the home tile: never moved nor split, so the home tile never empties. Pure functions in
+  `layout.ts` (insert / activate / move / split / remove with collapse — an emptied tile goes,
+  a split of one child is that child, same-direction nested splits merge —, rename, neighbour
+  lookup from the tile rectangles, ratio normalisation and resizing, drop zones, drag-out
+  test), state in `useTiles` (memory only, for the application session; the layout is derived
+  at render from App's tabs by `syncTabs`: closed tabs leave their tile, new ones join the
+  **focused tile**). App keeps the sessions (`tabs`); "the active tab" is the focused tile's.
+  `TileArea` places tiles, panes and splitters in fractions of the area (pure geometry, a
+  tile after a splitter leaves it 1 px) and renders **each session once**, in a pane of a
+  stable container positioned over its tile's content: moving a tab only moves its pane (no
+  remount — the RDP canvas / WebSocket and xterm keep their state). Session components get
+  `active` (shown in its tile) and `focused` (its tile is focused: only then do RDP and
+  terminals take the keyboard focus). A click or focus in a tile focuses it (subtle
+  highlight: the accent line under its active tab, a neutral line in the other tiles — the active tab's text is never dimmed); a selection in the sidebar shows the
+  dashboard in its tile without moving the focus (`showHome`), so opening a connection
+  targets the focused tile; the first RDP size is the focused tile's content.
+  - **Drag and drop** (HTML5, `application/x-pam-tab`, a copy of the tab as drag image): over
+    a tile's content, drop zones (`dropZone`: the middle half = centre, moves the tab there;
+    else the nearest edge, splits the tile on that side — `dropAllowed` refuses no-ops such as
+    the tab's own tile centre); on a tab bar, inserts at the position (reorder / move). The
+    last tab moved out of a tile removes it. **Dropped outside the window** (end point out of
+    the window, or no `dragover` for 700 ms) the tab is detached (`requestDetach`: RDP viewer,
+    SSH / CLI terminal window, database tab through its own detach — `registerDetach`, the
+    snapshot and checks first —; a detached tab brings its window forward; SFTP has no window:
+    a notice). Detached tabs stay in their tile (↗ mark), so reattaching shows them there.
+  - **Splitters** (`useDragResize`): min 200 × 120 px per tile, double click (or Enter) =
+    equal sizes, arrows move them from the keyboard; the panes ignore the pointer while one
+    moves. RDP follows its tile through its view's `ResizeObserver` (debounced 600 ms; hidden
+    tabs do not resize), terminals refit.
+  - **Tab menu** (right click, context-menu key or Shift+F10 on a tab; `tabMenu.tsx`): Split
+    right, Split down (not with the only tab of a tile), Move to tile ▸ (the neighbours),
+    Detach / Reattach (disabled for SFTP and sessions not connected), Close.
+  - **Shortcuts** (`useShortcuts`): ⌘\ / Ctrl+\ splits right with the current tab, ⌘⌥ /
+    Ctrl+Alt + arrows focus the neighbour tile (capture phase, taken from an RDP session or a
+    terminal only when they do something; Ctrl+\ stays with a terminal or RDP outside macOS),
+    ⌘⇧W closes the current tab (`confirmCloseSession` rules).
+
 Shared components: `Modal` (stack: only the top layer handles Escape, focus trap, sizes
 sm / md / lg), `Menu` / `MenuButton`, `SessionBar`, `IconButton`, `PopoverButton`,
 `CopyButton`, `ClosedBanner`, `ConnRow`, `useDragResize`, `treeNav` (tree keyboard model
 shared by the navigation tree, the custom views and the database explorer); `Menu` items can
-have a `submenu`.
+have a `submenu`, or be radio choices (`checked`: `menuitemradio` with a check mark).
 
 **Custom views**: a view selector above the search: All targets (the tree) or custom views —
 named lists of connections in a manual order, grouped in sections (`frontend/src/app/views`:
@@ -217,12 +272,16 @@ with HTTP 400 "The provided input doesn't match the expected schema"; the SDK se
 and reads one page): `internal/pam/assets_list.go` follows `nextToken`, passed back as the
 `token` parameter.
 
-The SDK refreshes the platform token by itself during calls (refresh token): `App.watchToken`
-checks the expiries every 15 s and emits `auth:tenants` (the signed-in tenants) to the UI
-when one changes (account menu; the status bar warns only when a token expires in less than
-15 min or has expired). Tenant claims are read once at sign-in
-(`tenant.claims`): `tenantInfos` (every 15 s and `GetState`) makes no network call, it
-only reads `ExpiresAt()`.
+The platform token lives about 15 minutes. The SDK refreshes it (refresh token) during calls
+in its last minute; `App.watchToken` (every 15 s, `checkToken`) also renews it proactively
+(`renewTokens`: when it expires within `tokenRenewAhead`, `pam.Client.Renew`, without
+`a.mu` held), so that it never runs out while the PAM session lasts. A failed renewal
+(refresh refused: the session is over) marks the tenant `SessionExpired`. `auth:tenants` is
+emitted when the state changes. The interface shows no countdown (it read as "the session
+ends in 15 minutes"): the account menu says "Token renewed automatically" (last renewal),
+and the status bar / avatar dot warn only about an expired PAM session ("sign in again").
+Tenant claims are read once at sign-in (`tenant.claims`); `tenantInfos` makes no network
+call.
 
 The SDK (`github.com/cyberark/idsec-sdk-golang`) handles interactive MFA through terminal
 prompts, which cannot be used in a GUI. `internal/pam/identity.go` therefore replays the
@@ -486,6 +545,38 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
 - **Unreadable `config.json`**: a native error dialog (path and parse error,
   `showFatalError`) then exit status 1. Settings mutations apply to a copy and are kept in
   memory only once saved (`store.update`).
+- **Detached windows** (`internal/app/detach.go`, `ViewerInfo.Kind`): RDP, terminal and
+  database tabs can be shown in a window of their own without reconnecting (Detach /
+  Reattach icon buttons of their session bar; the tab shows a notice with Reattach and an
+  ↗ mark in the tab bar, the tray label says "(separate window)" and a tray click brings the
+  window forward, `FocusDetached`). `SessionDetach(kind, id, …)` for `ssh` (SSH and the
+  database command-line clients) and `db`, `RDPDetach` for RDP; closing the window (by the
+  user, Reattach, or the system) sends `session:attached` / `rdp:attached` and the tab shows
+  the session again; closing the session (`SSHClose`, `DBClose`, `RDPClose`) closes its
+  window. Only the window showing a terminal drives its size. Dragging a tab out of the
+  main window or the tab menu's Detach do the same (see "Tiles"); SFTP tabs cannot be
+  detached.
+  - **Terminals** (`/?detached=ssh&session=<id>`, `terminal/DetachedTerminal.tsx`): the
+    sshterm session keeps running; each session keeps its last 256 KiB of output in memory
+    (`sshterm` ring buffer, `Manager.Scrollback`, never written anywhere). `ssh:data` carries
+    the output offset after its chunk and `SSHScrollback` the recent output with its offset:
+    a window joining the session (`joinStream`, `terminal/sshStream.ts`) writes the
+    scrollback then only the output after it, without gap nor duplicate. The tab's own
+    terminal keeps receiving the output while detached, so it is complete when re-attached.
+  - **Database tabs** (`/?detached=db&session=<tabId>`, `db/DetachedDb.tsx`): the engine tab
+    stays connected; the interface moves as a JSON snapshot (`db/tab-state.ts`: inner tabs
+    with their target, console IDs, SQL text and transaction mode, current tab, selected
+    database, explorer expansion / selection / filters) kept in memory by `DBTabStateSet` /
+    `DBTabStateGet` (dropped by `DBClose`). The window attaches with `DBInfo` (no `DBOpen`),
+    saves its snapshot every second (so a window closed by the system gives the tab back as
+    it was), and the consoles keep their backend connection and transaction (`handedOff`: a
+    console leaving a window does not close its connection). Detaching is refused while a
+    data editor has unsaved changes or a query runs. Disconnect (`DBClose`; asked first when
+    a query runs, a manual transaction is open or data changes are unsaved) keeps the inner
+    tabs, closed, with Reconnect; asked from the detached window, the main window does it
+    once the tab is back. The command-line client asked from the window opens in the main
+    window (`DBOpenCLI` → `db:open-cli`). The main window restores the last snapshot when the
+    window closes, or shows the closed banner when the engine tab is gone.
 - **Files dropped from the system**: Wails reports drops on elements marked
   `data-file-drop-target`; `internal/app/desktop.go` forwards them to the window that received them
   (`files:dropped`: paths, `data-drop` zone, point), `frontend/src/filedrop.ts` calls the
@@ -506,8 +597,10 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
 - A detached window is another window of the application (`/?viewer=<session>`, its stream
   URL given by the `ViewerInfo` binding), a second viewer of the same stream: detaching or
   re-attaching does not reconnect.
-- Keyboard (Settings → RDP → Keyboard, and the "Keyboard" button of the session bar to switch
-  mode without reconnecting):
+- Keyboard (Settings → RDP → Keyboard, and the "Keyboard" submenu of the session bar's "⋯"
+  menu to switch mode without reconnecting: two radio choices, "Physical keys (server
+  layout)" and "Typed characters (local layout)", each with a one-line hint, then the
+  server layouts in characters mode):
   - **physical keys** (default): scancodes are sent and the Windows session's layout
     applies. Both sides need the same layout;
   - **characters**: each character typed with the local layout is converted into keys of
@@ -566,8 +659,10 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   messages are limited to 4 MB and the stream token is compared in constant time.
 - Session bar (`RdpToolbar` on the shared `SessionBar`, tab and detached window):
   Ctrl+Alt+Del, Detach / Reattach and Disconnect as icon buttons; the session options
-  (keyboard mode and server layout, resolution, type clipboard, exchange folder) are always
-  in the "⋯" menu (Resolution disabled when the caps say `display: false`).
+  (Keyboard submenu with the mode and the server layout, resolution, type clipboard,
+  exchange folder) are always in the "⋯" menu (Resolution disabled when the caps say
+  `display: false`). The SSH / command-line client tabs (`TerminalTab`) and the database
+  tabs have the same Detach / Reattach and Disconnect buttons.
 - Rendering:
   - FreeRDP draws directly into a buffer shared with Go;
   - the end-of-frame callback only passes on the exact list of changed rectangles (about
@@ -820,6 +915,16 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
   releases API); `app.js` reads it for the download links, which otherwise point to the
   releases page. Deployed after each release and when `website/` changes on the default
   branch. Local preview: `website/build.sh /tmp/site && python3 -m http.server -d /tmp/site`.
+- **Website screenshots**: `website/screenshots/capture.sh [scene…] [--theme dark|light]`
+  rebuilds `website/assets/screens/<scene>-<theme>.webp` (+ `-thumb.webp`, 800 px) from a
+  demo build of the real interface with **fictional data** (no PAM platform):
+  `frontend/vite.demo.config.ts` serves `frontend/demo/` (outside `src/`: not seen by the app
+  build, `tsc` nor vitest), which aliases `@wailsio/runtime` to a stub whose `Call.ByName`
+  answers the generated bindings from `frontend/demo/backend.ts` (unknown methods → `null`)
+  and pushes the events (stages, terminal output, transfers; the RDP stream is a drawn fake
+  desktop). Scenes: `?demo=<setup>&theme=…`, then clicks in `capture.mjs` (Playwright pinned
+  to the cached browsers, WebKit, 1440×900 at 2×). After a UI change, rerun it and check the
+  images; `build.sh` leaves `screenshots/` out of the site.
 - libfreerdp (≈ 5 min) is cached per platform and rebuilt when `scripts/build-freerdp.sh`
   or the patches change.
 
@@ -853,13 +958,14 @@ Functional tests, run by the CI `test` job on every push:
 
 | Area | Where | What |
 |---|---|---|
-| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source) |
+| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts) |
 | Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
 | Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents, concurrency |
 | Launch | `internal/launch` | FreeRDP arguments for every option, hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
 | PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
 | Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
+| Detached windows | `internal/sshterm/scrollback_test.go`, `internal/app/detach_test.go`, `frontend/src/terminal/*.test.*`, `frontend/src/db/DbTabDetach.test.tsx` | output ring buffer (bounded, concurrent writes, offsets), terminal / database detach and re-attach through the fake `shell`, database tab snapshot set / get / dropped on close, `DBInfo`, joining a terminal stream without gap nor duplicate, the detached routes with a mocked API (no reconnection, snapshot restored, Disconnect / Reattach, closed banner), connection MFA secrets per protocol, "Don't ask again" |
 | Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops; connection stages of both engines |
 | PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
 | Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
@@ -900,10 +1006,16 @@ The code only contains text keys, translated by JSON catalogs, one per language:
 - French is the reference catalog: the placeholders of every translation (`{name}` in the
   interface, fmt verbs such as `%s` / `%w` in Go, same order) must match the French text.
 - Missing translation: English, then the key itself.
+- **French typography**: a no-break space before `:` (U+00A0) and a narrow no-break space
+  (U+202F) before `?`, `!`, `;` and inside `« »`, so that the punctuation never wraps alone
+  onto the next line. `scripts/i18n.py check` refuses a plain space there (French catalogs);
+  `scripts/i18n.py typography` fixes them. In vitest, compare such texts with `plain()`
+  (`frontend/src/testText.ts`): Testing Library collapses them to spaces in the page.
 
 ```bash
 scripts/i18n.py extract   # adds the new keys (empty) to every catalog, removes obsolete ones
-scripts/i18n.py check     # fails on an invalid key, a missing translation or different placeholders (CI)
+scripts/i18n.py check     # fails on an invalid key, a missing translation, different placeholders or French spacing (CI)
+scripts/i18n.py typography  # no-break spaces of French typography in the French catalogs
 scripts/i18n.py lint      # French texts left outside t() / i18n
 ```
 
@@ -956,6 +1068,8 @@ never contains typed characters; the report's `info.txt` and `sftp.log` are in E
   default is `/cert:tofu` (trust on first use).
 - Embedded RDP: the display stream only listens on `127.0.0.1` and requires a random
   per-session token.
+- MFA caching secrets shown to the user (connection info dialog): only on an explicit click,
+  never logged, dropped when the dialog closes; the exported SSH key file is 0600.
 - The MFA caching password is passed to FreeRDP through `/p:` (FreeRDP hides it from the
   process list after reading it). It is never written to disk.
 - MFA caching SSH key:

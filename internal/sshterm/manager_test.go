@@ -26,7 +26,7 @@ type recorder struct {
 	closed chan string
 }
 
-func (r *recorder) Data(_ string, b []byte) {
+func (r *recorder) Data(_ string, b []byte, _ int64) {
 	r.mu.Lock()
 	r.data.Write(b)
 	r.mu.Unlock()

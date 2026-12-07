@@ -266,6 +266,8 @@ export const dbapi = {
   /** Remembers the Oracle service name of a connection. */
   setService: (conn: string, service: string) => Go.SetDBService(conn, service),
   close: (tab: string) => Go.DBClose(tab),
+  /** Server of a connected tab: a window attaches to it without connecting again. */
+  info: (tab: string) => cast<ServerInfo>(Go.DBInfo(tab)),
   databases: (tab: string) => cast<Database[] | null>(Go.DBDatabases(tab)),
   schemas: (tab: string, db: string) => cast<Schema[] | null>(Go.DBSchemas(tab, db)),
   objects: (tab: string, db: string, schema: string) => cast<SchemaObjects>(Go.DBObjects(tab, db, schema)),

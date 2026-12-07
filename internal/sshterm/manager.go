@@ -24,7 +24,9 @@ const (
 
 // Events receives the session output and lifecycle notifications.
 type Events interface {
-	Data(sessionID string, data []byte)
+	// Data delivers output; end is the session's output offset just after
+	// it (see Scrollback).
+	Data(sessionID string, data []byte, end int64)
 	Closed(sessionID string, reason string)
 }
 
@@ -88,6 +90,7 @@ type session struct {
 	b    backend // guarded by Manager.mu; nil while opening
 	done bool    // guarded by Manager.mu: closed or ended
 	once sync.Once
+	out  *ring // recent output (Scrollback)
 }
 
 // Manager owns the embedded SSH sessions.
@@ -123,7 +126,7 @@ func (m *Manager) Open(id string, p Params) error {
 	// The session is registered before its backend starts producing output
 	// so that an immediate exit (e.g. authentication refused) is reported as
 	// Closed.
-	s := &session{id: id}
+	s := &session{id: id, out: newRing(ScrollbackSize)}
 	m.mu.Lock()
 	old := m.sessions[id]
 	m.sessions[id] = s
@@ -198,6 +201,37 @@ func (m *Manager) current(s *session) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return !s.done && m.sessions[s.id] == s
+}
+
+// Scrollback returns the recent output of a live session (false when there
+// is none).
+func (m *Manager) Scrollback(id string) (Scrollback, bool) {
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	m.mu.Unlock()
+	if !ok {
+		return Scrollback{}, false
+	}
+	return s.out.snapshot(), true
+}
+
+// Alive reports whether a session of that ID is open.
+func (m *Manager) Alive(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[id]
+	return ok
+}
+
+// output keeps a chunk of output in the session's scrollback and delivers
+// it. Both happen under the scrollback lock, so that events go out in the
+// order of their offsets (the native engine pumps stdout and stderr).
+func (m *Manager) output(s *session, p []byte) {
+	data := append([]byte(nil), p...)
+	s.out.mu.Lock()
+	defer s.out.mu.Unlock()
+	end := s.out.writeLocked(data)
+	m.events.Data(s.id, data, end)
 }
 
 // Write sends user input to the session.

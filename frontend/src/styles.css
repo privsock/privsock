@@ -1289,7 +1289,8 @@ body.notices-open .toasts {
   position: relative;
   flex-shrink: 0;
 }
-.tab:first-child {
+/* The dashboard tab has no close button. */
+.tab[data-tab='dashboard'] {
   padding-right: 12px;
 }
 .tab:hover {
@@ -1333,11 +1334,6 @@ body.notices-open .toasts {
 .tab-close:hover {
   background: var(--bg-hover);
   color: var(--text);
-}
-.tab-content {
-  flex: 1;
-  min-height: 0;
-  position: relative;
 }
 .dashboard-wrap {
   height: 100%;
@@ -2802,4 +2798,146 @@ body.notices-open .toasts {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+}
+
+/* Terminal tabs: the terminal under the session bar, overlays on it only. */
+.terminal-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Detached terminal: the notice over the (hidden) terminal of the tab. */
+.terminal-detached {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: var(--session-bg);
+}
+/* Detached database window: the tab fills it. */
+.detached-db {
+  height: 100%;
+}
+/* Checkbox under a confirmation message ("Don't ask again"). */
+.ask-check {
+  margin-top: 12px;
+}
+/* MFA caching secrets of the connection information dialog. */
+.mfa-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.mfa-section h4 {
+  margin: 0;
+}
+.mfa-section .field {
+  align-self: stretch;
+}
+/* Tab of a session shown in a detached window. */
+.tab-detached {
+  flex: none;
+  color: var(--text-dim);
+}
+
+/* ------------------------------------------------------------------ tiles */
+/* The tab area: tiles placed in fractions of it, the session panes over their tile's content. */
+.tiles {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tile-body {
+  flex: 1;
+  min-height: 0;
+}
+.tile-pane {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+}
+.tile-splitter {
+  position: absolute;
+  z-index: 3;
+  background: var(--border);
+}
+.tile-splitter.row {
+  width: 1px;
+  cursor: col-resize;
+}
+.tile-splitter.column {
+  height: 1px;
+  cursor: row-resize;
+}
+/* A wider grab zone than the line. */
+.tile-splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+}
+.tile-splitter.column::after {
+  inset: -3px 0;
+}
+.tile-splitter:hover,
+.tile-splitter:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+body.resizing-row {
+  cursor: row-resize;
+}
+/* While a splitter moves, the sessions do not take the pointer (no remote mouse moves, no selection). */
+body.resizing .tile-pane,
+body.resizing-row .tile-pane {
+  pointer-events: none;
+}
+/* Several tiles: the focused one keeps the accent under its active tab; the
+   others a neutral line. The active tab's text keeps its colour (dimmed, it
+   read as an inactive tab although its session is shown below). */
+.tiles.split .tile:not(.focused) .tab.active::after {
+  background: var(--border-strong);
+}
+/* Drop zones while a tab is dragged. */
+.tile-drop {
+  position: absolute;
+  z-index: 4;
+}
+.tile-drop-preview {
+  position: absolute;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: var(--r-md);
+  pointer-events: none;
+  transition:
+    left 80ms,
+    top 80ms,
+    width 80ms,
+    height 80ms;
+}
+.tab.dragging {
+  opacity: 0.5;
+}
+/* Drag image of a tab (taken off screen). */
+.tab-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  height: var(--bar-h);
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  padding-right: 12px;
 }

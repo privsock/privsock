@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Modal } from '../components/Modal';
+import { setPlatform } from '../shortcuts';
 import { ShortcutActions, useShortcuts } from './useShortcuts';
 
 afterEach(cleanup);
@@ -62,9 +63,78 @@ describe('useShortcuts', () => {
     const { rerender } = render(<Host a={first} />);
     const second = actions({ activeTab: 'tab2' });
     rerender(<Host a={second} />);
-    expect(add.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1);
+    // The global shortcuts and the tiles' (capture phase), once.
+    expect(add.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(2);
     fireEvent.keyDown(window, { key: 'W', ctrlKey: true, shiftKey: true });
     expect(second.closeTab).toHaveBeenCalledWith('tab2');
     expect(first.closeTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('tile shortcuts', () => {
+  afterEach(() => setPlatform('darwin'));
+
+  it('splits right with ⌘\\ and focuses the neighbour tiles with ⌘⌥ + arrows (macOS)', () => {
+    setPlatform('darwin');
+    const a = actions({ splitRight: vi.fn(() => true), focusTile: vi.fn(() => true) });
+    render(<Host a={a} />);
+    fireEvent.keyDown(window, { key: '\\', metaKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowUp', metaKey: true, altKey: true });
+    // Ctrl is not the command key on macOS.
+    fireEvent.keyDown(window, { key: 'ArrowLeft', ctrlKey: true, altKey: true });
+    expect(a.splitRight).toHaveBeenCalledTimes(1);
+    expect((a.focusTile as ReturnType<typeof vi.fn>).mock.calls).toEqual([['right'], ['up']]);
+  });
+
+  it('uses Ctrl and Ctrl+Alt on Windows and Linux, leaving Ctrl+\\ to a terminal', () => {
+    setPlatform('linux');
+    const a = actions({ splitRight: vi.fn(() => true), focusTile: vi.fn(() => true) });
+    const { container } = render(
+      <div>
+        <Host a={a} />
+        <div className="terminal-host">
+          <textarea aria-label="terminal" />
+        </div>
+      </div>,
+    );
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowDown', ctrlKey: true, altKey: true });
+    expect(a.splitRight).toHaveBeenCalledTimes(1);
+    expect(a.focusTile).toHaveBeenCalledWith('down');
+    const term = container.querySelector('textarea')!;
+    const ev = new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, bubbles: true, cancelable: true });
+    term.dispatchEvent(ev);
+    expect(a.splitRight).toHaveBeenCalledTimes(1);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
+  it('takes the keys before the session only when they do something', () => {
+    setPlatform('darwin');
+    const a = actions({ splitRight: vi.fn(() => false), focusTile: vi.fn(() => false) });
+    render(<Host a={a} />);
+    const field = screen.getByLabelText('champ');
+    const seen = vi.fn();
+    field.addEventListener('keydown', seen);
+    fireEvent.keyDown(field, { key: 'ArrowRight', metaKey: true, altKey: true });
+    expect(seen).toHaveBeenCalledTimes(1);
+    const b = actions({ focusTile: vi.fn(() => true) });
+    cleanup();
+    render(<Host a={b} />);
+    const field2 = screen.getByLabelText('champ');
+    const seen2 = vi.fn();
+    field2.addEventListener('keydown', seen2);
+    fireEvent.keyDown(field2, { key: 'ArrowRight', metaKey: true, altKey: true });
+    expect(b.focusTile).toHaveBeenCalledWith('right');
+    expect(seen2).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet behind a dialog', () => {
+    const a = actions({ splitRight: vi.fn(() => true), focusTile: vi.fn(() => true) });
+    render(<Host a={a} modal />);
+    fireEvent.keyDown(window, { key: '\\', metaKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true, altKey: true });
+    expect(a.splitRight).not.toHaveBeenCalled();
+    expect(a.focusTile).not.toHaveBeenCalled();
   });
 });

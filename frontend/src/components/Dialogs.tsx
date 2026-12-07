@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { Database as DatabaseIcon, Eye, EyeOff, Loader2, Monitor, RefreshCw, SquareTerminal } from 'lucide-react';
+import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Database as DatabaseIcon, Eye, EyeOff, KeyRound, Loader2, Monitor, RefreshCw, SquareTerminal } from 'lucide-react';
 import { api, Connection, ConnectionInfo, Entry, errorMessage, isDatabase, TenantInfo } from '../api';
 import { useToast } from './Toasts';
 import { defaultPort } from './icons';
@@ -31,77 +31,91 @@ function CopyField({ label, value, secret }: { label: string; value: string; sec
   );
 }
 
-// ------------------------------------------------------------------ MFA caching password
+// ------------------------------------------------------------------ MFA caching secrets
 
-export function MfaPasswordDialog({ tenants, onClose }: { tenants: TenantInfo[]; onClose: () => void }) {
-  const [tenant, setTenant] = useState(tenants[0]?.key || '');
-  const [password, setPassword] = useState('');
+/**
+ * MFA caching secret of a connection, for another client: RDP password
+ * (DPA-RDP), SSH key export, database token (DPA-DB); Oracle: the wallet is
+ * handled by the application. Fetched only on an explicit click, kept in this
+ * component only (gone when the dialog closes), never logged.
+ */
+export function MfaSecretSection({ conn }: { conn: Connection }) {
+  const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const toast = useToast();
-  // Only the latest request is shown: replies to an earlier tenant (or after
-  // the dialog closed) are ignored.
+  // Only the latest request is shown; none after the dialog closed.
   const request = useRef(0);
-  useEffect(() => () => void (request.current = -1), []);
+  useEffect(
+    () => () => {
+      request.current = -1;
+    },
+    [],
+  );
+  const db = conn.protocol === 'postgres' || conn.protocol === 'mysql';
 
-  const load = async () => {
+  const fetchSecret = async () => {
     const id = ++request.current;
     setBusy(true);
     setError('');
     try {
-      const p = await api.mfaPassword(tenant);
-      if (request.current === id) setPassword(p);
+      const v = conn.protocol === 'rdp' ? await api.connectionMfaPassword(conn.id) : await api.connectionMfaDbToken(conn.id);
+      if (request.current === id) setSecret(v);
     } catch (e) {
       if (request.current === id) setError(errorMessage(e));
     } finally {
       if (request.current === id) setBusy(false);
     }
   };
-  useEffect(() => {
-    setPassword('');
-    load();
-  }, [tenant]);
 
   const saveKey = async () => {
+    setError('');
     try {
-      const path = await api.saveMfaKey(tenant);
+      const path = await api.saveConnectionMfaKey(conn.id);
       if (path) toast('success', t('dialogs.ssh_key_saved'), path);
     } catch (e) {
-      toast('error', t('dialogs.mfa_caching_ssh_key'), errorMessage(e));
+      setError(errorMessage(e));
     }
   };
 
-  return (
-    <Modal
-      title={t('dialogs.pam_mfa_caching_tokens')}
-      onClose={onClose}
-      closeOnBackdrop
-      footer={
-        <>
-          <button className="btn" onClick={saveKey}>{t('dialogs.export_ssh_key')}</button>
-          <span className="spacer" />
-          <button className="btn" onClick={load} disabled={busy}>
-            <RefreshCw size={16} className={busy ? 'spin' : ''} /> {t('common.new_password')}
+  let body: ReactNode;
+  if (conn.protocol === 'ssh') {
+    body = (
+      <>
+        <p className="muted">{t('dialogs.mfa_ssh_key_hint')}</p>
+        <button type="button" className="btn" onClick={saveKey}>
+          <KeyRound size={16} /> {t('dialogs.export_ssh_key')}
+        </button>
+      </>
+    );
+  } else if (conn.protocol === 'oracle') {
+    body = <p className="muted">{t('dialogs.mfa_oracle_wallet_note')}</p>;
+  } else {
+    const label = db ? t('dialogs.mfa_db_token_label') : t('dialogs.mfa_caching_password_dpa');
+    body = (
+      <>
+        <p className="muted">{db ? t('dialogs.mfa_db_token_hint') : t('dialogs.rdp_password_generated_by')}</p>
+        {secret ? (
+          <CopyField label={label} value={secret} secret />
+        ) : (
+          <button type="button" className="btn" onClick={fetchSecret} disabled={busy}>
+            {busy ? <Loader2 size={16} className="spin" /> : <KeyRound size={16} />} {db ? t('dialogs.mfa_get_db_token') : t('dialogs.mfa_get_password')}
           </button>
-          <button className="btn primary" onClick={onClose}>{t('common.close')}</button>
-        </>
-      }
-    >
-      <p className="muted">
-        {t("dialogs.rdp_password_generated_by")}
-      </p>
-      {tenants.length > 1 && (
-        <label className="field">
-          <span>{t('dialogs.pam_tenant')}</span>
-          <select value={tenant} onChange={(e) => setTenant(e.target.value)}>
-            {tenants.map((x) => <option key={x.key} value={x.key}>{tenantLabel(x)}</option>)}
-          </select>
-        </label>
-      )}
-      {busy && !password && <div className="center-pad"><Loader2 className="spin" /></div>}
-      {password && <CopyField label={t('dialogs.mfa_caching_password_dpa')} value={password} secret />}
+        )}
+        {secret && (
+          <button type="button" className="btn small ghost" onClick={fetchSecret} disabled={busy}>
+            <RefreshCw size={14} className={busy ? 'spin' : ''} /> {db ? t('dialogs.mfa_new_db_token') : t('common.new_password')}
+          </button>
+        )}
+      </>
+    );
+  }
+  return (
+    <section className="mfa-section" aria-label={t('dialogs.mfa_caching_section')}>
+      <h4>{t('dialogs.mfa_caching_section')}</h4>
+      {body}
       {error && <div className="alert error">{error}</div>}
-    </Modal>
+    </section>
   );
 }
 
@@ -159,6 +173,7 @@ export function ConnectionInfoDialog({ conn, onClose }: { conn: Connection; onCl
           <CopyField label={t('dialogs.command_line')} value={info.command} />
         </>
       )}
+      <MfaSecretSection conn={conn} />
     </Modal>
   );
 }

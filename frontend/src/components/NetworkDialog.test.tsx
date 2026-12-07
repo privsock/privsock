@@ -5,6 +5,7 @@ import type { Connection, PamNetwork } from '../api';
 import { t } from '../i18n';
 import { connectionMenu } from '../app/treeMenus';
 import NetworkDialog, { NetworkValue } from './NetworkDialog';
+import { plain } from '../testText';
 
 const mocks = vi.hoisted(() => ({
   listNetworks: vi.fn(),
@@ -37,7 +38,7 @@ describe('NetworkDialog', () => {
     expect(mocks.listNetworks).toHaveBeenCalledWith('acme');
     expect(screen.getByRole('option', { name: 'dmz (pool-a)' })).toBeTruthy();
     expect(screen.getByRole('option', { name: t('network.none') })).toBeTruthy();
-    expect(screen.getByText(t('network.local_only_hint'))).toBeTruthy();
+    expect(screen.getByText(plain(t('network.local_only_hint')))).toBeTruthy();
     await user.selectOptions(select, 'tf-demo');
     await user.click(screen.getByRole('button', { name: t('dialogs.save') }));
     expect(mocks.setNetworkOverride).toHaveBeenCalledWith('pam:acme:a1', 'tf-demo');
@@ -63,8 +64,8 @@ describe('NetworkDialog', () => {
     // The tenant default is not the connection's choice: the field starts empty.
     render(<NetworkDialog conn={conn({ networkName: 'net-def', networkSource: 'default' })} onClose={() => {}} onSaved={onSaved} />);
     const input = await screen.findByRole('textbox');
-    expect(screen.getByText(t('network.list_unavailable'))).toBeTruthy();
-    expect(screen.getByText(t('network.default_applies', { network: 'net-def' }))).toBeTruthy();
+    expect(screen.getByText(plain(t('network.list_unavailable')))).toBeTruthy();
+    expect(screen.getByText(plain(t('network.default_applies', { network: 'net-def' })))).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe('');
     await user.type(input, 'a b{Enter}');
     expect(await screen.findByText('nom de réseau invalide')).toBeTruthy();

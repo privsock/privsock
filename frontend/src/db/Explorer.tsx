@@ -79,6 +79,17 @@ export interface DdlTarget {
 export interface ExplorerHandle {
   refreshAll: () => void;
   refreshRoles: () => void;
+  /** What a snapshot of the tab keeps (moving it to another window). */
+  state: () => ExplorerState;
+}
+
+/** Expansion, selection and filters of the explorer (snapshot of the tab). */
+export interface ExplorerState {
+  expanded: string[];
+  selected: string | null;
+  filter: string;
+  showSystemSchemas: boolean;
+  showSystemRoles: boolean;
 }
 
 export interface ExplorerProps {
@@ -93,6 +104,8 @@ export interface ExplorerProps {
   onOpenConsole: (db: string, sql?: string) => void;
   onOpenPsql: (db: string) => void;
   onOpenRole: (name: string | null) => void;
+  /** State restored at mount (the tab came from another window). */
+  initialState?: ExplorerState;
 }
 
 interface Tree {
@@ -140,11 +153,12 @@ export default function Explorer(p: ExplorerProps) {
   const [tree, setTree] = useState<Tree>({ nodes: { [ROOT_ID]: serverNode(server) }, children: {} });
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([ROOT_ID, DATABASES_ID]));
-  const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
-  const [showSystemSchemas, setShowSystemSchemas] = useState(false);
-  const [showSystemRoles, setShowSystemRoles] = useState(false);
+  const init = p.initialState;
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(init ? [ROOT_ID, ...init.expanded] : [ROOT_ID, DATABASES_ID]));
+  const [selected, setSelected] = useState<string | null>(init?.selected ?? null);
+  const [filter, setFilter] = useState(init?.filter ?? '');
+  const [showSystemSchemas, setShowSystemSchemas] = useState(init?.showSystemSchemas ?? false);
+  const [showSystemRoles, setShowSystemRoles] = useState(init?.showSystemRoles ?? false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dialog, setDialog] = useState<{ req: AdminRequest; refresh: string[] } | null>(null);
   const treeRef = useRef(tree);
@@ -440,7 +454,11 @@ export default function Explorer(p: ExplorerProps) {
     [load],
   );
 
-  p.handleRef.current = { refreshAll, refreshRoles: () => load(ROLES_ID) };
+  p.handleRef.current = {
+    refreshAll,
+    refreshRoles: () => load(ROLES_ID),
+    state: () => ({ expanded: [...expandedRef.current], selected, filter, showSystemSchemas, showSystemRoles }),
+  };
 
   // Connection: (re)build the tree.
   useEffect(() => {

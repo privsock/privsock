@@ -11,13 +11,15 @@ vi.mock('@wailsio/runtime', () => ({ Window: { ToggleMaximise: vi.fn() } }));
 afterEach(cleanup);
 
 const inMin = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
-const tenant = (key: string, expiresAt: string): TenantInfo => ({ key, username: 'jane@corp', subdomain: key, platformDomain: 'example.com', expiresAt }) as TenantInfo;
+// The token (about 15 min) is renewed by the backend: only sessionExpired matters.
+const tenant = (key: string, expiresAt: string, extra: Partial<TenantInfo> = {}): TenantInfo =>
+  ({ key, username: 'jane@corp', subdomain: key, platformDomain: 'example.com', expiresAt, renewedAt: '', sessionExpired: false, ...extra }) as TenantInfo;
 const state = (tenants: TenantInfo[]) => ({ username: 'jane@corp', tenants, version: 'v1.2.3', rdpEmbedded: true, freerdp: '' }) as unknown as AppState;
 
 function header(tenants: TenantInfo[], extra: Partial<React.ComponentProps<typeof Header>> = {}) {
   const props = {
     state: state(tenants), isMac: false, loading: false, mod: 'Ctrl+',
-    onNew: vi.fn(), onRefresh: vi.fn(), onSettings: vi.fn(), onMfa: vi.fn(), onAddTenant: vi.fn(), onSignOut: vi.fn(), onSignOutTenant: vi.fn(),
+    onNew: vi.fn(), onRefresh: vi.fn(), onSettings: vi.fn(), onAddTenant: vi.fn(), onSignOut: vi.fn(), onSignOutTenant: vi.fn(),
     ...extra,
   };
   render(<Header {...props} />);
@@ -36,25 +38,28 @@ describe('Header', () => {
     expect(screen.queryByRole('button', { name: t('common.open') })).toBeNull();
   });
 
-  it('holds the tenant, its token, MFA tokens and sign-out in the account menu', async () => {
+  it('holds the tenant, its token and sign-out in the account menu (no MFA caching tokens)', async () => {
     const acme = tenant('acme', inMin(120));
     const p = header([acme]);
     await userEvent.click(screen.getByRole('button', { name: t('app.account') }));
     const menu = screen.getByRole('menu');
     expect(menu.textContent).toContain('acme.example.com');
-    expect(menu.textContent).toContain(tokenText(acme, Date.now()));
-    await userEvent.click(screen.getByRole('menuitem', { name: t('dialogs.pam_mfa_caching_tokens') }));
-    expect(p.onMfa).toHaveBeenCalledOnce();
-    await userEvent.click(screen.getByRole('button', { name: t('app.account') }));
+    expect(menu.textContent).toContain(tokenText(acme));
+    expect(menu.textContent).toContain(t('app.token_renewed_automatically'));
+    // The MFA caching secrets moved to each connection's "PAM connection string" dialog.
+    expect(menu.textContent).not.toContain(t('dialogs.mfa_caching_section'));
     await userEvent.click(screen.getByRole('menuitem', { name: t('app.sign_out') }));
     expect(p.onSignOut).toHaveBeenCalledOnce();
   });
 
-  it('offers a sign-out per tenant, with the expiry warning, when several are signed in', async () => {
-    const p = header([tenant('acme', inMin(120)), tenant('beta', inMin(5))]);
+  it('offers a sign-out per tenant, warning only about an expired session, when several are signed in', async () => {
+    const p = header([tenant('acme', inMin(5)), tenant('beta', inMin(-1), { sessionExpired: true })]);
     await userEvent.click(screen.getByRole('button', { name: t('app.account') }));
+    const acme = screen.getByRole('menuitem', { name: new RegExp(t('app.sign_out_of_tenant', { tenant: 'acme.example.com' })) });
+    expect(acme.textContent).toContain(t('app.token_renewed_automatically'));
+    expect(acme.textContent).not.toContain('5');
     const beta = screen.getByRole('menuitem', { name: new RegExp(t('app.sign_out_of_tenant', { tenant: 'beta.example.com' })) });
-    expect(beta.textContent).toContain(t('app.token_expires_in', { n: 5 }));
+    expect(beta.textContent).toContain(t('app.pam_session_expired'));
     await userEvent.click(beta);
     expect(p.onSignOutTenant).toHaveBeenCalledWith('beta');
   });
@@ -90,16 +95,16 @@ describe('Header notifications', () => {
 describe('StatusBar', () => {
   const settings = { rdpClient: 'embedded' } as never;
 
-  it('shows the sessions and the version, no token while it is valid long enough', () => {
-    render(<StatusBar state={state([tenant('acme', inMin(60))])} settings={settings} activeCount={2} />);
+  it('shows the sessions and the version, no token warning while the session lasts (even a few minutes before the token expiry)', () => {
+    render(<StatusBar state={state([tenant('acme', inMin(3), { renewedAt: inMin(-12) })])} settings={settings} activeCount={2} />);
     expect(screen.getByText(t('app.active_session_s', { n: 2 }))).toBeTruthy();
     expect(screen.getByText('v1.2.3')).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('warns when a token expires within 15 minutes, or has expired', () => {
-    render(<StatusBar state={state([tenant('acme', inMin(10)), tenant('beta', inMin(-1))])} settings={settings} activeCount={0} />);
+  it('warns only when a PAM session is over (its token could not be renewed)', () => {
+    render(<StatusBar state={state([tenant('acme', inMin(10)), tenant('beta', inMin(-1), { sessionExpired: true })])} settings={settings} activeCount={0} />);
     const warnings = screen.getAllByRole('status').map((x) => x.textContent?.trim());
-    expect(warnings).toEqual([t('app.tenant_token_expires_in', { tenant: 'acme', n: 10 }), t('app.tenant_token_expired', { tenant: 'beta' })]);
+    expect(warnings).toEqual([t('app.tenant_pam_session_expired', { tenant: 'beta' })]);
   });
 });

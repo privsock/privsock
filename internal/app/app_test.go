@@ -327,11 +327,13 @@ func TestConnectRequiresPAMSession(t *testing.T) {
 	_, err := a.DBOpen("tab", ids[2])
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
 	_, err = a.DBOpen("tab", ids[1])
-	wantErr(t, err, "protocole non supporté : ssh")
+	wantErr(t, err, "protocole non supporté\u00a0: ssh")
 	wantErr(t, a.DBPsqlStart("tab", ids[2], "", 80, 24), "vous n'êtes pas connecté au PAM")
-	_, err = a.GetMFAPassword("")
+	_, err = a.ConnectionMFAPassword(ids[0])
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
-	_, err = a.SaveMFASSHKey("")
+	_, err = a.SaveConnectionMFASSHKey(ids[1])
+	wantErr(t, err, "vous n'êtes pas connecté au PAM")
+	_, err = a.ConnectionMFADBToken(ids[2])
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
 
 	// Unknown connections are reported before the session.
@@ -610,8 +612,10 @@ func TestMultiTenant(t *testing.T) {
 	if info, err := a.GetConnectionInfo(pinned.ID); err != nil || !strings.Contains(info.Username, "#globex@") {
 		t.Fatalf("local entry through globex %+v %v", info, err)
 	}
-	_, err = a.GetMFAPassword("")
+	_, err = a.SaveConnectionMFASSHKey(free.ID)
 	wantErr(t, err, i18n.T("app.choose_tenant"))
+	_, err = a.ConnectionMFAPassword(free.ID)
+	wantErr(t, err, i18n.Tf("common.unsupported_protocol", "ssh"))
 
 	// Signing out of one tenant keeps the other.
 	a.LogoutTenant("globex")
@@ -690,6 +694,8 @@ type fakeShell struct {
 	opened  int               // detached windows opened
 	focused []string          // detached windows brought forward
 	tray    TrayState
+	infos   map[string]ViewerInfo // what the detached windows were opened with
+	save    string                // answer of the save dialog ("" = canceled)
 }
 
 func (f *fakeShell) Emit(name string, args []any) {
@@ -700,7 +706,7 @@ func (f *fakeShell) Emit(name string, args []any) {
 }
 func (f *fakeShell) OpenFile(string) (string, error)      { return "", nil }
 func (f *fakeShell) OpenDirectory(string) (string, error) { return "", nil }
-func (f *fakeShell) SaveFile(saveOptions) (string, error) { return "", nil }
+func (f *fakeShell) SaveFile(saveOptions) (string, error) { return f.save, nil }
 func (f *fakeShell) OpenURL(string)                       {}
 func (f *fakeShell) ClipboardText() (string, error)       { return "", nil }
 func (f *fakeShell) SetClipboardText(string) error        { return nil }
@@ -708,6 +714,9 @@ func (f *fakeShell) OpenViewer(info ViewerInfo, onClosed func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.viewers[info.SessionID] = onClosed
+	if f.infos != nil {
+		f.infos[info.SessionID] = info
+	}
 	f.opened++
 	return nil
 }
@@ -755,7 +764,7 @@ func TestDetachedViewer(t *testing.T) {
 	}
 	ui.mu.Unlock()
 	info, err := a.ViewerInfo("rdp-1")
-	if want := (ViewerInfo{SessionID: "rdp-1", URL: url, Title: "Win", Width: 1280, Height: 800}); err != nil || info != want {
+	if want := (ViewerInfo{Kind: "rdp", SessionID: "rdp-1", URL: url, Title: "Win", Width: 1280, Height: 800}); err != nil || info != want {
 		t.Fatalf("viewer info %+v %v, want %+v", info, err, want)
 	}
 	if _, err := a.ViewerInfo("other"); err == nil {
@@ -886,5 +895,47 @@ func TestTokenExpiryEvents(t *testing.T) {
 	}
 	if exp, err := time.Parse(time.RFC3339, got[1][0].ExpiresAt); err != nil || time.Until(exp) < time.Hour {
 		t.Fatalf("refreshed expiry %q (%v)", got[1][0].ExpiresAt, err)
+	}
+}
+
+// The platform token lives about 15 minutes and is renewed automatically: a
+// token far from its expiry is left alone, one about to expire is renewed,
+// and only a failed renewal (refresh refused: the PAM session is over) marks
+// the session expired — the one state the interface warns about.
+func TestTokenRenewal(t *testing.T) {
+	a := newTestApp(t)
+	login := func(identity string, lifetime int) *tenant {
+		client, err := pam.NewClient(&pam.Result{Username: "alice@corp.test", IdentityURL: identity,
+			Token: fakeToken(t), Cookies: []byte("[]"), TokenLifetime: lifetime})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.addTenant(client)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.tenants[len(a.tenants)-1]
+	}
+
+	// Valid for 10 minutes: no renewal attempt, no warning.
+	ok := login("https://127.0.0.1:1", 600)
+	a.renewTokens(time.Now())
+	if infos := a.tenantInfos(); len(infos) != 1 || infos[0].SessionExpired || infos[0].RenewedAt != "" {
+		t.Fatalf("valid token: %+v", infos)
+	}
+	if ok.expired {
+		t.Fatal("valid token marked expired")
+	}
+
+	// About to expire, and the identity service refuses the refresh (here,
+	// unreachable): the PAM session is over.
+	a.Logout()
+	login("https://127.0.0.1:1", 30)
+	last := a.checkToken("")
+	infos := a.tenantInfos()
+	if len(infos) != 1 || !infos[0].SessionExpired {
+		t.Fatalf("failed renewal: %+v", infos)
+	}
+	if again := a.checkToken(last); again != last {
+		t.Fatal("state changed without a new event reason")
 	}
 }

@@ -15,8 +15,8 @@ type shell interface {
 	OpenURL(url string)
 	ClipboardText() (string, error)
 	SetClipboardText(text string) error
-	// OpenViewer shows an embedded RDP session in a window of its own;
-	// onClosed is called when that window closes.
+	// OpenViewer shows a session (embedded RDP, terminal, database tab) in
+	// a window of its own; onClosed is called when that window closes.
 	OpenViewer(info ViewerInfo, onClosed func()) error
 	// FocusViewer brings the detached window of a session forward.
 	FocusViewer(sessionID string)
@@ -30,13 +30,19 @@ type saveOptions struct {
 	FilterName, FilterPattern  string // optional
 }
 
-// ViewerInfo describes the session shown by a detached RDP window.
+// ViewerInfo describes the session shown by a detached window.
 type ViewerInfo struct {
+	// Kind of session: "rdp" (/?viewer=<id>), "ssh" (terminal: SSH or a
+	// database command-line client) or "db" (database tab), the last two
+	// at /?detached=<kind>&session=<id>.
+	Kind      string `json:"kind"`
 	SessionID string `json:"sessionId"`
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	Width     int    `json:"width"`
-	Height    int    `json:"height"`
+	URL       string `json:"url"` // RDP: the viewer stream
+	// Protocol of the connection (icon colour), terminals and database tabs.
+	Protocol string `json:"protocol"`
+	Title    string `json:"title"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
 }
 
 // TrayItem is an entry of the system tray menu.

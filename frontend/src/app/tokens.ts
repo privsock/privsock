@@ -1,55 +1,27 @@
-// Expiry of the platform tokens of the signed-in tenants (account menu, status bar).
-import { useEffect, useState } from 'react';
+// State of the PAM sessions of the signed-in tenants (account menu, status bar).
+//
+// The platform token lives about 15 minutes and the backend renews it before
+// it expires (checkToken): its expiry is not shown as a countdown, which read
+// as "the session ends in 15 minutes". The interface warns only when the
+// renewal failed: the PAM session is over and the user must sign in again.
 import type { TenantInfo } from '../api';
 import { locale, t } from '../i18n';
 
-/** Below this, the expiry is shown as a warning. */
-export const TOKEN_WARN_MS = 15 * 60_000;
+export type TokenState = 'active' | 'expired';
 
-export type TokenState = 'ok' | 'soon' | 'expired' | 'unknown';
+export const tokenState = (x: TenantInfo): TokenState => (x.sessionExpired ? 'expired' : 'active');
 
-export function tokenState(expiresAt: string, now: number): TokenState {
-  const at = Date.parse(expiresAt);
-  if (!expiresAt || isNaN(at)) return 'unknown';
-  if (at <= now) return 'expired';
-  return at - now < TOKEN_WARN_MS ? 'soon' : 'ok';
-}
+const time = (iso: string) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 
-const minutesLeft = (expiresAt: string, now: number) => Math.max(1, Math.ceil((Date.parse(expiresAt) - now) / 60_000));
-
-/** Expiry of a token in words: valid until, expiring in n min, expired. */
-export function tokenText(x: TenantInfo, now: number): string {
-  switch (tokenState(x.expiresAt, now)) {
-    case 'expired':
-      return t('app.token_expired');
-    case 'soon':
-      return t('app.token_expires_in', { n: minutesLeft(x.expiresAt, now) });
-    case 'ok':
-      return t('app.token_valid_until', { time: new Date(x.expiresAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) });
-    default:
-      return '';
-  }
+/** The session in words: renewed automatically (last renewal), or expired. */
+export function tokenText(x: TenantInfo): string {
+  if (x.sessionExpired) return t('app.pam_session_expired');
+  if (x.renewedAt && !isNaN(Date.parse(x.renewedAt))) return t('app.token_renewed_at', { time: time(x.renewedAt) });
+  return t('app.token_renewed_automatically');
 }
 
 /** Same, prefixed with the tenant (several tenants signed in). */
-export function tenantTokenText(x: TenantInfo, now: number): string {
-  const tenant = x.subdomain || x.key;
-  switch (tokenState(x.expiresAt, now)) {
-    case 'expired':
-      return t('app.tenant_token_expired', { tenant });
-    case 'soon':
-      return t('app.tenant_token_expires_in', { tenant, n: minutesLeft(x.expiresAt, now) });
-    default:
-      return tokenText(x, now);
-  }
-}
-
-/** Current time, refreshed every interval (expiry countdowns). */
-export function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(id);
-  }, [intervalMs]);
-  return now;
+export function tenantTokenText(x: TenantInfo): string {
+  if (x.sessionExpired) return t('app.tenant_pam_session_expired', { tenant: x.subdomain || x.key });
+  return tokenText(x);
 }

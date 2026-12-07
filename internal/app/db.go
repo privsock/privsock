@@ -49,10 +49,20 @@ type dbEngine interface {
 	Exec(tabID, db, sql string) (sqldb.QueryResult, error)
 }
 
-// dbTabs remembers the engine of each database tab.
+// dbTabs remembers the engine of each database tab, its server information
+// and the snapshot of its interface state while it moves between windows.
 type dbTabs struct {
-	mu   sync.Mutex
-	tabs map[string]dbEngine
+	mu     sync.Mutex
+	tabs   map[string]dbEngine
+	infos  map[string]sqldb.ServerInfo
+	states map[string]string
+}
+
+// dbOpen reports whether a database tab is connected.
+func (a *App) dbOpen(tabID string) bool {
+	a.dbs.mu.Lock()
+	defer a.dbs.mu.Unlock()
+	return a.dbs.tabs[tabID] != nil
 }
 
 // db returns the engine of a tab (PostgreSQL when unknown: the calls then
@@ -73,6 +83,8 @@ func (a *App) closeAllDB() {
 	a.ora.CloseAll()
 	a.dbs.mu.Lock()
 	a.dbs.tabs = map[string]dbEngine{}
+	a.dbs.infos = map[string]sqldb.ServerInfo{}
+	a.dbs.states = map[string]string{}
 	a.dbs.mu.Unlock()
 }
 
@@ -327,18 +339,69 @@ func (a *App) DBOpen(tabID, connectionID string) (info sqldb.ServerInfo, err err
 	}
 	a.dbs.mu.Lock()
 	a.dbs.tabs[tabID] = e
+	a.dbs.infos[tabID] = info
 	a.dbs.mu.Unlock()
 	st.stage(stageDone)
 	return info, nil
 }
 
-// DBClose disconnects a database tab.
+// DBClose disconnects a database tab (its consoles included), closes its
+// detached window and forgets its interface snapshot.
 func (a *App) DBClose(tabID string) {
+	a.attach(tabID)
 	a.db(tabID).Close(tabID)
 	a.dbs.mu.Lock()
 	delete(a.dbs.tabs, tabID)
+	delete(a.dbs.infos, tabID)
+	delete(a.dbs.states, tabID)
 	a.dbs.mu.Unlock()
 }
+
+// DBInfo returns the server information of a connected database tab: a
+// window showing the tab (detached, or the main window again) attaches to
+// the engine tab without connecting again.
+func (a *App) DBInfo(tabID string) (sqldb.ServerInfo, error) {
+	a.dbs.mu.Lock()
+	defer a.dbs.mu.Unlock()
+	info, ok := a.dbs.infos[tabID]
+	if !ok || a.dbs.tabs[tabID] == nil {
+		return sqldb.ServerInfo{}, i18n.Error("db.database_connection_closed")
+	}
+	return info, nil
+}
+
+// maxDBTabState bounds a database tab snapshot (console texts included).
+const maxDBTabState = 16 << 20
+
+// DBTabStateSet keeps the snapshot of a database tab's interface (inner
+// tabs, console texts and IDs, selected database, explorer state: plain
+// JSON written by the interface) while the tab moves between windows; ""
+// forgets it. In memory only, dropped when the tab closes (DBClose).
+func (a *App) DBTabStateSet(tabID, state string) error {
+	if len(state) > maxDBTabState {
+		return i18n.Error("db.tab_state_too_large")
+	}
+	a.dbs.mu.Lock()
+	defer a.dbs.mu.Unlock()
+	if state == "" {
+		delete(a.dbs.states, tabID)
+	} else {
+		a.dbs.states[tabID] = state
+	}
+	return nil
+}
+
+// DBTabStateGet returns the snapshot of a database tab ("" when none).
+func (a *App) DBTabStateGet(tabID string) string {
+	a.dbs.mu.Lock()
+	defer a.dbs.mu.Unlock()
+	return a.dbs.states[tabID]
+}
+
+// DBOpenCLI asks the main window to open the command-line client of a
+// database tab's target on a database (from a detached window: the
+// terminal tabs live in the main window).
+func (a *App) DBOpenCLI(tabID, db string) { a.emit("db:open-cli", tabID, db) }
 
 // DBDatabases lists the databases of the server.
 func (a *App) DBDatabases(tabID string) ([]sqldb.Database, error) {

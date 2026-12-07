@@ -25,6 +25,7 @@ import (
 	"privsock/internal/pam"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
+	"privsock/internal/sqldb"
 	"privsock/internal/sshterm"
 	"privsock/internal/store"
 )
@@ -81,6 +82,11 @@ type tenant struct {
 	client *pam.Client
 	claims *pam.Claims // tenant details of the session, read at sign-in (nil if unreadable)
 	assets []pam.Asset // portal machines; nil until fetched
+
+	// Token renewal (checkToken, without a.mu held during the network call;
+	// these fields under a.mu).
+	renewedAt time.Time // last automatic renewal
+	expired   bool      // the renewal failed: the PAM session is over
 }
 
 // newTenant describes a signed-in client. Claims may refresh the token
@@ -136,7 +142,11 @@ type TenantInfo struct {
 	Username       string `json:"username"`
 	Subdomain      string `json:"subdomain"`
 	PlatformDomain string `json:"platformDomain"`
-	ExpiresAt      string `json:"expiresAt"` // token expiry, RFC 3339
+	ExpiresAt      string `json:"expiresAt"` // current token's expiry, RFC 3339 (renewed automatically)
+	RenewedAt      string `json:"renewedAt"` // last automatic renewal, RFC 3339 ("" before the first)
+	// SessionExpired: the token could not be renewed, the PAM session is
+	// over (sign in again). The only state the interface warns about.
+	SessionExpired bool `json:"sessionExpired"`
 }
 
 // AppState summarises the session for the UI.
@@ -197,6 +207,8 @@ func NewApp(st *store.Store, dataDir string) *App {
 	a.my = mysql.NewManager()
 	a.ora = oracle.NewManager()
 	a.dbs.tabs = map[string]dbEngine{}
+	a.dbs.infos = map[string]sqldb.ServerInfo{}
+	a.dbs.states = map[string]string{}
 	a.fx.tabs = map[string]*sftpTab{}
 	a.fx.jobs = map[string]*transferJob{}
 	return a
@@ -239,19 +251,54 @@ func (a *App) watchToken(ctx context.Context) {
 	}
 }
 
-// checkToken emits "auth:tenants" (the signed-in tenants with their token
-// expiry) if an expiry changed since last, and returns the current signature.
+// tokenRenewAhead: the platform token (about 15 minutes) is renewed when it
+// expires within this delay, longer than the watch interval so that a tick
+// always falls inside the SDK's refresh window (its last minute).
+const tokenRenewAhead = tokenWatchInterval + time.Minute
+
+// checkToken renews the tokens about to expire, then emits "auth:tenants"
+// (the signed-in tenants with their token state) if it changed since last,
+// and returns the current signature.
 func (a *App) checkToken(last string) string {
+	a.renewTokens(time.Now())
 	infos := a.tenantInfos()
 	var sig strings.Builder
 	for _, t := range infos {
-		sig.WriteString(t.Key + "=" + t.ExpiresAt + ";")
+		fmt.Fprintf(&sig, "%s=%s,%s,%t;", t.Key, t.ExpiresAt, t.RenewedAt, t.SessionExpired)
 	}
 	if cur := sig.String(); cur != last {
 		a.emit("auth:tenants", infos)
 		return cur
 	}
 	return last
+}
+
+// renewTokens renews the platform token of each tenant that expires before
+// now+tokenRenewAhead (or has already expired, e.g. after sleep), so that it
+// never runs out while the PAM session lasts; a failed renewal marks the
+// session expired. The network calls run without a.mu held.
+func (a *App) renewTokens(now time.Time) {
+	a.mu.Lock()
+	list := append([]*tenant(nil), a.tenants...)
+	a.mu.Unlock()
+	for _, t := range list {
+		before := t.client.ExpiresAt()
+		if !before.IsZero() && before.After(now.Add(tokenRenewAhead)) {
+			continue
+		}
+		err := t.client.Renew()
+		after := t.client.ExpiresAt()
+		a.mu.Lock()
+		switch {
+		case err != nil:
+			t.expired = true
+		case after.After(before):
+			t.expired, t.renewedAt = false, now
+		case !after.IsZero() && after.After(now):
+			t.expired = false // still valid: the SDK refreshes only in its last minute
+		}
+		a.mu.Unlock()
+	}
 }
 
 // tenantInfos describes the signed-in tenants. It makes no network call
@@ -270,6 +317,12 @@ func (a *App) tenantInfos() []TenantInfo {
 		if exp := t.client.ExpiresAt(); !exp.IsZero() {
 			info.ExpiresAt = exp.Format(time.RFC3339)
 		}
+		a.mu.Lock()
+		if !t.renewedAt.IsZero() {
+			info.RenewedAt = t.renewedAt.Format(time.RFC3339)
+		}
+		info.SessionExpired = t.expired
+		a.mu.Unlock()
 		infos = append(infos, info)
 	}
 	return infos
@@ -328,8 +381,8 @@ var errNoUI = errors.New("no user interface")
 
 type sshEvents struct{ a *App }
 
-func (e sshEvents) Data(id string, data []byte) {
-	e.a.emit("ssh:data", id, base64.StdEncoding.EncodeToString(data))
+func (e sshEvents) Data(id string, data []byte, end int64) {
+	e.a.emit("ssh:data", id, base64.StdEncoding.EncodeToString(data), end)
 }
 
 func (e sshEvents) Closed(id, reason string) {
@@ -456,6 +509,17 @@ func (a *App) SaveSettings(s store.Settings) error {
 	}
 	i18n.Set(i18n.Resolve(s.Language))
 	a.applyDiagnostics(s)
+	return nil
+}
+
+// SetConfirmCloseSession turns the confirmation before closing a connected
+// session on or off ("Don't ask again" of that confirmation, any window);
+// the windows reload their settings.
+func (a *App) SetConfirmCloseSession(on bool) error {
+	if err := a.store.UpdateSettings(func(s *store.Settings) { s.ConfirmCloseSession = on }); err != nil {
+		return err
+	}
+	a.emit("settings:changed")
 	return nil
 }
 
@@ -1179,19 +1243,56 @@ func (a *App) oracleInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	}
 }
 
-// GetMFAPassword returns a fresh PAM MFA caching password (RDP) of a tenant
-// ("": the only one signed in).
-func (a *App) GetMFAPassword(tenant string) (string, error) {
-	client, err := a.tenantClient(tenant)
+// MFA caching secrets of a connection, shown in its "PAM connection string"
+// dialog to use with another client. Fetched only on an explicit request,
+// never logged nor kept.
+
+// mfaTarget resolves a connection of one of the given protocols and its
+// tenant's client.
+func (a *App) mfaTarget(connectionID string, protocols ...string) (*pam.Client, error) {
+	c, err := a.findConnection(connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(protocols, c.Protocol) {
+		return nil, i18n.Errorf("common.unsupported_protocol", c.Protocol)
+	}
+	client, err := a.clientFor(c)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// ConnectionMFAPassword returns a fresh MFA caching password (DPA-RDP) for
+// an RDP connection, through its tenant.
+func (a *App) ConnectionMFAPassword(connectionID string) (string, error) {
+	client, err := a.mfaTarget(connectionID, protoRDP)
 	if err != nil {
 		return "", err
 	}
-	return client.MFACachingPassword()
+	return pamSecrets(client).MFACachingPassword()
 }
 
-// SaveMFASSHKey writes the PAM MFA caching SSH key of a tenant where the user chooses.
-func (a *App) SaveMFASSHKey(tenant string) (string, error) {
-	client, err := a.tenantClient(tenant)
+// ConnectionMFADBToken returns a fresh database MFA caching token (DPA-DB)
+// for a PostgreSQL or MySQL connection, through its tenant (Oracle uses the
+// wallet, handled by the application).
+func (a *App) ConnectionMFADBToken(connectionID string) (string, error) {
+	client, err := a.mfaTarget(connectionID, protoPostgres, protoMySQL)
+	if err != nil {
+		return "", err
+	}
+	token, err := dbCredentials(client).MFACachingDBPassword()
+	if err != nil {
+		return "", i18n.Errorf("db.database_mfa_caching_token", err)
+	}
+	return token, nil
+}
+
+// SaveConnectionMFASSHKey writes the MFA caching SSH key of an SSH
+// connection's tenant where the user chooses (0600); "" when canceled.
+func (a *App) SaveConnectionMFASSHKey(connectionID string) (string, error) {
+	client, err := a.mfaTarget(connectionID, protoSSH)
 	if err != nil {
 		return "", err
 	}
@@ -1202,9 +1303,9 @@ func (a *App) SaveMFASSHKey(tenant string) (string, error) {
 	if err != nil || path == "" {
 		return "", err
 	}
-	key, err := client.MFACachingSSHKey()
+	key, err := pamSecrets(client).MFACachingSSHKey()
 	if err != nil {
-		return "", err
+		return "", i18n.Errorf("common.mfa_caching_ssh_key", err)
 	}
 	return path, os.WriteFile(path, []byte(key), 0o600)
 }
@@ -1253,8 +1354,11 @@ func (a *App) SSHWrite(tabID, data string) error { return a.ssh.Write(tabID, []b
 // SSHResize propagates the terminal size.
 func (a *App) SSHResize(tabID string, cols, rows int) error { return a.ssh.Resize(tabID, cols, rows) }
 
-// SSHClose closes an embedded session.
-func (a *App) SSHClose(tabID string) { a.ssh.Close(tabID) }
+// SSHClose closes an embedded session (and its detached window).
+func (a *App) SSHClose(tabID string) {
+	a.attach(tabID)
+	a.ssh.Close(tabID)
+}
 
 // ---------------------------------------------------------------- external sessions
 
@@ -1283,38 +1387,11 @@ func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 	if err != nil {
 		return err
 	}
-	if a.ui == nil {
-		return errNoUI
-	}
-	info := ViewerInfo{SessionID: sessionID, URL: url, Title: title, Width: width, Height: height}
-	a.viewersMu.Lock()
-	_, open := a.viewers[sessionID]
-	if !open {
-		a.viewers[sessionID] = info
-	}
-	a.viewersMu.Unlock()
-	if open {
-		// Already detached: bring that window forward rather than open a second one.
-		a.ui.FocusViewer(sessionID)
-		return nil
-	}
-	err = a.ui.OpenViewer(info, func() {
-		a.viewersMu.Lock()
-		delete(a.viewers, sessionID)
-		a.viewersMu.Unlock()
-		a.emit("rdp:attached", sessionID)
-	})
-	if err != nil {
-		a.viewersMu.Lock()
-		delete(a.viewers, sessionID)
-		a.viewersMu.Unlock()
-		return i18n.Errorf("app.unable_to_open_detached", err)
-	}
-	return nil
+	return a.detach(ViewerInfo{Kind: detachRDP, SessionID: sessionID, URL: url, Title: title, Width: width, Height: height}, "rdp:attached")
 }
 
 // ViewerInfo returns the session shown by a detached window (its URL carries
-// the session ID: /?viewer=<id>).
+// the session ID: /?viewer=<id>, /?detached=<kind>&session=<id>).
 func (a *App) ViewerInfo(sessionID string) (ViewerInfo, error) {
 	a.viewersMu.Lock()
 	defer a.viewersMu.Unlock()
@@ -1326,14 +1403,7 @@ func (a *App) ViewerInfo(sessionID string) (ViewerInfo, error) {
 }
 
 // RDPAttach closes the detached window of a session; the tab shows it again.
-func (a *App) RDPAttach(sessionID string) {
-	a.viewersMu.Lock()
-	_, ok := a.viewers[sessionID]
-	a.viewersMu.Unlock()
-	if ok && a.ui != nil {
-		a.ui.CloseViewer(sessionID)
-	}
-}
+func (a *App) RDPAttach(sessionID string) { a.attach(sessionID) }
 
 func (a *App) closeAllRDP() {
 	a.viewersMu.Lock()

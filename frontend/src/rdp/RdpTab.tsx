@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ClipboardType, ExternalLink, FolderOpen, Keyboard, Languages, MonitorUp, Power, RefreshCw } from 'lucide-react';
+import { ClipboardType, ExternalLink, FolderOpen, Keyboard, Languages, MonitorUp, Power, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import type { MenuItem } from '../components/ContextMenu';
 import { IconButton } from '../components/IconButton';
@@ -94,8 +94,8 @@ export function RdpToolbar({ title, status, view, keyboard, onKeyboard, serverLa
     if (text) view.current?.typeText(text);
     view.current?.focus();
   };
-  const toggleKeyboard = () => {
-    onKeyboard(keyboard === 'unicode' ? 'scancode' : 'unicode');
+  const setMode = (mode: KeyboardMode) => {
+    if (mode !== keyboard) onKeyboard(mode);
     view.current?.focus();
   };
   const pickLayout = (id: number) => {
@@ -106,24 +106,49 @@ export function RdpToolbar({ title, status, view, keyboard, onKeyboard, serverLa
     view.current?.refreshSize();
     view.current?.focus();
   };
-  const keyboardTitle = keyboard === 'unicode' ? t('rdp.characters_keyboard_typed_characters') : t('rdp.physical_keys_server_keyboard');
-  const keyboardLabel = keyboard === 'unicode' ? t('rdp.keyboard_characters') : t('rdp.keyboard_physical');
   const exchangeTitle = t('rdp.open_exchange_folder_in', { share: '\\\\tsclient\\Transferts' });
 
-  const menu = (): MenuItem[] => [
-    { label: keyboardLabel, icon: <Languages size={14} />, title: keyboardTitle, onClick: toggleKeyboard },
+  // Keyboard mode: an explicit choice between the two modes, each with what
+  // it means; the server layout next to them in characters mode.
+  const keyboardMenu: MenuItem[] = [
+    {
+      label: t('rdp.keyboard_physical_keys'),
+      hint: t('rdp.keyboard_physical_keys_hint'),
+      checked: keyboard === 'scancode',
+      onClick: () => setMode('scancode'),
+    },
+    {
+      label: t('rdp.keyboard_typed_characters'),
+      hint: t('rdp.keyboard_typed_characters_hint'),
+      checked: keyboard === 'unicode',
+      onClick: () => setMode('unicode'),
+    },
     ...(keyboard === 'unicode'
       ? [
-          ...(!layouts.some((l) => l.id === serverLayout) ? [{ label: t('rdp.server_layout'), icon: <Check size={14} />, indent: true, disabled: true }] : []),
+          { separator: true, label: '' },
+          {
+            label: t('rdp.server_layout_heading'),
+            hint: layouts.some((l) => l.id === serverLayout) ? undefined : t('rdp.server_layout_other'),
+            disabled: true,
+          },
           ...layouts.map((l) => ({
-            label: t('rdp.server', { name: l.name }),
-            icon: l.id === serverLayout ? <Check size={14} /> : null,
+            label: l.name,
+            checked: l.id === serverLayout,
             indent: true,
             title: t('rdp.keyboard_layout_remote_session'),
             onClick: () => pickLayout(l.id),
           })),
         ]
       : []),
+  ];
+
+  const menu = (): MenuItem[] => [
+    {
+      label: t('rdp.keyboard'),
+      icon: <Languages size={14} />,
+      hint: keyboard === 'unicode' ? t('rdp.keyboard_mode_characters') : t('rdp.keyboard_mode_physical'),
+      submenu: keyboardMenu,
+    },
     { separator: true, label: '' },
     {
       label: t('rdp.refresh_resolution'),
@@ -154,6 +179,8 @@ interface Props {
   url?: string;
   status: string;
   active: boolean;
+  /** Its tile is the focused one (default true). */
+  focused?: boolean;
   detached: boolean;
   onStatus: (tabId: string, status: RdpState, message: string) => void;
   onInfo: (message: string) => void;
@@ -207,6 +234,7 @@ export default function RdpTab(p: Props) {
           url={p.url!}
           title={p.title}
           active={p.active}
+          focused={p.focused ?? true}
           progress={progress}
           onState={(s, m) => p.onStatus(p.tabId, s, m)}
           onInfo={p.onInfo}

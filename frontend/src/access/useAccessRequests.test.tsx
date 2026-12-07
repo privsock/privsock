@@ -5,6 +5,7 @@ import { AskProvider } from '../components/Ask';
 import { ToastProvider } from '../components/Toasts';
 import { t } from '../i18n';
 import { ACCESS_POLL_MS, useAccessRequests } from './useAccessRequests';
+import { plain } from '../testText';
 
 const mocks = vi.hoisted(() => ({ accessRequests: vi.fn(), accessRequestForm: vi.fn(), requestAccess: vi.fn(), cancelAccessRequest: vi.fn() }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), api: mocks }));
@@ -45,12 +46,12 @@ describe('useAccessRequests', () => {
     expect(mocks.accessRequests).not.toHaveBeenCalled(); // nothing read while closed
     await act(async () => screen.getByText('open').click());
     expect(mocks.accessRequests).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(t('access.status_pending'))).toBeTruthy();
+    expect(screen.getByText(plain(t('access.status_pending')))).toBeTruthy();
 
     mocks.accessRequests.mockResolvedValue({ requests: [request('approved')], errors: [] });
     await act(async () => vi.advanceTimersByTime(ACCESS_POLL_MS));
     expect(mocks.accessRequests).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(t('access.request_approved', { target: 'srv01' }))).toBeTruthy();
+    expect(screen.getByText(plain(t('access.request_approved', { target: 'srv01' })))).toBeTruthy();
     expect(onPortalChange).toHaveBeenCalledTimes(1);
 
     // Still approved: no second announcement.

@@ -2,30 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Loader2, MonitorUp, Power, ShieldCheck } from 'lucide-react';
 import { Browser } from '@wailsio/runtime';
-import { api, errorMessage, Settings } from '../api';
+import { api, errorMessage, Protocol, Settings } from '../api';
 import { t } from '../i18n';
 import { ClosedBanner } from './ClosedBanner';
 import { ConnectCard } from './ConnectStepper';
 import { connectStages, useTabProgress } from './connectStages';
+import { IconButton } from './IconButton';
+import SessionBar from './SessionBar';
 import { resolveTerminalTheme } from '../terminal/themes';
-
-// One global listener per event, dispatched to the terminals by tab id.
-type Handler = { data: (b: Uint8Array) => void; closed: (reason: string) => void };
-const handlers = new Map<string, Handler>();
-let wired = false;
-function wire() {
-  if (wired) return;
-  wired = true;
-  api.on('ssh:data', (id: string, b64: string) => {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    handlers.get(id)?.data(bytes);
-  });
-  api.on('ssh:closed', (id: string, reason: string) => handlers.get(id)?.closed(reason));
-}
+import { subscribeStream } from '../terminal/sshStream';
 
 type Status = 'connecting' | 'connected' | 'closed' | 'error';
 
@@ -40,9 +27,37 @@ interface Props {
   start?: (cols: number, rows: number) => Promise<unknown>;
   /** Text of the connection overlay. */
   connectingText?: string;
+  /** Protocol of the connection (icon colour of command-line client tabs). */
+  protocol?: Protocol;
+  /** Shown in its own window: the tab shows a notice and stops driving the terminal size. */
+  detached?: boolean;
+  onDetach?: () => void;
+  onAttach?: () => void;
+  /** Disconnect (the caller asks first when connected, and closes the tab). */
+  onClose?: () => void;
+  /** Its tile is the focused one (default true): only then does it take the keyboard focus. */
+  focused?: boolean;
 }
 
-export default function TerminalTab({ tabId, connectionId, title, active, settings, onStatus, start, connectingText }: Props) {
+/** Creates an xterm terminal with the settings of the application. */
+export function createTerminal(settings: Settings) {
+  const xt = new Terminal({
+    fontFamily: settings.terminalFont,
+    fontSize: settings.terminalFontSize || 14,
+    cursorBlink: true,
+    allowProposedApi: true,
+    scrollback: 10000,
+    theme: resolveTerminalTheme(settings),
+  });
+  const fit = new FitAddon();
+  xt.loadAddon(fit);
+  xt.loadAddon(new WebLinksAddon((_e, uri) => Browser.OpenURL(uri)));
+  return { xt, fit };
+}
+
+export default function TerminalTab({ tabId, connectionId, title, active, settings, onStatus, start, connectingText, protocol, detached, onDetach, onAttach, onClose, focused = true }: Props) {
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -54,6 +69,9 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
   const progress = useTabProgress(tabId);
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
+  // While detached, the detached window drives the session's size.
+  const detachedRef = useRef(!!detached);
+  detachedRef.current = !!detached;
 
   const update = (s: Status, msg = '') => {
     setStatus(s);
@@ -63,23 +81,14 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
 
   // Create the terminal once.
   useEffect(() => {
-    wire();
-    const xt = new Terminal({
-      fontFamily: settings.terminalFont,
-      fontSize: settings.terminalFontSize || 14,
-      cursorBlink: true,
-      allowProposedApi: true,
-      scrollback: 10000,
-      theme: resolveTerminalTheme(settings),
-    });
-    const f = new FitAddon();
-    xt.loadAddon(f);
-    xt.loadAddon(new WebLinksAddon((_e, uri) => Browser.OpenURL(uri)));
+    const { xt, fit: f } = createTerminal(settings);
     xt.open(host.current!);
     term.current = xt;
     fit.current = f;
     const dataSub = xt.onData((d) => api.sshWrite(tabId, d).catch(() => {}));
-    const resizeSub = xt.onResize(({ cols, rows }) => api.sshResize(tabId, cols, rows).catch(() => {}));
+    const resizeSub = xt.onResize(({ cols, rows }) => {
+      if (!detachedRef.current) api.sshResize(tabId, cols, rows).catch(() => {});
+    });
     const ro = new ResizeObserver(() => {
       if (host.current && host.current.offsetWidth > 0) f.fit();
     });
@@ -88,7 +97,6 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
       ro.disconnect();
       dataSub.dispose();
       resizeSub.dispose();
-      handlers.delete(tabId);
       api.sshClose(tabId);
       xt.dispose();
     };
@@ -101,13 +109,14 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     xt.options.fontSize = settings.terminalFontSize || 14;
     xt.options.fontFamily = settings.terminalFont;
     xt.options.theme = resolveTerminalTheme(settings);
-    fit.current?.fit();
+    if (!detachedRef.current) fit.current?.fit();
   }, [settings.terminalFontSize, settings.terminalFont, settings.theme, settings.terminalTheme, settings.terminalThemes]);
 
-  // (Re)connect.
+  // (Re)connect. The output keeps coming while the session is detached: the
+  // tab's terminal is complete when it shows the session again.
   useEffect(() => {
     const xt = term.current!;
-    handlers.set(tabId, {
+    const off = subscribeStream(tabId, {
       data: (b) => {
         xt.write(b);
         if (!readyRef.current) {
@@ -129,54 +138,96 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     (start ? start(xt.cols, xt.rows) : api.sshStart(tabId, connectionId, xt.cols, xt.rows))
       .then(() => {
         update('connected');
-        xt.focus();
+        if (focusedRef.current) xt.focus();
       })
       .catch((e) => {
         const msg = errorMessage(e);
         connectStages.fail({ tabId }, msg);
         update('error', msg);
       });
+    return off;
   }, [attempt]);
 
+  // Shown again (tab activated, or re-attached): fit, and take the size
+  // back from the detached window.
+  const wasDetached = useRef(false);
   useEffect(() => {
-    if (active) {
-      setTimeout(() => {
-        fit.current?.fit();
-        term.current?.focus();
-      }, 30);
+    if (detached) {
+      wasDetached.current = true;
+      return;
     }
-  }, [active]);
+    const reattached = wasDetached.current;
+    wasDetached.current = false;
+    if (!active && !reattached) return;
+    const id = setTimeout(() => {
+      const xt = term.current;
+      if (active) fit.current?.fit();
+      if (xt) api.sshResize(tabId, xt.cols, xt.rows).catch(() => {});
+      if (active && focusedRef.current) xt?.focus();
+    }, 30);
+    return () => clearTimeout(id);
+  }, [active, detached]);
 
+  // Its tile focused (keyboard shortcut, click in its tab bar): the terminal takes the keys.
+  useEffect(() => {
+    if (!focused || !active || detached) return;
+    const id = setTimeout(() => term.current?.focus(), 30);
+    return () => clearTimeout(id);
+  }, [focused]);
+
+  const connected = status === 'connected';
   return (
     <div className="terminal-tab" style={{ display: active ? 'flex' : 'none', background: resolveTerminalTheme(settings).background }}>
-      <div className="terminal-host" ref={host} />
-      {/* SSH: the connection steps, then the failed step with Reconnect. */}
-      {!start && (status === 'connecting' || (status === 'connected' && !ready && progress?.stage !== 'done')) && <ConnectCard title={title} kind="ssh" progress={progress} />}
-      {!start && status === 'error' && (
-        <ConnectCard title={title} kind="ssh" progress={progress} error={message} onRetry={() => setAttempt((a) => a + 1)} retryLabel={t('common.reconnect')} />
-      )}
-      {/* Command-line client (psql…): started locally, a simple notice. */}
-      {start && status === 'connecting' && (
-        <div className="terminal-overlay">
-          <div className="overlay-card">
-            <Loader2 className="spin" size={20} />
-            <div>
-              <strong>{t('terminal.connecting_to', { name: title })}</strong>
-              <p className="muted">
-                <ShieldCheck size={14} /> {connectingText || t('terminal.retrieving_pam_mfa_caching')}
-              </p>
+      <SessionBar kind={start ? 'psql' : 'ssh'} status={status} protocol={protocol} title={title}>
+        {detached ? (
+          onAttach && <IconButton icon={<MonitorUp size={16} />} label={t('rdp.reattach')} onClick={onAttach} />
+        ) : (
+          onDetach && <IconButton icon={<ExternalLink size={16} />} label={t('common.detach')} onClick={onDetach} disabled={!connected} />
+        )}
+        {onClose && <IconButton icon={<Power size={16} />} label={t('rdp.disconnect')} danger onClick={onClose} />}
+      </SessionBar>
+      <div className="terminal-body">
+        <div className="terminal-host" ref={host} style={detached ? { visibility: 'hidden' } : undefined} />
+        {detached && (
+          <div className="rdp-detached terminal-detached">
+            <ExternalLink size={20} />
+            <strong>{t('rdp.session_displayed_in_separate')}</strong>
+            <span className="muted">{t('rdp.connection_stays_open_in')}</span>
+            {onAttach && (
+              <button className="btn primary" onClick={onAttach}>
+                <MonitorUp size={16} /> {t('rdp.reattach_to_tab')}
+              </button>
+            )}
+          </div>
+        )}
+        {/* SSH: the connection steps, then the failed step with Reconnect. */}
+        {!start && (status === 'connecting' || (status === 'connected' && !ready && progress?.stage !== 'done')) && <ConnectCard title={title} kind="ssh" progress={progress} />}
+        {!start && status === 'error' && (
+          <ConnectCard title={title} kind="ssh" progress={progress} error={message} onRetry={() => setAttempt((a) => a + 1)} retryLabel={t('common.reconnect')} />
+        )}
+        {/* Command-line client (psql…): started locally, a simple notice. */}
+        {start && status === 'connecting' && (
+          <div className="terminal-overlay">
+            <div className="overlay-card">
+              <Loader2 className="spin" size={20} />
+              <div>
+                <strong>{t('terminal.connecting_to', { name: title })}</strong>
+                <p className="muted">
+                  <ShieldCheck size={14} /> {connectingText || t('terminal.retrieving_pam_mfa_caching')}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-      {(status === 'closed' || (start && status === 'error')) && (
-        <ClosedBanner
-          className={status}
-          message={status === 'error' ? t('terminal.connection_failed', { message }) : message}
-          retryLabel={t('common.reconnect')}
-          onRetry={() => setAttempt((a) => a + 1)}
-        />
-      )}
+        )}
+        {!detached && (status === 'closed' || (start && status === 'error')) && (
+          <ClosedBanner
+            className={status}
+            message={status === 'error' ? t('terminal.connection_failed', { message }) : message}
+            retryLabel={t('common.reconnect')}
+            onRetry={() => setAttempt((a) => a + 1)}
+          />
+        )}
+      </div>
     </div>
   );
 }

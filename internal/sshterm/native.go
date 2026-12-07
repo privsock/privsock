@@ -193,7 +193,7 @@ func (m *Manager) pump(s *session, r io.Reader) {
 	for {
 		n, err := r.Read(buf)
 		if n > 0 && m.current(s) {
-			m.events.Data(s.id, append([]byte(nil), buf[:n]...))
+			m.output(s, buf[:n])
 		}
 		if err != nil {
 			return

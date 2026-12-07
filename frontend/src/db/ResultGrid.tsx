@@ -17,6 +17,7 @@ import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { locale, t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 import type { Cell, ResultColumn } from './dbapi';
 import { columnWidth, download, toCSV, toInsert, toJSON, toTSV } from './grid-format';
 import { isolateKeys } from './grid-keys';
@@ -302,7 +303,7 @@ export default function ResultGrid(p: ResultGridProps) {
     const extra = p.menuItems?.(s) || [];
     if (extra.length) items.push(...extra, { label: '', separator: true });
     items.push(
-      { label: t('common.copy'), icon: <Copy size={14} />, shortcut: '⌘C', disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
+      { label: t('common.copy'), icon: <Copy size={14} />, shortcut: shortcutLabel('Mod+C'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
       { label: t('db.copy_with_headers'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows, true)) },
       { label: t('db.copy_as_insert'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows, (n) => quoteIdentFor(dialect, n))) },
       { label: t('db.copy_as_csv'), icon: <FileSpreadsheet size={14} />, disabled: !has, onClick: () => copyText(toCSV(data.cols, data.rows)) },

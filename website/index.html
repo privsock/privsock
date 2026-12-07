@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privilege Socket (privsock) — open-source PAM client for RDP, SSH, SFTP, PostgreSQL, MySQL and Oracle</title>
   <meta name="description" content="Free desktop connection manager for the PAM access gateway: one sign-in, all your machines, RDP, SSH, SFTP, PostgreSQL, MySQL and Oracle sessions in tabs. macOS, Windows and Linux.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101114" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="{{SITE_URL}}/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="{{SITE_URL}}/">
@@ -12,159 +15,373 @@
   <meta property="og:description" content="RDP, SSH, SFTP, PostgreSQL, MySQL and Oracle through your PAM gateway, in one window. Free and open source, for macOS, Windows and Linux.">
   <meta property="og:image" content="{{SITE_URL}}/assets/icon.png">
   <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="preload" as="image" href="assets/screens/rdp-dark.webp" media="(prefers-color-scheme: dark)">
+  <link rel="preload" as="image" href="assets/screens/rdp-light.webp" media="(prefers-color-scheme: light)">
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-project="{{PROJECT_URL}}">
-  <header class="nav">
-    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28"> Privilege Socket</a>
-    <nav>
-      <a href="#features">Features</a>
-      <a href="#download">Download</a>
-      <a href="#security">Security</a>
-      <a href="{{PROJECT_URL}}" class="nav-source">Source code</a>
-    </nav>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav" id="top">
+    <div class="nav-inner">
+      <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28"> Privilege Socket</a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#security">Security</a>
+        <a href="#gallery">Screenshots</a>
+        <a href="#download">Download</a>
+        <a href="{{PROJECT_URL}}" class="nav-source">Source code</a>
+      </nav>
+    </div>
   </header>
 
-  <main id="top">
+  <main id="main">
+    <!-- ============================================================ hero -->
     <section class="hero">
-      <div class="hero-text">
-        <img class="hero-icon" src="assets/icon.png" alt="Privilege Socket" width="96" height="96">
-        <h1>Your servers, through the PAM gateway, <span class="grad">in one window.</span></h1>
+      <div class="wrap hero-text">
+        <p class="eyebrow"><span class="dot-live" aria-hidden="true"></span> Open-source client for your PAM gateway</p>
+        <h1>Every server behind your PAM gateway, <span class="soft">one double-click away.</span></h1>
         <p class="lead">
-          Sign in once to your PAM platform and every machine you are entitled to is there.
-          Double-click: the RDP desktop, SSH terminal, file transfer or database console opens in a tab —
-          no connection strings, no tokens to copy.
+          Sign in once to your PAM platform: the machines and databases you are entitled to are listed for you.
+          Remote desktops, terminals, file transfers and SQL consoles open in tabs of one calm window —
+          no connection strings to build, no tokens to copy.
         </p>
         <div class="cta">
           <a class="btn primary" id="cta-download" href="#download">Download</a>
-          <a class="btn" href="#features">See the features</a>
+          <a class="btn ghost" href="#features">Explore the features</a>
         </div>
         <p class="meta" id="cta-meta">Free and open source · macOS, Windows and Linux</p>
       </div>
 
-      <!-- Stylized view of the application window. -->
-      <div class="window" aria-hidden="true">
-        <div class="win-bar"><i></i><i></i><i></i><span>Privilege Socket</span></div>
-        <div class="win-body">
-          <aside class="win-tree">
-            <div class="tree-search">Search machines…</div>
-            <div class="tree-group">▾ corp.example</div>
-            <div class="tree-item"><b class="rdp">RDP</b> srv-ad01</div>
-            <div class="tree-item on"><b class="ssh">SSH</b> srv-web01</div>
-            <div class="tree-item"><b class="ssh">SSH</b> srv-batch02</div>
-            <div class="tree-item"><b class="pg">PG</b> billing-db</div>
-            <div class="tree-group">▾ Favorites</div>
-            <div class="tree-item"><b class="rdp">RDP</b> jump-win</div>
-          </aside>
-          <div class="win-main">
-            <div class="win-tabs"><span>srv-ad01</span><span class="on">srv-web01</span><span>billing-db</span></div>
-            <pre class="win-term"><span class="g">admin@srv-web01</span>:<span class="b">~</span>$ systemctl status nginx
-<span class="g">●</span> nginx.service - A high performance web server
-   Active: <span class="g">active (running)</span> since Tue 08:12
-<span class="g">admin@srv-web01</span>:<span class="b">~</span>$ ls releases/
-<span class="b">40</span>  <span class="b">41</span>  <span class="b">42</span>  <span class="c">current -> 42</span>
-<span class="g">admin@srv-web01</span>:<span class="b">~</span>$ <span class="cursor"> </span></pre>
+      <div class="wrap hero-shot">
+        <button class="frame" type="button" data-open="rdp" aria-label="Enlarge the screenshot: remote desktop session in a tab">
+          <picture>
+            <source srcset="assets/screens/rdp-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/screens/rdp-light.webp" width="2880" height="1800" fetchpriority="high"
+              alt="The Privilege Socket window: the tree of PAM targets on the left, grouped by tenant and platform, and a Windows remote desktop session open in a tab.">
+          </picture>
+        </button>
+      </div>
+
+      <ul class="wrap protocols" aria-label="Supported protocols">
+        <li style="--c: var(--proto-rdp)">RDP</li>
+        <li style="--c: var(--proto-ssh)">SSH</li>
+        <li style="--c: var(--proto-sftp)">SFTP</li>
+        <li style="--c: var(--proto-pg)">PostgreSQL</li>
+        <li style="--c: var(--proto-mysql)">MySQL · MariaDB</li>
+        <li style="--c: var(--proto-oracle)">Oracle</li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ features -->
+    <div id="features" class="features">
+      <section class="feature reveal" aria-labelledby="f-signin">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--accent)">Sign in once</p>
+          <h2 id="f-signin">All your targets, the moment you sign in</h2>
+          <p>Password, mobile push, OTP, SMS, e-mail, phone call or your company's identity provider: the multi-factor dialog of the platform, in a native window. The portal's machines and databases then fill the tree.</p>
+          <ul class="ticks">
+            <li>Several tenants side by side, each with its own branch and its own sessions.</li>
+            <li>Favourites, recents and an instant search; local entries for targets outside the portal.</li>
+            <li>The home view lists the open sessions, your favourites and what you used last.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="home" data-alt="Home view: active sessions, favourites and recently used targets, next to the tree of two PAM tenants.">Home</button>
+            <button type="button" aria-pressed="false" data-shot="login" data-alt="Sign-in screen asking for the PAM username and password.">Sign-in</button>
           </div>
+          <button class="frame" type="button" data-open="home" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/home-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/home-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="Home view: active sessions, favourites and recently used targets, next to the tree of two PAM tenants.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal flip" aria-labelledby="f-rdp">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--proto-rdp)">Remote desktop</p>
+          <h2 id="f-rdp">Windows sessions in a tab, or in their own window</h2>
+          <p>An embedded RDP engine, sharp on high-density displays. Put sessions side by side in tiles, drag a tab out to detach it into its own window, go full screen, attach it back — the session never reconnects.</p>
+          <ul class="ticks">
+            <li>Type with your keyboard on a server set up for another layout: characters are converted.</li>
+            <li>Shared clipboard, files dropped onto the session, shared folders.</li>
+            <li>Smooth even without graphics acceleration on the server: the resolution adapts by itself.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="detached" data-alt="A remote desktop session detached into its own window, with its session bar.">Detached window</button>
+            <button type="button" aria-pressed="false" data-shot="rdp" data-alt="A remote desktop session in a tab of the main window.">In a tab</button>
+            <button type="button" aria-pressed="false" data-shot="tiles" data-alt="A remote desktop session on the left and an SSH terminal on the right, in tiles of the main window.">Side by side</button>
+          </div>
+          <button class="frame" type="button" data-open="detached" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/detached-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/detached-light.webp" width="2560" height="1600" loading="lazy" decoding="async"
+                alt="A remote desktop session detached into its own window, with its session bar.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal" aria-labelledby="f-ssh">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--proto-ssh)">SSH and SFTP</p>
+          <h2 id="f-ssh">A real terminal, and files where you need them</h2>
+          <p>Terminal tabs use the temporary SSH key of the platform with your system's OpenSSH, or a built-in engine. The file transfer tab puts your computer on the left and the server on the right.</p>
+          <ul class="ticks">
+            <li>Built-in colour themes or your own, imported and exported as JSON.</li>
+            <li>Drag and drop between panes or from your desktop, with a transfer queue.</li>
+            <li>Safe overwrites: files are written aside and renamed once complete.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="ssh" data-alt="An SSH terminal tab on a Linux server showing service status and logs.">Terminal</button>
+            <button type="button" aria-pressed="false" data-shot="sftp" data-alt="The SFTP tab: local files on the left, server files on the right, transfer queue below.">File transfer</button>
+          </div>
+          <button class="frame" type="button" data-open="ssh" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/ssh-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/ssh-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="An SSH terminal tab on a Linux server showing service status and logs.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal flip" aria-labelledby="f-db">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--proto-pg)">Databases</p>
+          <h2 id="f-db">PostgreSQL, MySQL, MariaDB and Oracle, through the gateway</h2>
+          <p>A database tab in the spirit of a full IDE: an explorer, SQL consoles with completion, a data editor and the administration of the server — over the PAM database proxy, with its MFA caching token.</p>
+          <ul class="ticks">
+            <li>Explorer of databases, schemas, tables, views, routines, indexes and roles.</li>
+            <li>Consoles in auto-commit or manual transactions, EXPLAIN, cancellation, PL/SQL.</li>
+            <li>Edit rows, preview the SQL, commit everything at once. <code>psql</code>, <code>mysql</code> or <code>sqlplus</code> in a tab too.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="db-console" data-alt="A PostgreSQL tab: explorer on the left, an SQL console with a query and its result grid of 30 rows.">SQL console</button>
+            <button type="button" aria-pressed="false" data-shot="db-editor" data-alt="The data editor of a table: paging, filter, sort and editable rows.">Data editor</button>
+          </div>
+          <button class="frame" type="button" data-open="db-console" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/db-console-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/db-console-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="A PostgreSQL tab: explorer on the left, an SQL console with a query and its result grid of 30 rows.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal" aria-labelledby="f-access">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--proto-oracle)">PSM and access requests</p>
+          <h2 id="f-access">Approvals and justifications, without leaving the app</h2>
+          <p>Targets that need an approval show "Request access" instead of Open. Ask for a period with a justification, follow your requests, and open the session as soon as it is approved.</p>
+          <ul class="ticks">
+            <li>Vaulted accounts and zero standing privileges machines.</li>
+            <li>Sessions through PSM, in the browser or as an RDP session, with a reason or a ticket.</li>
+            <li>"My access requests" refreshes by itself and tells you when one is approved.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="access-requests" data-alt="My access requests: one awaiting approval, one approved, one rejected and one expired, with their period and justification.">My requests</button>
+            <button type="button" aria-pressed="false" data-shot="access-request-dialog" data-alt="Access request dialog with a justification and a period.">New request</button>
+          </div>
+          <button class="frame" type="button" data-open="access-requests" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/access-requests-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/access-requests-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="My access requests: one awaiting approval, one approved, one rejected and one expired, with their period and justification.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal flip" aria-labelledby="f-views">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--proto-sftp)">Custom views and networks</p>
+          <h2 id="f-views">Your own order, for the targets you use every day</h2>
+          <p>Custom views gather connections in sections, in the order you choose: an on-call list, a release night. Drag and drop, or move with the keyboard. Each connection keeps one "⋯" menu for everything else.</p>
+          <ul class="ticks">
+            <li>Group the tree by domain, platform, access method or PAM network.</li>
+            <li>Pick the PAM network of a target, or a default one per tenant.</li>
+            <li>Copy the PAM connection string for your other tools.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="views" data-alt="An &quot;On-call&quot; custom view in the sidebar, with sections Front end, Data, Windows and Operations.">Custom view</button>
+            <button type="button" aria-pressed="false" data-shot="connection-menu" data-alt="The detail of a connection with its menu open on &quot;Add to view&quot;.">Connection menu</button>
+          </div>
+          <button class="frame" type="button" data-open="views" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/views-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/views-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="An &quot;On-call&quot; custom view in the sidebar, with sections Front end, Data, Windows and Operations.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+
+      <section class="feature reveal" aria-labelledby="f-feedback">
+        <div class="feature-text">
+          <p class="kicker" style="--c: var(--ok)">Clear feedback</p>
+          <h2 id="f-feedback">Always know where a connection stands</h2>
+          <p>Each connection shows its steps — authentication, PAM gateway, session — and where it stopped if it fails, with Retry. Every message stays in a notifications history you can filter, search and copy.</p>
+          <ul class="ticks">
+            <li>Status colours only for status: green connected, amber connecting, red failed.</li>
+            <li>The tray keeps your sessions running when the window is closed.</li>
+            <li>English, French, German, Spanish and Italian; dark and light themes.</li>
+          </ul>
+        </div>
+        <figure class="shots" data-shots>
+          <div class="switch" role="group" aria-label="Screenshot shown">
+            <button type="button" aria-pressed="true" data-shot="notifications" data-alt="The notifications panel with successes, information, warnings and errors, each with its source.">Notifications</button>
+            <button type="button" aria-pressed="false" data-shot="stepper" data-alt="A connection in progress: authentication done, PAM gateway in progress, remote desktop next.">Connection steps</button>
+          </div>
+          <button class="frame" type="button" data-open="notifications" aria-label="Enlarge the screenshot">
+            <picture>
+              <source srcset="assets/screens/notifications-dark.webp" media="(prefers-color-scheme: dark)">
+              <img src="assets/screens/notifications-light.webp" width="2880" height="1800" loading="lazy" decoding="async"
+                alt="The notifications panel with successes, information, warnings and errors, each with its source.">
+            </picture>
+          </button>
+        </figure>
+      </section>
+    </div>
+
+    <!-- ============================================================ security -->
+    <section id="security" class="section reveal" aria-labelledby="security-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="kicker" style="--c: var(--accent)">Security</p>
+          <h2 id="security-title">Built for privileged access</h2>
+          <p class="section-lead">The application only ever holds short-lived credentials from the platform, and checks who it talks to.</p>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <h3>MFA caching, not passwords</h3>
+            <p>Sessions use the platform's temporary password, SSH key, database token or Oracle wallet, fetched when you connect.</p>
+          </article>
+          <article class="card">
+            <h3>No secret on disk</h3>
+            <p>Credentials stay in memory. The only exception, the key handed to OpenSSH, is readable by you only and deleted when the session ends.</p>
+          </article>
+          <article class="card">
+            <h3>Verified gateways</h3>
+            <p>TLS is checked against your system's authorities; SSH gateway keys are pinned on first use and a change blocks the connection.</p>
+          </article>
+          <article class="card">
+            <h3>Nothing shared by default</h3>
+            <p>RDP sessions only see the exchange folder and the folders you chose. Diagnostic logs are off until you enable them, and never contain secrets.</p>
+          </article>
+          <article class="card">
+            <h3>Your session, your machine</h3>
+            <p>The PAM session is not kept between launches. PSM pages open in your browser, never inside the application.</p>
+          </article>
+          <article class="card">
+            <h3>Read the code</h3>
+            <p>GPL-3.0-or-later. Build it yourself, audit it, report issues on the <a href="{{PROJECT_URL}}">project page</a>.</p>
+          </article>
         </div>
       </div>
     </section>
 
-    <section id="features" class="section">
-      <h2>Everything you open through the gateway</h2>
-      <p class="section-lead">One application for the protocols of your PAM access portal, with the MFA handled for you.</p>
-      <div class="grid">
-        <article class="card">
-          <div class="card-icon rdp">RDP</div>
-          <h3>Remote desktop in a tab</h3>
-          <p>Embedded RDP engine, sharp on high-density displays. Detach a session into its own window, go full screen, re-attach — without reconnecting.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon ssh">SSH</div>
-          <h3>Built-in terminal</h3>
-          <p>SSH sessions with the temporary key of the platform, in tabs. Color themes, from Darcula and Monokai to your own.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon sftp">SFTP</div>
-          <h3>Two-pane file transfer</h3>
-          <p>Your computer on the left, the server on the right. Drag and drop files and folders, rename, delete, follow the transfer queue.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon pg">SQL</div>
-          <h3>Database client</h3>
-          <p>PostgreSQL, MySQL, MariaDB and Oracle: database explorer, SQL and PL/SQL consoles with completion, data editor, roles, accounts and administration, plus the <code>psql</code> / <code>mysql</code> / <code>sqlplus</code> console.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon mfa">MFA</div>
-          <h3>One sign-in</h3>
-          <p>Password, push, OTP, SMS, e-mail or your identity provider. The temporary passwords and keys are fetched for each session.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon kbd">KBD</div>
-          <h3>Any keyboard, any server</h3>
-          <p>Type with your own layout on a server configured for another one: characters are converted for the remote layout.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon files">⇅</div>
-          <h3>Files in RDP sessions</h3>
-          <p>Drop files on a session to send them; share local folders with the remote desktop.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon lang">Aa</div>
-          <h3>Your language</h3>
-          <p>English, French, German, Spanish and Italian, following your system. Dark and light themes.</p>
-        </article>
+    <!-- ============================================================ gallery -->
+    <section id="gallery" class="section reveal" aria-labelledby="gallery-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="kicker" style="--c: var(--proto-ssh)">Screenshots</p>
+          <h2 id="gallery-title">A closer look</h2>
+          <p class="section-lead">Captured from the real interface with fictional targets and data. Select one to enlarge it; use the arrow keys to browse.</p>
+        </div>
+        <ul class="gallery" id="gallery-list">
+          <!-- Filled from the list in app.js (same order as the lightbox). -->
+        </ul>
+        <noscript><p class="small">Screenshots are in the <a href="assets/screens/">assets/screens</a> folder.</p></noscript>
       </div>
     </section>
 
-    <section id="download" class="section download">
-      <h2>Download</h2>
-      <p class="section-lead" id="release-info">The latest release is on the project's <a href="{{PROJECT_URL}}/-/releases">releases page</a>.</p>
-      <div class="platforms">
-        <article class="platform" data-os="windows">
-          <h3>Windows</h3>
-          <p class="req">Windows 10 or 11, x64</p>
-          <a class="btn primary" data-asset="windows-amd64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
-          <p class="note">Extract and run <code>privsock.exe</code>. The application is not signed: if SmartScreen stops it, choose <em>More info</em> → <em>Run anyway</em>.</p>
-        </article>
-        <article class="platform" data-os="macos">
-          <h3>macOS</h3>
-          <p class="req">Apple Silicon, macOS 12 or later</p>
-          <a class="btn primary" data-asset="macos-arm64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
-          <p class="note">Move the app to <em>Applications</em>. It is not notarized: on first launch, open <em>System Settings → Privacy &amp; Security</em> and click <em>Open Anyway</em>.</p>
-        </article>
-        <article class="platform" data-os="linux">
-          <h3>Linux</h3>
-          <p class="req">x64 · Debian 12, Ubuntu 22.04 or later</p>
-          <a class="btn primary" data-asset="linux-amd64" href="{{PROJECT_URL}}/-/releases">Download .tar.gz</a>
-          <p class="note">Requires GTK 3 and WebKitGTK 4.1: <code>sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0</code>.</p>
-        </article>
+    <!-- ============================================================ download -->
+    <section id="download" class="section download reveal" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="kicker" style="--c: var(--accent)">Download</p>
+          <h2 id="download-title">Get Privilege Socket</h2>
+          <p class="section-lead" id="release-info">The latest release is on the project's <a href="{{PROJECT_URL}}/-/releases">releases page</a>.</p>
+        </div>
+        <div class="platforms">
+          <article class="platform" data-os="macos">
+            <h3>macOS</h3>
+            <p class="req">Apple Silicon · macOS 12 or later</p>
+            <a class="btn primary block" data-asset="macos-arm64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
+            <p class="note">Move the app to <em>Applications</em>. It is not notarized: on first launch, open <em>System Settings → Privacy &amp; Security</em> and click <em>Open Anyway</em>.</p>
+          </article>
+          <article class="platform" data-os="windows">
+            <h3>Windows</h3>
+            <p class="req">Windows 10 or 11 · x64</p>
+            <a class="btn primary block" data-asset="windows-amd64" href="{{PROJECT_URL}}/-/releases">Download .zip</a>
+            <p class="note">Extract and run <code>privsock.exe</code>. The application is not signed: if SmartScreen stops it, choose <em>More info</em> → <em>Run anyway</em>.</p>
+          </article>
+          <article class="platform" data-os="linux">
+            <h3>Linux</h3>
+            <p class="req">x64 · Debian 12, Ubuntu 22.04 or later</p>
+            <a class="btn primary block" data-asset="linux-amd64" href="{{PROJECT_URL}}/-/releases">Download .tar.gz</a>
+            <p class="note">Requires GTK 3 and WebKitGTK 4.1: <code>sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0</code>.</p>
+          </article>
+        </div>
+        <p class="small center">Previous versions and release notes: <a href="{{PROJECT_URL}}/-/releases">all releases</a>.</p>
       </div>
-      <p class="small">Previous versions and release notes: <a href="{{PROJECT_URL}}/-/releases">all releases</a>.</p>
     </section>
 
-    <section id="security" class="section">
-      <h2>Built for privileged access</h2>
-      <div class="grid three">
-        <article class="card plain">
-          <h3>No secret on disk</h3>
-          <p>Temporary passwords and keys are fetched for each session and kept in memory. The only exception, the key handed to OpenSSH, is readable by you only and deleted when the session ends.</p>
-        </article>
-        <article class="card plain">
-          <h3>Verified gateways</h3>
-          <p>RDP connections are refused when the gateway certificate is not trusted by your system; SSH gateway keys are pinned.</p>
-        </article>
-        <article class="card plain">
-          <h3>Open source</h3>
-          <p>GPL-3.0-or-later. Read the code, build it yourself, report issues on the <a href="{{PROJECT_URL}}">project page</a>.</p>
-        </article>
+    <!-- ============================================================ open source -->
+    <section class="section reveal" aria-labelledby="oss-title">
+      <div class="wrap">
+        <div class="oss">
+          <img src="assets/icon.png" alt="" width="72" height="72">
+          <div>
+            <h2 id="oss-title">Free software, made in the open</h2>
+            <p>Privilege Socket is released under the GNU General Public License, version 3 or later. The code, the issues and the releases live on the project page.</p>
+          </div>
+          <a class="btn" href="{{PROJECT_URL}}">View the source code</a>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <p>© 2026 Jérôme Coste (Kalybus) · <a href="{{PROJECT_URL}}/-/blob/main/LICENSE">GNU GPL v3 or later</a> · <a href="{{PROJECT_URL}}/-/blob/main/THIRD_PARTY_NOTICES.txt">Third-party notices</a> · <a href="{{PROJECT_URL}}">Source code</a></p>
-    <p class="small">Privilege Socket is an independent project, not affiliated with any PAM vendor.</p>
+    <div class="wrap">
+      <p>© 2026 Jérôme Coste (Kalybus) · <a href="{{PROJECT_URL}}/-/blob/main/LICENSE">GNU GPL v3 or later</a> · <a href="{{PROJECT_URL}}/-/blob/main/THIRD_PARTY_NOTICES.txt">Third-party notices</a> · <a href="{{PROJECT_URL}}">Source code</a></p>
+      <p class="small">Privilege Socket is an independent project, not affiliated with any PAM vendor. Screenshots show fictional data.</p>
+    </div>
   </footer>
+
+  <!-- Lightbox of the screenshots (app.js). -->
+  <dialog class="lightbox" id="lightbox" aria-labelledby="lightbox-caption">
+    <div class="lightbox-bar">
+      <p id="lightbox-caption" class="lightbox-caption"></p>
+      <span class="lightbox-count" id="lightbox-count" aria-live="polite"></span>
+      <button type="button" class="icon-btn" data-lb="prev" aria-label="Previous screenshot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button type="button" class="icon-btn" data-lb="next" aria-label="Next screenshot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <button type="button" class="icon-btn" data-lb="close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <img id="lightbox-img" alt="">
+  </dialog>
 
   <script src="app.js"></script>
 </body>

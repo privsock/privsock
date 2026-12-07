@@ -70,7 +70,7 @@ describe('query errors', () => {
   it('joins the message, detail and hint', () => {
     expect(queryErrorText({ message: 'syntax error', detail: '', hint: '', code: '42601', position: 3 })).toBe('syntax error');
     expect(queryErrorText({ message: 'duplicate key', detail: 'Key (id)=(1) exists.', hint: 'Use another id', code: '23505', position: 0 })).toBe(
-      'duplicate key\nDétail : Key (id)=(1) exists.\nConseil : Use another id',
+      'duplicate key\nDétail\u00a0: Key (id)=(1) exists.\nConseil\u00a0: Use another id',
     );
   });
 

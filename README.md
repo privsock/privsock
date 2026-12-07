@@ -10,12 +10,14 @@ handling connection strings or tokens.
 
 | | |
 |---|---|
-| **RDP** (Windows) | Remote desktop in a tab, detachable into its own window, full screen, file drag and drop, shared folders |
-| **SSH** (Linux, Unix) | Built-in terminal |
+| **RDP** (Windows) | Remote desktop in a tab, side by side with other sessions, detachable into its own window, full screen, file drag and drop, shared folders |
+| **SSH** (Linux, Unix) | Built-in terminal, detachable into its own window |
 | **SFTP** | Two-pane file transfer (your computer / the server) |
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
 | **MySQL / MariaDB** | The same database tab: explorer, SQL editor, data editing, account management, `mysql` console |
 | **Oracle** | The same database tab: schemas, PL/SQL, `DBMS_OUTPUT`, users and roles, `sqlplus` console |
+| **PSM** | Vaulted accounts through the session manager: HTML5 gateway in the browser, or RDP file |
+| **Access requests** | Request access to targets that need an approval, follow and cancel the requests, give a justification |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and
 Italian. Website and downloads: **https://privsock.gitlab.io/privsock/**
@@ -68,6 +70,29 @@ sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
 
 The PAM session is not kept: you authenticate again each time the application starts.
 
+### Tiles and windows
+
+Sessions can sit side by side in the main window: drag a tab to an edge of the session area
+(left, right, top, bottom) to split it, or into another tile to move it there; drag the
+separators to resize (double-click: equal sizes). Right-click a tab for **Split right**,
+**Split down**, **Move to tile**, **Detach**. Drag a tab out of the window, or click its
+**Detach** button, to open the session in its own window (RDP, SSH, CLI consoles, database
+tabs) — it keeps running, nothing reconnects; closing that window brings it back.
+Shortcuts: `⌘/Ctrl + \` split right, `⌘⌥/Ctrl+Alt + arrows` move between tiles.
+
+### Custom views and networks
+
+Above the search, choose **All targets** or a custom view: your own lists of machines in the
+order you want, in sections (drag and drop, `Alt + ↑/↓`). Right-click a machine → **Add to
+view**. When a target has no PAM network, choose one for it (detail panel → Network, saved on
+this computer only), or a default network per tenant (**Settings → PAM networks**).
+
+### Notifications
+
+The bell (top right) keeps the history of the messages shown during the session, with
+filters and search. The connection progress (authentication, PAM gateway, session) is shown
+in the tab while it opens.
+
 ### System tray
 
 The application stays available in the menu bar (macOS) or the notification area (Windows,
@@ -93,7 +118,9 @@ closed, the others stay open. A local entry can be tied to a tenant in its edit 
 | `⌘/Ctrl + F` | Search for a machine |
 | `F5` | Refresh the list |
 | `⌘/Ctrl + N` | New local entry |
-| `⌘/Ctrl + Shift + W` | Close the current SSH tab |
+| `⌘/Ctrl + Shift + W` | Close the current tab |
+| `⌘/Ctrl + \` | Split right with the current tab |
+| `⌘⌥/Ctrl+Alt + arrows` | Move between tiles |
 | `Ctrl + Alt + Enter` | Full screen (detached RDP session) |
 
 Tabs can be reordered by drag and drop.
@@ -168,9 +195,10 @@ roles and the DBA role.
 
 ## MFA caching
 
-The **MFA caching** button shows or copies the platform's temporary password and exports the
-temporary SSH key, so that other tools (SSH client, database client…) can be used without
-authenticating again.
+Right-click a machine → **PAM connection string**: besides the connection strings, it shows
+or copies the platform's temporary secret for that protocol (RDP password, database token)
+or exports the temporary SSH key, so that other tools (RDP, SSH or database clients) can be
+used without authenticating again. Secrets are fetched only when you ask for them.
 
 ## Useful settings
 

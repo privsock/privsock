@@ -87,6 +87,9 @@ type Settings struct {
 	CloseToTray bool `json:"closeToTray"`
 	// The notice shown when the window is first closed ("still running") is not wanted.
 	TrayNoticeDismissed bool `json:"trayNoticeDismissed"`
+	// Closing (or disconnecting) a connected session tab asks first; "Don't
+	// ask again" in that confirmation turns it off.
+	ConfirmCloseSession bool `json:"confirmCloseSession"`
 	// PAM network of the targets without one, per tenant (key: tenant
 	// subdomain). Local only: the platform is not changed.
 	DefaultNetworks map[string]string `json:"defaultNetworks,omitempty"`
@@ -213,6 +216,7 @@ func DefaultSettings() Settings {
 		Theme:                "dark",
 		GroupBy:              "domain",
 		CloseToTray:          true,
+		ConfirmCloseSession:  true,
 	}
 }
 

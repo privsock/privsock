@@ -37,7 +37,7 @@ type desktop struct {
 	core *App
 
 	mu       sync.Mutex
-	viewers  map[string]*application.WebviewWindow // detached RDP windows by session
+	viewers  map[string]*application.WebviewWindow // detached windows by session
 	quitting bool
 }
 
@@ -229,14 +229,18 @@ func (d *desktop) OpenViewer(info ViewerInfo, onClosed func()) error {
 	if w < 640 || h < 400 {
 		w, h = 1280, 800
 	}
+	page := "/?viewer=" + url.QueryEscape(info.SessionID)
+	if info.Kind != detachRDP {
+		page = "/?detached=" + url.QueryEscape(info.Kind) + "&session=" + url.QueryEscape(info.SessionID)
+	}
 	win := d.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "viewer-" + info.SessionID,
 		Title:            info.Title + " — Privilege Socket",
 		Width:            w,
-		Height:           h + 36, // viewer toolbar
+		Height:           h + 36, // session bar
 		MinWidth:         480,
 		MinHeight:        320,
-		URL:              "/?viewer=" + url.QueryEscape(info.SessionID),
+		URL:              page,
 		BackgroundColour: application.NewRGB(20, 22, 27),
 		EnableFileDrop:   true,
 	})

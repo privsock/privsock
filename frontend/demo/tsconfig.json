@@ -1,0 +1,6 @@
+{
+  "//": "Type check of the demo harness only (not part of the application's tsc): npx tsc --noEmit -p demo",
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true, "moduleResolution": "bundler" },
+  "include": [".", "../src/vite-env.d.ts"]
+}

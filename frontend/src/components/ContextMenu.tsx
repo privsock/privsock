@@ -1,6 +1,6 @@
 import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, MoreHorizontal } from 'lucide-react';
+import { Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useLayer } from './layers';
 
 export interface MenuItem {
@@ -21,6 +21,8 @@ export interface MenuItem {
   hintWarn?: boolean;
   /** Items of a submenu, opened on the right (hover, click, → / Enter). */
   submenu?: MenuItem[];
+  /** One choice among several (radio item): checked or not, shown with a check mark. */
+  checked?: boolean;
 }
 
 interface MenuProps {
@@ -153,7 +155,8 @@ export function Menu({ items, onClose, at, className, keepOpenOn, align, header,
           <button
             key={i}
             type="button"
-            role="menuitem"
+            role={it.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={it.checked}
             tabIndex={-1}
             data-index={i}
             className={`menu-item ${it.danger ? 'danger' : ''} ${it.indent ? 'indent' : ''} ${sub?.index === i ? 'on' : ''}`}
@@ -168,7 +171,7 @@ export function Menu({ items, onClose, at, className, keepOpenOn, align, header,
               it.onClick?.();
             }}
           >
-            <span className="menu-icon">{it.icon}</span>
+            <span className="menu-icon">{it.checked === undefined ? it.icon : it.checked ? <Check size={14} /> : null}</span>
             {it.hint ? (
               <span className="menu-label">
                 {it.label}
@@ -204,7 +207,7 @@ function SubMenu({ parent, items, focus, onClose, onDone }: { parent: HTMLElemen
 }
 
 // Own items only (not those of an open submenu, rendered inside the menu).
-const enabledItems = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]:not([disabled])') ?? []);
+const enabledItems = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]:not([disabled]), :scope > [role="menuitemradio"]:not([disabled])') ?? []);
 
 /** Context menu at the pointer (or under a row, from the keyboard). */
 export default function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {

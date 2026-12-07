@@ -1,0 +1,12 @@
+{
+  "name": "privsock-website-screenshots",
+  "private": true,
+  "type": "module",
+  "description": "Captures the website screenshots from the demo build of the interface (fictional data).",
+  "scripts": {
+    "capture": "./capture.sh"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  }
+}

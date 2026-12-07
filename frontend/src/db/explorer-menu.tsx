@@ -18,6 +18,7 @@ import {
 import { api } from '../api';
 import type { MenuItem } from '../components/ContextMenu';
 import { t } from '../i18n';
+import { deleteShortcut, shortcutLabel } from '../shortcuts';
 import type { AdminRequest } from './AdminDialogs';
 import { Operation, RelationKind, roleKey } from './dbapi';
 import { cliName, Dialect } from './dialect';
@@ -163,7 +164,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
   const refresh: MenuItem = { label: t('common.refresh'), icon: <RefreshCw size={I} />, shortcut: 'F5', onClick: () => refreshNode(n.id) };
   const ddl: MenuItem = { label: t('db.ddl'), icon: <FileCode size={I} />, onClick: () => openDdl(n) };
   const drop = dropRequest(a, n);
-  const dropItem: MenuItem[] = drop ? [{ label: t('common.delete_2'), icon: <Trash2 size={I} />, danger: true, shortcut: '⌦', onClick: drop }] : [];
+  const dropItem: MenuItem[] = drop ? [{ label: t('common.delete_2'), icon: <Trash2 size={I} />, danger: true, shortcut: deleteShortcut(), onClick: drop }] : [];
   const rename = renameRequest(a, n);
   const renameItem: MenuItem[] = rename ? [{ label: t('common.rename'), icon: <Pencil size={I} />, shortcut: 'F2', onClick: rename }] : [];
   switch (n.kind) {
@@ -181,7 +182,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
     case 'database':
       if (my)
         return [
-          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
+          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: shortcutLabel('Mod+Enter'), onClick: () => p.onOpenConsole(n.db) },
           { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
           sep,
           { label: t('db.new_table_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_table', db: n.db, schema: n.db }, n.id) },
@@ -193,7 +194,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
         ];
       if (ora)
         return [
-          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
+          { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: shortcutLabel('Mod+Enter'), onClick: () => p.onOpenConsole(n.db) },
           { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
           sep,
           { label: t('db.new_account'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) },
@@ -201,7 +202,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
           refresh,
         ];
       return [
-        { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: '⌘↵', onClick: () => p.onOpenConsole(n.db) },
+        { label: t('db.new_console'), icon: <SquareTerminal size={I} />, shortcut: shortcutLabel('Mod+Enter'), onClick: () => p.onOpenConsole(n.db) },
         { label: t('db.open_cli_here', { cli: cliName(dialect) }), icon: <Terminal size={I} />, onClick: () => p.onOpenPsql(n.db) },
         sep,
         { label: t('db.new_schema_2'), icon: <Plus size={I} />, onClick: () => admin({ kind: 'create_schema', db: n.db }, schemasId(n.db)) },
@@ -234,7 +235,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
         {
           label: t('db.new_console'),
           icon: <SquareTerminal size={I} />,
-          shortcut: '⌘↵',
+          shortcut: shortcutLabel('Mod+Enter'),
           onClick: () => p.onOpenConsole(n.db, ora ? `ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent(n.schema)};\n\n` : `SET search_path TO ${quoteIdent(n.schema)};\n\n`),
         },
         sep,
@@ -274,10 +275,10 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
         {
           label: hasData(k) ? t('db.new_console_with_select') : t('db.new_console'),
           icon: <SquareTerminal size={I} />,
-          shortcut: '⌘↵',
+          shortcut: shortcutLabel('Mod+Enter'),
           onClick: () => p.onOpenConsole(n.db, k === 'sequence' ? sequenceSql(n.schema, n.data.name, qn) : selectSql(n.schema, n.data.name)),
         },
-        { label: t('db.copy_qualified_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(qn) },
+        { label: t('db.copy_qualified_name'), icon: <Copy size={I} />, shortcut: shortcutLabel('Mod+C'), onClick: () => api.copy(qn) },
         ddl,
         sep,
       );
@@ -329,7 +330,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
     case 'column': {
       const editable = isTableKind(n.relKind);
       const items: MenuItem[] = [
-        { label: t('db.copy_name'), icon: <Copy size={I} />, shortcut: '⌘C', onClick: () => api.copy(quoteIdent(n.data.name)) },
+        { label: t('db.copy_name'), icon: <Copy size={I} />, shortcut: shortcutLabel('Mod+C'), onClick: () => api.copy(quoteIdent(n.data.name)) },
         { label: t('db.table_properties'), icon: <TableProperties size={I} />, onClick: () => p.onOpenProperties(n.db, n.schema, n.table) },
       ];
       if (editable)

@@ -20,16 +20,29 @@ interface PromptOptions {
   confirmLabel?: string;
 }
 
-interface Ask {
+interface CheckboxConfirmOptions extends ConfirmOptions {
+  /** Label of a checkbox under the message (e.g. "Don't ask again"). */
+  checkbox: string;
+}
+
+/** Answer of a confirmation with a checkbox: confirmed, and the checkbox state. */
+export interface CheckboxAnswer {
+  ok: boolean;
+  checked: boolean;
+}
+
+export interface Ask {
   confirm: (o: ConfirmOptions) => Promise<boolean>;
+  /** A confirmation with a checkbox under the message. */
+  confirmWithCheckbox: (o: CheckboxConfirmOptions) => Promise<CheckboxAnswer>;
   prompt: (o: PromptOptions) => Promise<string | null>;
 }
 
 type Pending =
-  | { id: number; kind: 'confirm'; o: ConfirmOptions; resolve: (v: boolean) => void }
+  | { id: number; kind: 'confirm'; o: ConfirmOptions & { checkbox?: string }; resolve: (v: CheckboxAnswer) => void }
   | { id: number; kind: 'prompt'; o: PromptOptions; resolve: (v: string | null) => void };
 
-const AskContext = createContext<Ask>({ confirm: async () => false, prompt: async () => null });
+const AskContext = createContext<Ask>({ confirm: async () => false, confirmWithCheckbox: async () => ({ ok: false, checked: false }), prompt: async () => null });
 
 export const useAsk = () => useContext(AskContext);
 
@@ -39,20 +52,21 @@ export function AskProvider({ children }: { children: ReactNode }) {
   // Questions asked while another one is shown wait their turn (each promise
   // is resolved, in order).
   const [queue, setQueue] = useState<Pending[]>([]);
-  const confirm = useCallback(
-    (o: ConfirmOptions) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'confirm', o, resolve }])),
+  const confirmWithCheckbox = useCallback(
+    (o: ConfirmOptions & { checkbox?: string }) => new Promise<CheckboxAnswer>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'confirm', o, resolve }])),
     [],
   );
+  const confirm = useCallback((o: ConfirmOptions) => confirmWithCheckbox(o).then((a) => a.ok), [confirmWithCheckbox]);
   const prompt = useCallback(
     (o: PromptOptions) => new Promise<string | null>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'prompt', o, resolve }])),
     [],
   );
-  const api = useRef<Ask>({ confirm, prompt }).current;
+  const api = useRef<Ask>({ confirm, confirmWithCheckbox, prompt }).current;
   const pending = queue[0] ?? null;
 
-  const close = (value: boolean | string | null) => {
+  const close = (value: boolean | string | null, checked = false) => {
     if (!pending) return;
-    if (pending.kind === 'confirm') pending.resolve(value === true);
+    if (pending.kind === 'confirm') pending.resolve({ ok: value === true, checked: value === true && checked });
     else pending.resolve(typeof value === 'string' ? value : null);
     setQueue((q) => q.filter((x) => x.id !== pending.id));
   };
@@ -60,27 +74,37 @@ export function AskProvider({ children }: { children: ReactNode }) {
   return (
     <AskContext.Provider value={api}>
       {children}
-      {pending?.kind === 'confirm' && (
-        <Modal
-          key={pending.id}
-          size="sm"
-          title={pending.o.title}
-          onClose={() => close(false)}
-          closeOnBackdrop
-          footer={
-            <>
-              <button className="btn" onClick={() => close(false)}>{t('common.cancel')}</button>
-              <button className={`btn ${pending.o.danger ? 'danger' : 'primary'}`} autoFocus onClick={() => close(true)}>
-                {pending.o.confirmLabel || t('ask.confirm')}
-              </button>
-            </>
-          }
-        >
-          <div className="ask-message">{pending.o.message}</div>
-        </Modal>
-      )}
+      {pending?.kind === 'confirm' && <ConfirmBody key={pending.id} o={pending.o} onClose={close} />}
       {pending?.kind === 'prompt' && <PromptBody key={pending.id} o={pending.o} onClose={close} />}
     </AskContext.Provider>
+  );
+}
+
+function ConfirmBody({ o, onClose }: { o: ConfirmOptions & { checkbox?: string }; onClose: (v: boolean, checked?: boolean) => void }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <Modal
+      size="sm"
+      title={o.title}
+      onClose={() => onClose(false)}
+      closeOnBackdrop
+      footer={
+        <>
+          <button className="btn" onClick={() => onClose(false)}>{t('common.cancel')}</button>
+          <button className={`btn ${o.danger ? 'danger' : 'primary'}`} autoFocus onClick={() => onClose(true, checked)}>
+            {o.confirmLabel || t('ask.confirm')}
+          </button>
+        </>
+      }
+    >
+      <div className="ask-message">{o.message}</div>
+      {o.checkbox && (
+        <label className="check ask-check">
+          <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+          <span>{o.checkbox}</span>
+        </label>
+      )}
+    </Modal>
   );
 }
 

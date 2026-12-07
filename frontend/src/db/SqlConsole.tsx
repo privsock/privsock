@@ -7,9 +7,11 @@ import { IconButton } from '../components/IconButton';
 import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 import { dbapi, QueryResult } from './dbapi';
 import type { EditorCommands } from './console-editor';
 import type { Completion } from './dbapi';
+import { ConsoleState, handedOff, TxStatus } from './tab-state';
 
 // CodeMirror is loaded on demand (own chunk).
 type CM = typeof import('./console-editor');
@@ -30,11 +32,14 @@ export interface SqlConsoleProps {
   onDbChange: (db: string) => void;
   /** Text put in the editor when the console opens (e.g. a generated SELECT). */
   initialSql?: string;
+  /** Transaction mode and state of the console's connection (a console coming from another window). */
+  initialAutoCommit?: boolean;
+  initialTx?: TxStatus;
+  /** Registers what a snapshot of the tab needs (null when the console goes away). */
+  stateRef?: (get: (() => ConsoleState) | null) => void;
   active: boolean;
 }
 
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
-const SHIFT = MOD === '⌘' ? '⇧' : 'Shift+';
 
 let outputId = 1;
 
@@ -49,7 +54,7 @@ const firstLine = (s: string) => {
   return l.length > 160 ? l.slice(0, 160) + '…' : l;
 };
 
-export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange, initialSql, active }: SqlConsoleProps) {
+export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange, initialSql, initialAutoCommit, initialTx, stateRef, active }: SqlConsoleProps) {
   const toast = useToast();
   const ask = useAsk();
   const drag = useDragResize();
@@ -64,11 +69,25 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   const [tab, setTab] = useState('output');
   const [output, setOutput] = useState<OutputEntry[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [autoCommit, setAuto] = useState(true);
-  const [txStatus, setTx] = useState<QueryResult['txStatus']>('');
+  const [autoCommit, setAuto] = useState(initialAutoCommit ?? true);
+  const [txStatus, setTx] = useState<QueryResult['txStatus']>(initialTx ?? '');
   const [analyze, setAnalyze] = useState(false);
   const [txBusy, setTxBusy] = useState(false);
   const runningRef = useRef(false);
+  const txRef = useRef({ autoCommit, txStatus });
+  txRef.current = { autoCommit, txStatus };
+  const stateRefRef = useRef(stateRef);
+  stateRefRef.current = stateRef;
+  useEffect(() => {
+    const register = stateRefRef.current;
+    register?.(() => ({
+      sql: view.current ? view.current.state.doc.toString() : initialSql || '',
+      autoCommit: txRef.current.autoCommit,
+      txStatus: txRef.current.txStatus,
+      running: runningRef.current,
+    }));
+    return () => register?.(null);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const log = useCallback((entries: Omit<OutputEntry, 'id' | 'time'>[]) => {
     const time = new Date();
@@ -106,9 +125,11 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The console's connection closes with it, unless the console moved to
+  // another window (detached tab, or back to the main window).
   useEffect(
     () => () => {
-      dbapi.closeConsole(tabId, consoleId).catch(() => {});
+      if (!handedOff.has(consoleId)) dbapi.closeConsole(tabId, consoleId).catch(() => {});
     },
     [tabId, consoleId],
   );
@@ -333,7 +354,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     <div className="dbc" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
         <div className="btn-group dbc-run">
-          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + MOD + '↵)'}>
+          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + shortcutLabel('Mod+Enter') + ')'}>
             <Play size={14} />
             {t('db.execute')}
           </button>
@@ -341,7 +362,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
             small
             icon={<PlayCircle size={14} />}
             label={t('db.execute_entire_script')}
-            shortcut={SHIFT + MOD + '↵'}
+            shortcut={shortcutLabel('Shift+Mod+Enter')}
             onClick={runAll}
             disabled={running}
           />
@@ -349,7 +370,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
             small
             icon={<ListTree size={14} />}
             label={t('db.execution_plan_current_statement')}
-            shortcut={'Alt+' + SHIFT + 'E'}
+            shortcut={shortcutLabel('Alt+Shift+E')}
             onClick={explain}
             disabled={running}
           />
@@ -432,7 +453,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
             onGotoError={gotoError}
             onClearOutput={() => setOutput([])}
             onOpenSql={insertSql}
-            emptyHint={t('db.executes_current_statement_entire', { run: `${MOD}↵`, all: `${SHIFT}${MOD}↵` })}
+            emptyHint={t('db.executes_current_statement_entire', { run: shortcutLabel('Mod+Enter'), all: shortcutLabel('Shift+Mod+Enter') })}
           />
         </div>
       </div>

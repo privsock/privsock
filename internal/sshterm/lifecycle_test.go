@@ -16,7 +16,7 @@ type countingEvents struct {
 	closed sync.Map // id → *atomic.Int64
 }
 
-func (c *countingEvents) Data(string, []byte) {}
+func (c *countingEvents) Data(string, []byte, int64) {}
 func (c *countingEvents) Closed(id, _ string) {
 	v, _ := c.closed.LoadOrStore(id, new(atomic.Int64))
 	v.(*atomic.Int64).Add(1)

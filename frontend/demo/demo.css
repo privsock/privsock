@@ -1,0 +1,46 @@
+/* Window chrome of the captures: the macOS window buttons over the header
+   (hidden-inset title bar of the real application, internal/app/desktop.go). */
+.demo-traffic-lights {
+  position: fixed;
+  top: 14px;
+  left: 16px;
+  display: flex;
+  gap: 8px;
+  z-index: 100000;
+  pointer-events: none;
+}
+.demo-traffic-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18);
+}
+.demo-traffic-lights i:nth-child(2) { background: #febc2e; }
+.demo-traffic-lights i:nth-child(3) { background: #28c840; }
+
+/* No blinking caret or text cursor caught mid-blink in a capture. */
+html[data-demo-capture] * { caret-color: transparent !important; }
+
+/* Standard macOS title bar of a detached session window (scene "detached"). */
+html[data-demo-scene='detached'] #root {
+  height: calc(100% - 28px);
+  margin-top: 28px;
+}
+.demo-title-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 13px -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--text-dim);
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  z-index: 100000;
+}
+.demo-title-bar .demo-traffic-lights {
+  top: 8px;
+  left: 9px;
+}

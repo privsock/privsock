@@ -77,7 +77,10 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const dirty = changeCount(pending) > 0;
   const onDirtyRef = useRef(onDirty);
   onDirtyRef.current = onDirty;
-  useEffect(() => onDirtyRef.current?.(dirty), [dirty]);
+  // Block body: the callback's result must not become the effect's cleanup.
+  useEffect(() => {
+    onDirtyRef.current?.(dirty);
+  }, [dirty]);
 
   // ------------------------------------------------------------ loading
   useEffect(() => {
