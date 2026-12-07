@@ -9,6 +9,8 @@ export default defineConfig({
     // jsdom: the modules under test use document / navigator.
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
+    // Clears the Wails runtime's polling interval after each file (see the file).
+    setupFiles: ['src/test-setup.ts'],
     restoreMocks: true,
   },
 })

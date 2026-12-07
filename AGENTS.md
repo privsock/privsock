@@ -861,6 +861,10 @@ Functional tests, run by the CI `test` job on every push:
   symbolic links) are skipped on Windows.
 - Frontend tests run on Node 20 (the CI image's): keep vitest 3 / jsdom 26 unless the CI
   image moves to a newer Node.
+- `frontend/src/test-setup.ts` (vitest `setupFiles`) clears, after each test file, the
+  intervals created through `window`: the Wails runtime polls every 50 ms once imported, and
+  a file ending sooner made the next tick throw "window is not defined" after jsdom's
+  teardown — an unhandled error that fails the CI run although every test passed.
 
 ## Languages
 
