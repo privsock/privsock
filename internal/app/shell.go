@@ -1,4 +1,4 @@
-package main
+package app
 
 // shell is the desktop side of the application: events to the interface,
 // native dialogs, browser, clipboard, windows and the system tray. desktop.go

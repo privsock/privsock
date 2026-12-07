@@ -1,5 +1,5 @@
 // Typed facade over the database bindings (db_app.go, internal/pg/types.go).
-import * as Go from '../../bindings/privsock/app';
+import * as Go from '../../bindings/privsock/internal/app/app';
 
 const cast = <T,>(p: Promise<unknown>) => p as Promise<T>;
 

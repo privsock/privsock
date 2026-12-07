@@ -33,7 +33,7 @@ This file describes how the project works internally, for developers and coding 
 - **Checks** before handing over:
   ```bash
   (cd frontend && npx tsc --noEmit)
-  go vet ./internal/... && go test ./internal/...
+  go vet ./internal/... . && go test ./internal/...
   GOOS=windows CGO_ENABLED=0 go vet ./internal/...
   python3 scripts/i18n.py check
   scripts/build.sh                      # full build (embedded RDP)
@@ -120,7 +120,7 @@ status colours only for status, one `:focus-visible` ring.
   the session (Remote desktop / Shell / SFTP session / Database): passed steps checked, the
   current one pulsing with a line moving towards the next, a failed one red with the message
   and Retry (database: also "Service name…"); the tree rows keep a small spinner. Driven by
-  the backend's `connect:stage` event (`stages.go`, one `ConnectStage` `{tabId?,
+  the backend's `connect:stage` event (`internal/app/stages.go`, one `ConnectStage` `{tabId?,
   connectionId?, stage, error?}`; `stage` = `credentials`, `gateway`, `session`, `done`):
   stages only move forward (a skipped stage is implied by the next one, a late event is
   ignored), a failure is reported at the stage reached and ends the attempt; the interface
@@ -151,7 +151,7 @@ status colours only for status, one `:focus-visible` ring.
     tracker), Oracle after the TLS handshake of `proxyDialer` (TCP without TLS); MySQL has no
     hook (the driver does TLS and login together): gateway then done.
 - **macOS header**: the window uses a hidden-inset title bar with a compact toolbar
-  (`macTitleBar` in `desktop.go`: 40 pt, the header's height, so the traffic lights are
+  (`macTitleBar` in `internal/app/desktop.go`: 40 pt, the header's height, so the traffic lights are
   centred on the brand; the automatic style is 52 pt or more and put them lower); the header
   reserves 88 px on the left (the buttons end at 72 px). Windows / Linux unchanged.
 
@@ -167,14 +167,18 @@ pure reorder model `viewModel.ts`, `useViews` (optimistic saves sent in order),
 `ViewSelector`, `ViewList`; drag and drop, Alt+↑/↓ moves a connection, Alt+Shift+↑/↓ its
 section; "Add to view ▸" in `connectionMenu`; missing connections greyed as unavailable,
 except while the inventory is loading or failed). Saved in `Data.Views`, the current one in
-`Settings.CurrentView` (`views_app.go`: `ListViews`, `SaveView` validates, limits and
+`Settings.CurrentView` (`internal/app/views.go`: `ListViews`, `SaveView` validates, limits and
 generates the view / section IDs, `DeleteView`, `SetCurrentView`); `DeleteEntry` removes the
 entry from the views.
 
 ## Architecture
 
 ```
-main.go / app.go            Wails binding: API exposed to the interface
+main.go                     Entry point: embeds frontend/dist and the icons, calls app.Run
+internal/app                The application: Wails service App (bindings exposed to the
+                            interface: app.go, db.go, files.go, views.go, network.go,
+                            access.go…), desktop.go (windows, tray, dialogs: shell),
+                            stages.go, diagnostics.go, version.go, and their tests
 internal/pam/identity       MFA dialog (Start/AdvanceAuthentication) driven by the UI
 internal/pam/client         SDK services: portal assets, SSO (password, SSH key,
                             RDP file) – token refresh handled by the SDK
@@ -261,7 +265,7 @@ mentions MySQL or MariaDB, and local entries of type MySQL) open in the same dat
 PostgreSQL.
 
 - **One API, two engines**: `internal/mysql` has the methods of `internal/pg`, on the types
-  of `internal/sqldb` (`internal/pg/types.go` only aliases them). `db_app.go` keeps the engine
+  of `internal/sqldb` (`internal/pg/types.go` only aliases them). `internal/app/db.go` keeps the engine
   of each tab (`dbEngine`, chosen at `DBOpen` from the target's protocol); the bindings are
   shared. `ServerInfo.Dialect` (`postgres`, `mysql`) tells the interface, which reads it
   from `DialectContext` (`frontend/src/db/dialect.ts`): quoting (backticks), server name
@@ -442,7 +446,7 @@ access" instead of Open (Open stays in the "⋯" menu) and an approval badge.
   into `request_details` as UTC date + time with `timezone` GMT.
 - Code: `internal/pam/access.go` (answers read defensively: keys matched ignoring case and
   `_` / `-`, several date formats, statuses normalized to pending / approved / rejected /
-  expired / canceled / failed / unknown), bindings `access_app.go` (`ListAccessRequests`
+  expired / canceled / failed / unknown), bindings `internal/app/access.go` (`ListAccessRequests`
   returns the requests plus per-source errors; each service is queried only on tenants with
   machines of its kind; requests matched to connections), UI `frontend/src/access/`. "My
   access requests" (account menu) refreshes every 30 s while open; an approval shows a toast
@@ -457,7 +461,7 @@ access" instead of Open (Open stays in the "⋯" menu) and an approval badge.
 
 ### Desktop: windows and system tray
 
-`desktop.go` creates the Wails application and implements `shell` (`shell.go`): events to the
+`internal/app/desktop.go` creates the Wails application and implements `shell` (`shell.go`): events to the
 interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only talks to
 `shell` (nil in the tests, replaced by `fakeShell`).
 
@@ -483,7 +487,7 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
   `showFatalError`) then exit status 1. Settings mutations apply to a copy and are kept in
   memory only once saved (`store.update`).
 - **Files dropped from the system**: Wails reports drops on elements marked
-  `data-file-drop-target`; `desktop.go` forwards them to the window that received them
+  `data-file-drop-target`; `internal/app/desktop.go` forwards them to the window that received them
   (`files:dropped`: paths, `data-drop` zone, point), `frontend/src/filedrop.ts` calls the
   zone's handler with the element under the point (an SFTP folder row).
 
@@ -554,7 +558,11 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   The "Resolution" button of the session bar sends the view's size again
   (`RdpViewHandle.refreshSize`, even if unchanged); it needs the display control channel
   (dynamic resolution): the caps message carries `display`, and a refused resize sends an
-  info message. After the closed state the server closes the viewer streams; viewer
+  info message. Windows logon notifications (Logon Errors Info) reach the UI as info
+  messages, except `LOGON_MSG_SESSION_CONTINUE` ("the logon process is continuing", sent
+  with `LOGON_FAILED_OTHER` for the first logon attempt through the PAM gateway, before its
+  connector opens the session): written to `rdp-trace.log` only. After the closed state the
+  server closes the viewer streams; viewer
   messages are limited to 4 MB and the stream token is compared in constant time.
 - Session bar (`RdpToolbar` on the shared `SessionBar`, tab and detached window):
   Ctrl+Alt+Del, Detach / Reattach and Disconnect as icon buttons; the session options
@@ -719,6 +727,13 @@ scripts/build.sh                  # uses it through scripts/pkg-config-static
 - `scripts/build-freerdp.sh` targets macOS 12 by default (`MACOSX_DEPLOYMENT_TARGET`).
   OpenSSL comes from Homebrew, so the binary's minimum macOS version is the build machine's.
   To target older versions, build OpenSSL with the same target.
+- FreeRDP is configured with `-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF`: by default it
+  enables LTO when the compiler supports it, which leaves GCC LTO sections (Linux, mingw) or
+  LLVM bitcode (macOS) in the static archives, and recent Go releases refuse such archives in
+  `pkg-config --libs` ("disallowed LTO section …"; a linker plugin could run). Without LTO
+  nothing is dropped at link time any more: FreeRDP's macOS keyboard detection needs the
+  Carbon framework (added by `scripts/pkg-config-static`). After changing these flags, rebuild
+  with `go build -a` / `go test -a` once: the Go build cache keeps the previous link flags.
 - FreeRDP is configured with `-DUSE_VERSION_FROM_GIT_TAG=OFF`: its sources are downloaded
   inside this repository, and on a tagged commit FreeRDP would otherwise take our tag
   (`v1.1.3`…) as its own version (`freerdp1.pc` instead of `freerdp3.pc`).
@@ -754,7 +769,7 @@ bundle), then the standard locations and the `PATH`. Recognized: `sdl-freerdp3`,
 ## Building
 
 The version shown by the application (status bar, login page, "About") is the commit's:
-`git describe --tags --always --dirty`, injected by `scripts/build.sh` and the CI. On a
+`git describe --tags --always --dirty`, injected by `scripts/build.sh` and the CI (`-ldflags -X privsock/internal/app.Version=…`). On a
 tagged commit it is `v1.0.5`, two commits later `v1.0.5-2-g1bd5186`, and it ends with
 `-dirty` when uncommitted changes remain. The macOS bundle metadata (`Info.plist`) and the
 Windows executable metadata receive the numeric part of the latest tag (`1.0.5`, `0.0.0`
@@ -771,7 +786,7 @@ scripts/build.sh                               # build with the commit's version
 scripts/build.sh -platform windows/amd64       # Windows from Linux (mingw-w64, embedded RDP)
 CGO_ENABLED=0 GOOS=windows go build -tags production -ldflags -H=windowsgui -o build/bin/privsock.exe .  # quick Windows build without embedded RDP
 CGO_ENABLED=0 wails3 generate bindings -ts -i -names   # after changing the Go API
-go test ./internal/... .                       # Go tests (see "Tests")
+go test ./internal/...                         # Go tests (see "Tests")
 (cd frontend && npm test)                      # frontend tests (vitest)
 go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-server
 ```
@@ -839,7 +854,7 @@ Functional tests, run by the CI `test` job on every push:
 | Area | Where | What |
 |---|---|---|
 | Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source) |
-| Bindings | `*_test.go` at the root (package `main`) | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
+| Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
 | Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents, concurrency |
 | Launch | `internal/launch` | FreeRDP arguments for every option, hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
 | PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
@@ -847,16 +862,16 @@ Functional tests, run by the CI `test` job on every push:
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
 | Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops; connection stages of both engines |
 | PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
-| Oracle | `internal/oracle`, `oracle_app_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
-| MySQL | `internal/mysql`, `mysql_app_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server; statement splitting, quoting, error positions; the whole chain through the bindings |
-| Features | `views_app_test.go`, `network_app_test.go`, `access_app_test.go`, `internal/store/{views,networks}_test.go`, `internal/pam/{networks,access}_test.go`, `frontend/src/app/views/*.test.*`, `frontend/src/access/*.test.tsx`, `NetworkDialog.test.tsx` | custom views (validation, IDs, persistence, entry deletion, reorder model, drag and drop, submenus), networks (precedence portal / override / default in the SSH, DB and RDP strings, pagination of the list, free text when refused), access requests (vault and ZSP parsing, statuses, dates, errors, merge across tenants, matching, dialog defaults, polling) |
+| Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
+| MySQL | `internal/mysql`, `internal/app/mysql_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server; statement splitting, quoting, error positions; the whole chain through the bindings |
+| Features | `internal/app/{views,network,access}_test.go`, `internal/store/{views,networks}_test.go`, `internal/pam/{networks,access}_test.go`, `frontend/src/app/views/*.test.*`, `frontend/src/access/*.test.tsx`, `NetworkDialog.test.tsx` | custom views (validation, IDs, persistence, entry deletion, reorder model, drag and drop, submenus), networks (precedence portal / override / default in the SSH, DB and RDP strings, pagination of the list, free text when refused), access requests (vault and ZSP parsing, statuses, dates, errors, merge across tenants, matching, dialog defaults, polling) |
 | i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
 
 - The PostgreSQL tests start an embedded server (`fergusstrange/embedded-postgres`, binaries
   downloaded once into `~/.embedded-postgres-go`). PostgreSQL refuses to run as root, so the
   CI runs the Go tests as an unprivileged user, with `PG_TESTS_REQUIRED=1` turning a server
   that cannot start into a failure instead of a skip. `PG_TESTS_SKIP=1` skips them locally.
-- On Linux the root package needs the GTK / WebKit headers: `go test -tags gtk3 .`.
+- On Linux `internal/app` and the main package need the GTK / WebKit headers: `go test -tags gtk3 ./internal/...` (the main package also needs `frontend/dist`, built by `npx vite build`).
 - OpenSSH-based tests are skipped when `ssh` is missing; POSIX-only tests (permissions,
   symbolic links) are skipped on Windows.
 - Frontend tests run on Node 20 (the CI image's): keep vitest 3 / jsdom 26 unless the CI

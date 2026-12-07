@@ -7,7 +7,7 @@ import { columnWidth, download, prettyJson, sqlLiteral, toCSV, toInsert, toJSON,
 import { isolateKeys } from './grid-keys';
 
 const saveTextFile = vi.hoisted(() => vi.fn());
-vi.mock('../../bindings/privsock/app', () => ({ SaveTextFile: saveTextFile }));
+vi.mock('../../bindings/privsock/internal/app/app', () => ({ SaveTextFile: saveTextFile }));
 
 const col = (name: string, type = 'text', numeric = false): ResultColumn => ({ name, type, numeric });
 

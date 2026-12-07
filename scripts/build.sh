@@ -41,7 +41,7 @@ CGO_ENABLED=0 GOOS=$GOOS "$WAILS3" generate bindings -ts -i -names -silent
 
 # 2. Platform specifics.
 TAGS_DEFAULT="freerdp"
-LDFLAGS="-s -w -X main.Version=$VERSION"
+LDFLAGS="-s -w -X privsock/internal/app.Version=$VERSION"
 EXT=""
 case "$GOOS" in
   linux) TAGS_DEFAULT="freerdp gtk3" ;;

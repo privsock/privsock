@@ -558,6 +558,14 @@ static int srdp_logon_error_info(freerdp* instance, UINT32 data, UINT32 type)
 	char msg[512];
 	(void)_snprintf(msg, sizeof(msg), "%s [%s]", freerdp_get_logon_error_info_data(data),
 	                freerdp_get_logon_error_info_type(type));
+	/* "The logon process is continuing": Windows reports the first logon
+	 * attempt (the PAM gateway's, before its connector opens the session)
+	 * and goes on. Nothing for the user to do: diagnostic trace only. */
+	if (type == LOGON_MSG_SESSION_CONTINUE)
+	{
+		srdp_trace("logon info %s", msg);
+		return 1;
+	}
 	goEvent(handle_of(instance->context), SRDP_EVENT_MESSAGE, msg);
 	return 1;
 }

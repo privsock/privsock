@@ -74,11 +74,11 @@ test:
     - (cd frontend && npm ci --no-audit --no-fund && npx tsc --noEmit && npm test)
     # License texts of the bundled components, regenerated when a dependency changes.
     - python3 scripts/notices.py --check
-    # The Go code embeds frontend/dist: build it before vet / tests.
+    # The main package embeds frontend/dist: build it before vet / tests.
     - (cd frontend && npx vite build --logLevel warn)
-    - go vet ./internal/...
-    - GOOS=windows CGO_ENABLED=0 go vet ./internal/... # Windows code, without waiting for a release
-    - go vet -tags gtk3 .
+    # gtk3: internal/app uses the Wails toolkit (GTK 4 / WebKitGTK 6 otherwise).
+    - go vet -tags gtk3 . ./internal/...
+    - GOOS=windows CGO_ENABLED=0 go vet . ./internal/... # Windows code, without waiting for a release
     # PostgreSQL (embedded server of the database tests) refuses to run as
     # root: the tests run as an unprivileged user, and fail instead of
     # skipping when the server cannot start.

@@ -37,7 +37,7 @@ case " $* " in
     elif [ "$(uname -s)" = Darwin ]; then
       # OpenH264 is C++: macOS ships libc++, not libstdc++.
       out=$(printf ' %s ' "$out" | sed 's# -lstdc++ # -lc++ #g')
-      out="$out -lz -framework CoreFoundation -framework CoreServices -framework Security -framework Foundation -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework CoreMedia -framework IOKit"
+      out="$out -lz -framework CoreFoundation -framework CoreServices -framework Security -framework Foundation -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework CoreMedia -framework IOKit -framework Carbon"
     fi
     # pkg-config --static repeats the same libraries hundreds of times: on
     # Linux the link command then exceeds the limit of what gcc passes to the

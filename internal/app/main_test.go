@@ -1,4 +1,4 @@
-package main
+package app
 
 // Functional tests of the Wails bindings: the App methods are driven the way
 // the React UI calls them, with an isolated configuration folder (HOME and

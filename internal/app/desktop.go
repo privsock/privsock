@@ -1,7 +1,6 @@
-package main
+package app
 
 import (
-	_ "embed"
 	"io/fs"
 	"net/url"
 	"runtime"
@@ -14,16 +13,17 @@ import (
 	"privsock/internal/store"
 )
 
-// Icons of the system tray: a template image on macOS (drawn by the system in
-// the menu bar's colour), the application icon elsewhere.
-var (
-	//go:embed build/tray-template.png
-	trayTemplateIcon []byte
-	//go:embed build/tray.png
-	trayIcon []byte
-	//go:embed build/appicon.png
-	appIcon []byte
-)
+// Resources are the files embedded in the executable by the main package
+// (go:embed cannot reach the repository root from this package).
+type Resources struct {
+	Frontend         fs.FS  // the built interface, frontend/dist at its root
+	AppIcon          []byte // application icon (build/appicon.png)
+	TrayIcon         []byte // system tray icon (build/tray.png)
+	TrayTemplateIcon []byte // macOS menu bar template image (build/tray-template.png), drawn in the bar's colour
+}
+
+// resources is set by Run before the windows are created.
+var resources Resources
 
 const mainWindowName = "main"
 
@@ -43,17 +43,13 @@ type desktop struct {
 
 // runDesktop creates the windows and runs the application until it quits.
 func runDesktop(core *App, about string) error {
-	dist, err := fs.Sub(assets, "frontend/dist")
-	if err != nil {
-		return err
-	}
 	d := &desktop{core: core, viewers: map[string]*application.WebviewWindow{}}
 	d.app = application.New(application.Options{
 		Name:        "Privilege Socket",
 		Description: about,
-		Icon:        appIcon,
+		Icon:        resources.AppIcon,
 		Services:    []application.Service{application.NewService(core)},
-		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(dist)},
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(resources.Frontend)},
 		Mac: application.MacOptions{
 			// The application keeps running in the system tray.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -111,9 +107,9 @@ func runDesktop(core *App, about string) error {
 
 	d.tray = d.app.SystemTray.New()
 	if runtime.GOOS == "darwin" {
-		d.tray.SetTemplateIcon(trayTemplateIcon)
+		d.tray.SetTemplateIcon(resources.TrayTemplateIcon)
 	} else {
-		d.tray.SetIcon(trayIcon)
+		d.tray.SetIcon(resources.TrayIcon)
 	}
 	d.tray.SetTooltip("Privilege Socket")
 	d.SetTray(TrayState{})
@@ -126,10 +122,10 @@ func runDesktop(core *App, about string) error {
 // cannot start (from Finder or Explorer, a message on the standard error
 // would go unseen), then returns once it is dismissed.
 func showFatalError(title, message string) {
-	app := application.New(application.Options{Name: "Privilege Socket", Icon: appIcon})
+	app := application.New(application.Options{Name: "Privilege Socket", Icon: resources.AppIcon})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			dlg := app.Dialog.Error().SetTitle(title).SetMessage(message).SetIcon(appIcon)
+			dlg := app.Dialog.Error().SetTitle(title).SetMessage(message).SetIcon(resources.AppIcon)
 			dlg.AddButton(i18n.T("tray.notice_ok")).SetAsDefault().SetAsCancel().OnClick(app.Quit)
 			dlg.Show()
 			if runtime.GOOS == "windows" {
@@ -153,7 +149,7 @@ func (d *desktop) backgroundNotice() {
 		_ = d.core.store.UpdateSettings(fn)
 		d.core.emit("settings:changed")
 	}
-	q := d.app.Dialog.Question().SetTitle(i18n.T("tray.notice_title")).SetMessage(msg).SetIcon(appIcon)
+	q := d.app.Dialog.Question().SetTitle(i18n.T("tray.notice_title")).SetMessage(msg).SetIcon(resources.AppIcon)
 	q.AddButton(i18n.T("tray.notice_ok")).SetAsDefault().SetAsCancel()
 	q.AddButton(i18n.T("tray.notice_dont_show")).OnClick(func() {
 		update(func(s *store.Settings) { s.TrayNoticeDismissed = true })

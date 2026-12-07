@@ -1,7 +1,7 @@
 // Typed facade over the Wails bindings generated from app.go.
 import { Clipboard, Events } from '@wailsio/runtime';
-import * as Go from '../bindings/privsock/app';
-import type * as M from '../bindings/privsock/models';
+import * as Go from '../bindings/privsock/internal/app/app';
+import type * as M from '../bindings/privsock/internal/app/models';
 import type * as Files from '../bindings/privsock/internal/files/models';
 import type * as Launch from '../bindings/privsock/internal/launch/models';
 import type * as Pam from '../bindings/privsock/internal/pam/models';
