@@ -1,0 +1,52 @@
+# Presentation and download site (website/) on GitHub Pages, for the GitHub
+# mirror of the project (https://github.com/privsock/privsock, pushed by
+# GitLab's push mirroring; the reference site is on GitLab Pages).
+#
+# Deployed when the default branch receives the mirror's push and when a
+# release is published (the release:github job of .gitlab-ci.yml, with a
+# personal token: such events start workflows). website/build.sh points the
+# links to GitHub, reads the latest GitHub release for the download buttons,
+# and keeps the GitLab site as canonical URL (no duplicate content).
+#
+# Repository setting: Settings → Pages → Source = "GitHub Actions".
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/pages.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: sh website/build.sh public
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

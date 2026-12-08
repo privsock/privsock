@@ -9,11 +9,22 @@ import { Direction, Layout, neighbours, Side, tileOfTab } from './layout';
 
 const sep: MenuItem = { separator: true, label: '' };
 
-/** Whether a tab can be shown in a window of its own (SFTP tabs cannot). */
+/**
+ * Whether a tab can be shown in a window of its own. SFTP tabs cannot; nor
+ * PSM tabs: moving their gateway frame to another window reloads it, and its
+ * one-time request is spent.
+ */
 export function canDetach(tab: SessionTab): boolean {
-  if (tab.kind === 'sftp' || tab.detached) return false;
+  if (tab.kind === 'sftp' || tab.kind === 'psm' || tab.detached) return false;
   if (tab.kind === 'rdp' && !tab.url) return false;
   return tab.status === 'connected';
+}
+
+/** Why a kind of tab cannot be detached (tooltip, notice), or undefined. */
+export function detachUnavailable(tab: SessionTab): string | undefined {
+  if (tab.kind === 'sftp') return t('tiles.detach_unavailable');
+  if (tab.kind === 'psm') return t('tiles.detach_unavailable_psm');
+  return undefined;
 }
 
 export interface TabMenuActions {
@@ -54,7 +65,7 @@ export function tabMenuItems(layout: Layout, tab: SessionTab, a: TabMenuActions)
           icon: <ExternalLink size={14} />,
           onClick: a.detach,
           disabled: !canDetach(tab),
-          title: tab.kind === 'sftp' ? t('tiles.detach_unavailable') : undefined,
+          title: detachUnavailable(tab),
         },
     sep,
     { label: t('common.close'), icon: <X size={14} />, onClick: a.close, shortcut: shortcutLabel('Mod+Shift+W') },

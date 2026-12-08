@@ -38,7 +38,7 @@
         if (link) a.href = link.direct_asset_url || link.url;
       });
       var date = rel.released_at ? new Date(rel.released_at).toLocaleDateString('en', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-      var notes = (rel._links && rel._links.self) || project + '/-/releases';
+      var notes = (rel._links && rel._links.self) || (document.body.getAttribute('data-releases') || project + '/-/releases');
       document.getElementById('release-info').innerHTML =
         'Latest version: <strong>' + escapeHtml(rel.tag_name) + '</strong>' + (date ? ', released ' + date : '') +
         ' · <a href="' + escapeHtml(notes) + '">release notes</a>';
@@ -75,6 +75,7 @@
     ['views', 'Custom views', 'Your own sections and order', 'An "On-call" custom view in the sidebar, with sections Front end, Data, Windows and Operations.'],
     ['access-requests', 'My access requests', 'Pending, approved, rejected, expired', 'My access requests: one awaiting approval, one approved, one rejected and one expired.'],
     ['access-request-dialog', 'Request access', 'Justification and period', 'Access request dialog with a justification and a period.'],
+    ['psm', 'PSM session in a tab', 'The HTML5 gateway, in a sandboxed frame', "A vaulted Windows account opened through PSM: the platform's HTML5 gateway in a tab of the application."],
     ['notifications', 'Notifications', 'Filter, search and copy the history', 'The notifications panel with successes, information, warnings and errors, each with its source.'],
     ['stepper', 'Connection steps', 'Authentication, PAM gateway, session', 'A connection in progress: authentication done, PAM gateway in progress, remote desktop next.'],
     ['settings', 'Settings', 'RDP, SSH, databases, PAM networks', 'The settings dialog on the RDP page: session display, resolution, PSM and PAM authentication.'],

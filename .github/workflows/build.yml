@@ -1,8 +1,10 @@
+# Manual builds only (Actions → build → Run workflow). The releases of the
+# GitHub mirror are published by the GitLab CI (job release:github, the same
+# archives as the GitLab release), so the tags pushed by the mirror must not
+# start a second build here.
 name: build
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 jobs:

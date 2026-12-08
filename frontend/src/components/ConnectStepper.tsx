@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { Progress, stageIndex } from './connectStages';
 
 /** What the session step opens. */
-export type StepperKind = 'rdp' | 'ssh' | 'sftp' | 'db';
+export type StepperKind = 'rdp' | 'ssh' | 'sftp' | 'db' | 'psm';
 
 function sessionLabel(kind: StepperKind) {
   switch (kind) {
@@ -14,6 +14,8 @@ function sessionLabel(kind: StepperKind) {
       return t('connect.step_files');
     case 'db':
       return t('connect.step_database');
+    case 'psm':
+      return t('connect.step_psm_session');
     default:
       return t('connect.step_shell');
   }
@@ -30,7 +32,8 @@ type StepState = 'done' | 'current' | 'failed' | 'todo';
  * of its own (the call failed on the interface side).
  */
 export function ConnectStepper({ progress, kind, error }: { progress?: Progress; kind: StepperKind; error?: string }) {
-  const labels = [t('connect.step_credentials'), t('connect.step_gateway'), sessionLabel(kind)];
+  // PSM: the PSM connection asked to the platform, its HTML5 gateway page loading, the session shown.
+  const labels = [t('connect.step_credentials'), kind === 'psm' ? t('connect.step_html5_gateway') : t('connect.step_gateway'), sessionLabel(kind)];
   const current = progress ? stageIndex(progress.stage) : 0;
   const failed = !!(progress?.error || error);
   const stateOf = (i: number): StepState => (i < current ? 'done' : i > current ? 'todo' : failed ? 'failed' : 'current');

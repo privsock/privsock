@@ -662,3 +662,20 @@ func TestFailedSaveKeepsState(t *testing.T) {
 		t.Fatal("service name kept after a failed save")
 	}
 }
+
+// The former PSM mode setting (direct PSM through the RDP file, removed) of
+// an old configuration is ignored; the connection components are kept.
+func TestOldPSMModeIgnored(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"settings":{"psmMode":"rdp","psmComponentRdp":"PSM-RDP-X"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Settings(); got.PSMComponentRDP != "PSM-RDP-X" || got.PSMComponentSSH != "PSM-SSH" {
+		t.Fatalf("settings %+v", got)
+	}
+}

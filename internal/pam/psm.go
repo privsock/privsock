@@ -15,11 +15,12 @@ import (
 )
 
 // PSM connections: the vault opens the session on a PSM server and returns
-// either the data of the HTML5 gateway (a URL and a one-time request token,
-// posted by a browser) or an .rdp file to the PSM server. The vault picks one
-// from the request's Accept header (the convention of its REST clients):
-// "* / *" asks for the HTML5 gateway, "application/octet-stream" for the RDP
-// file; without a configured gateway it answers with the RDP file anyway.
+// the data of the HTML5 gateway (a URL and a one-time request token, posted
+// by a browser). The vault picks the connection method from the request's
+// Accept header (the convention of its REST clients): "* / *" asks for the
+// HTML5 gateway. Without a configured gateway it answers with an .rdp file to
+// the PSM server whatever the header: the application does not use it (no
+// direct PSM connection) and reports that the platform has no gateway.
 
 const psmConnectRoute = "/PasswordVault/API/Accounts/%s/PSMConnect"
 
@@ -30,14 +31,13 @@ type PSMRequest struct {
 	Reason              string // justification, when the platform asks for one
 	TicketingSystem     string
 	TicketID            string
-	HTML5               bool // prefer the HTML5 gateway
 }
 
-// PSMConnection is what the vault returned: the HTML5 gateway data or an RDP file.
+// PSMConnection is what the vault returned: the HTML5 gateway data.
 type PSMConnection struct {
-	GatewayURL     string // HTML5 gateway: where the browser posts…
-	GatewayRequest string // …this one-time token (form field PSMGWRequest)
-	RDPFile        []byte // otherwise: .rdp file to the PSM server
+	GatewayURL     string // where the browser posts…
+	GatewayRequest string // …this one-time token (form field PSMGWRequest): never logged
+	VaultHost      string // host name of the vault that answered (gateway URL check)
 }
 
 // poster is the HTTP POST of the platform client (the SDK's ISP client).
@@ -56,18 +56,22 @@ func (c *Client) PSMConnect(req PSMRequest) (*PSMConnection, error) {
 	if err != nil {
 		return nil, i18n.Errorf("pam.psm_failed", err)
 	}
-	return psmConnect(vault.ISPClient(), req)
+	isp := vault.ISPClient()
+	conn, err := psmConnect(isp, req)
+	if err != nil {
+		return nil, err
+	}
+	if u, err := url.Parse(isp.BaseURL); err == nil {
+		conn.VaultHost = u.Hostname()
+	}
+	return conn, nil
 }
 
 func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 	if req.AccountID == "" || strings.ContainsAny(req.AccountID, "/?#") {
 		return nil, i18n.Error("pam.psm_vaulted_only")
 	}
-	accept := "application/octet-stream"
-	if req.HTML5 {
-		accept = "* / *"
-	}
-	p.SetHeader("Accept", accept)
+	p.SetHeader("Accept", "* / *")
 	body := map[string]any{"ConnectionComponent": req.ConnectionComponent}
 	if req.Reason != "" {
 		body["reason"] = req.Reason
@@ -110,10 +114,11 @@ func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 		// "null": the RDP file cannot be sent as JSON.
 		return nil, i18n.Error("pam.psm_no_connection_data")
 	}
-	if !strings.Contains(string(data), "full address:") {
-		return nil, i18n.Error("pam.psm_no_connection_data")
+	if strings.Contains(string(data), "full address:") {
+		// The RDP file to the PSM server: no HTML5 gateway on the platform.
+		return nil, i18n.Error("pam.psm_no_html5_gateway")
 	}
-	return &PSMConnection{RDPFile: data}, nil
+	return nil, i18n.Error("pam.psm_no_connection_data")
 }
 
 // vaultError extracts the message of a vault error ({"ErrorCode","ErrorMessage"}).

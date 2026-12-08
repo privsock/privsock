@@ -1,4 +1,4 @@
-import { Database, FolderSync, Monitor, SquareTerminal } from 'lucide-react';
+import { Database, FolderSync, Monitor, MonitorPlay, SquareTerminal } from 'lucide-react';
 import type { Connection, Protocol } from '../api';
 import type { TabKind } from '../sessions';
 import { t } from '../i18n';
@@ -45,14 +45,20 @@ export function TabKindIcon({ kind, size = 14 }: { kind: TabKind; size?: number 
       return <FolderSync size={size} />;
     case 'db':
       return <Database size={size} />;
+    case 'psm':
+      return <MonitorPlay size={size} />;
     default:
       return <SquareTerminal size={size} />;
   }
 }
 
-/** Colour class of a session kind: its protocol's (database tabs: their engine's, PostgreSQL when unknown). */
+/**
+ * Colour class of a session kind: its protocol's (database tabs: their
+ * engine's, PostgreSQL when unknown; PSM tabs: their target's, RDP or SSH).
+ */
 export function kindColor(kind: TabKind, protocol?: Protocol): string {
   if (kind === 'db' || kind === 'psql') return `proto-${protocol && protocol !== 'rdp' && protocol !== 'ssh' ? protocol : 'postgres'}`;
+  if (kind === 'psm') return `proto-${protocol === 'ssh' ? 'ssh' : 'rdp'}`;
   return `proto-${kind}`;
 }
 

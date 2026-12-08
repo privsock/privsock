@@ -115,6 +115,18 @@ const scenes = {
       await pause(page, 1600);
     },
   },
+  psm: {
+    setup: 'home',
+    run: async (page) => {
+      // A vaulted account through PSM: the HTML5 gateway (a static page of the demo) in a tab.
+      await open(page, 'web01');
+      await page.click(conn('fileserver01'), { button: 'right' });
+      await pause(page, 200);
+      await menuItem(page, 'Open through PSM');
+      await page.waitForSelector('.psm-tab .session-icon.status-connected', { timeout: 5000 });
+      await pause(page, 900);
+    },
+  },
   ssh: {
     setup: 'home',
     run: async (page) => {

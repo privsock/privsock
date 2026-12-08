@@ -7,7 +7,8 @@ import (
 
 // psmGatewayPage posts the one-time request of a PSM connection to the HTML5
 // gateway, as the vault's web portal does: the browser opens it from a
-// private temporary file and is redirected to the session.
+// private temporary file and is redirected to the session. Only used when the
+// gateway refuses to be framed (PSM sessions otherwise open in a tab).
 var psmGatewayPage = template.Must(template.New("psm").Parse(`<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>{{.Title}}</title></head>
 <body onload="document.forms[0].submit()" style="font-family:sans-serif;color:#555;margin:3em">

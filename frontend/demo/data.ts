@@ -192,7 +192,6 @@ export const settings = {
   psqlPath: 'psql',
   mysqlPath: 'mysql',
   oraclePath: 'sqlplus',
-  psmMode: 'html5',
   psmComponentRdp: 'PSM-RDP',
   psmComponentSsh: 'PSM-SSH',
   diagnostics: false,

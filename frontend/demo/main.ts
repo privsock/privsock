@@ -28,4 +28,14 @@ if (scene === 'detached') {
   document.body.appendChild(lights);
 }
 
+// PSM gateway: the demo has none, only a static page (psm-gateway.html) that a
+// static server cannot answer a POST with. The form the PSM tab posts to its
+// frame becomes a plain load of that page (the fictional request is dropped).
+const submit = HTMLFormElement.prototype.submit;
+HTMLFormElement.prototype.submit = function (this: HTMLFormElement) {
+  const frame = this.target ? document.querySelector<HTMLIFrameElement>(`iframe[name="${CSS.escape(this.target)}"]`) : null;
+  if (frame && this.action.endsWith('/psm-gateway.html')) frame.src = this.action;
+  else submit.call(this);
+};
+
 import('../src/main.tsx');

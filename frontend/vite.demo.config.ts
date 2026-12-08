@@ -29,5 +29,7 @@ export default defineConfig({
     outDir: here('./node_modules/.privsock-demo'),
     emptyOutDir: true,
     chunkSizeWarningLimit: 4000,
+    // psm-gateway.html: the fictional HTML5 gateway page of the PSM scene.
+    rollupOptions: { input: { index: here('./demo/index.html'), psm: here('./demo/psm-gateway.html') } },
   },
 });

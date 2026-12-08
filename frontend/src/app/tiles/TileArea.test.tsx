@@ -118,6 +118,21 @@ describe('TileArea', () => {
     expect(mounts).toEqual({ [HOME]: 1, a: 1, b: 1, c: 1 });
   });
 
+  it('never takes a pane out of the page when tabs move (a frame would reload)', async () => {
+    const { h } = setup();
+    const removed: Node[] = [];
+    const watch = new MutationObserver((records) => records.forEach((r) => removed.push(...Array.from(r.removedNodes))));
+    watch.observe(document.querySelector('.tiles')!, { childList: true, subtree: true });
+    const node = pane('b');
+    act(() => h.tiles.split('b', 'right'));
+    act(() => h.tiles.move('a', h.tiles.layout.focused));
+    act(() => h.tiles.move('b', 'home', 0));
+    await Promise.resolve();
+    watch.disconnect();
+    expect(pane('b')).toBe(node);
+    expect(removed.filter((n) => n instanceof HTMLElement && (n.classList.contains('tile-pane') || n.querySelector('.tile-pane')))).toEqual([]);
+  });
+
   it('shows the active tab of each tile, the focused one marked', () => {
     const { h } = setup();
     act(() => h.tiles.split('b', 'right'));

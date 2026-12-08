@@ -52,8 +52,6 @@ export type Settings = Narrow<
     rdpKeyboard: 'scancode' | 'unicode';
     sshMode: 'embedded' | 'external';
     sshEngine: 'openssh' | 'native';
-    /** PSM connections: HTML5 gateway (browser) or RDP file. */
-    psmMode: 'html5' | 'rdp';
     theme: 'dark' | 'light';
     groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
     terminalThemes: CustomTheme[] | null;
@@ -69,7 +67,12 @@ export type Mechanism = Pam.Mechanism;
 
 export type AuthStep = Narrow<Pam.Step, { kind: 'mechanisms' | 'password' | 'answer' | 'new_password' | 'waiting' | 'idp' | 'done' | 'error' }>;
 
-export type ConnectResult = Narrow<M.ConnectResult, { action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db' | 'psm-html5' }>;
+/**
+ * Result of opening a connection. psm-tab: url is the HTML5 gateway and,
+ * when framed, gatewayRequest the one-time token the tab posts to it (once;
+ * never kept elsewhere).
+ */
+export type ConnectResult = Narrow<M.ConnectResult, { action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db' | 'psm-tab' }>;
 
 /** External client process (FreeRDP, terminal). */
 export type ExternalSession = Launch.Session;
@@ -189,11 +192,15 @@ export const api = {
   setCurrentView: (id: string) => Go.SetCurrentView(id),
 
   connect: (id: string, width: number, height: number, scale: number) => Go.Connect(id, width, height, scale).then(asConnectResult),
-  /** Opens a vaulted account through PSM (reason: justification, when required). */
-  connectPSM: (id: string, reason: string, width: number, height: number, scale: number) => Go.ConnectPSM(id, reason, width, height, scale).then(asConnectResult),
+  /** Opens a vaulted account through PSM in the tab tabId: the HTML5 gateway (reason: justification, when required). */
+  connectPSM: (tabId: string, id: string, reason: string) => Go.ConnectPSM(tabId, id, reason).then(asConnectResult),
   /** PSM with a ticket of one of the connection's ticketing systems. */
-  connectPSMTicket: (id: string, reason: string, ticketingSystem: string, ticketId: string, width: number, height: number, scale: number) =>
-    Go.ConnectPSMTicket(id, reason, ticketingSystem, ticketId, width, height, scale).then(asConnectResult),
+  connectPSMTicket: (tabId: string, id: string, reason: string, ticketingSystem: string, ticketId: string) =>
+    Go.ConnectPSMTicket(tabId, id, reason, ticketingSystem, ticketId).then(asConnectResult),
+  /** Gateway that refuses frames: opens the PSM session of the tab in the browser (its request, once). */
+  psmOpenInBrowser: (tabId: string) => Go.PSMOpenInBrowser(tabId),
+  /** Forgets the gateway request kept for a PSM tab (closed). */
+  psmClose: (tabId: string) => Go.PSMClose(tabId),
   /** Access requests (dual control) of every signed-in tenant, and the sources that could not be read. */
   accessRequests: () => Go.ListAccessRequests().then(toAccessList),
   accessRequestForm: (connectionId: string) => Go.AccessRequestForm(connectionId).then(toAccessForm),

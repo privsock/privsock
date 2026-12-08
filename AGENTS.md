@@ -104,7 +104,7 @@ status colours only for status, one `:focus-visible` ring.
   colours (red / amber / green) and from the accent blue (PostgreSQL is violet for that
   reason). `ProtocolIcon`: the glyph on a 17 % tint of its colour. `SessionIcon` (tab bar,
   session bars, dashboard): the kind glyph in its protocol's colour (database and CLI tabs:
-  their engine, `SessionTab.protocol`) with the status as a dot — green connected, pulsing
+  their engine, PSM tabs: their target's RDP / SSH, `SessionTab.protocol`) with the status as a dot — green connected, pulsing
   amber connecting, red failed (glyph red too), an ended session greyed without dot.
 - **Notifications history** (`components/notifications.ts`, `NotificationsPanel.tsx`): every
   toast (`toast(kind, title, detail, { source })`) is also kept in memory for the session
@@ -118,7 +118,7 @@ status colours only for status, one `:focus-visible` ring.
   (`ask.confirm`). It is a layer (`useLayer`): Escape clears the search first, then closes it,
   a confirmation over it takes Escape first; global shortcuts are quiet while it is open.
 - **Connection stepper** (`ConnectStepper` / `ConnectCard`, `components/connectStages.ts`):
-  the tab overlays (RDP, SSH, SFTP remote pane, database) and the connection detail show the
+  the tab overlays (RDP, SSH, SFTP remote pane, database, PSM) and the connection detail show the
   steps left to right — Authentication (credentials from the PAM platform), PAM gateway, then
   the session (Remote desktop / Shell / SFTP session / Database): passed steps checked, the
   current one pulsing with a line moving towards the next, a failed one red with the message
@@ -140,8 +140,10 @@ status colours only for status, one `:focus-visible` ring.
     `CONNECTION_STATE_NEGO` = gateway — TCP, TLS, gateway tunnel and the negotiation with the
     target through it —, after it = session), connected = done, closed before connecting =
     failed at the stage reached (`App.rdpStage`). External FreeRDP: done once started.
-  - **PSM** (`ConnectPSMTicket`): credentials around `PSMConnect`; HTML5 gateway: done once
-    the browser opens; RDP file: as RDP from the gateway stage.
+  - **PSM** (`ConnectPSMTicket`, the tab ID given by the interface): credentials around
+    `PSMConnect`, gateway once the gateway URL is checked (the frame loads), done reported by
+    the tab itself (`connectStages.handle`) on the frame's load event after its request was
+    posted. Stepper labels: Authentication, HTML5 gateway, PSM session.
   - **SSH** (`SSHStart`; external terminal in `Connect`): credentials around
     `MFACachingSSHKey`, gateway before the dial, then `sshterm.Params.OnStage`: native engine
     session once the gateway accepted the key (after `ssh.Dial`) and ready = done once the
@@ -196,15 +198,15 @@ status colours only for status, one `:focus-visible` ring.
     last tab moved out of a tile removes it. **Dropped outside the window** (end point out of
     the window, or no `dragover` for 700 ms) the tab is detached (`requestDetach`: RDP viewer,
     SSH / CLI terminal window, database tab through its own detach — `registerDetach`, the
-    snapshot and checks first —; a detached tab brings its window forward; SFTP has no window:
-    a notice). Detached tabs stay in their tile (↗ mark), so reattaching shows them there.
+    snapshot and checks first —; a detached tab brings its window forward; SFTP and PSM have
+    no window: a notice). Detached tabs stay in their tile (↗ mark), so reattaching shows them there.
   - **Splitters** (`useDragResize`): min 200 × 120 px per tile, double click (or Enter) =
     equal sizes, arrows move them from the keyboard; the panes ignore the pointer while one
     moves. RDP follows its tile through its view's `ResizeObserver` (debounced 600 ms; hidden
     tabs do not resize), terminals refit.
   - **Tab menu** (right click, context-menu key or Shift+F10 on a tab; `tabMenu.tsx`): Split
     right, Split down (not with the only tab of a tile), Move to tile ▸ (the neighbours),
-    Detach / Reattach (disabled for SFTP and sessions not connected), Close.
+    Detach / Reattach (disabled for SFTP, PSM and sessions not connected), Close.
   - **Shortcuts** (`useShortcuts`): ⌘\ / Ctrl+\ splits right with the current tab, ⌘⌥ /
     Ctrl+Alt + arrows focus the neighbour tile (capture phase, taken from an RDP session or a
     terminal only when they do something; Ctrl+\ stays with a terminal or RDP outside macOS),
@@ -243,6 +245,7 @@ frontend/src/rdp            <canvas> display, keyboard/mouse, tab and detached w
 internal/sshterm            Embedded SSH and SFTP sessions (OpenSSH or x/crypto/ssh, TOFU on the gateway)
 internal/files              Listing, rename, delete and recursive copies local ⇄ SFTP
 frontend/src/sftp           File transfer tab (two panes, transfer queue)
+frontend/src/psm            PSM tab: the HTML5 gateway in a sandboxed iframe
 internal/sqldb              Types shared by the database engines (explorer, results, operations)
 internal/pg                 PostgreSQL engine (pgx): introspection, queries, DDL, data editing
 internal/mysql              MySQL / MariaDB engine (go-sql-driver/mysql), same API as internal/pg
@@ -465,29 +468,84 @@ Client needed for the tab).
 
 Vaulted RDP and SSH accounts of the portal (`canUsePSM`: access method `vaulted`, account
 ID `<safe>_<account>`) can also open through PSM: "Open through PSM" in the context menu
-and the dashboard (`ConnectPSM`, `internal/pam/psm.go`).
+and the dashboard. The session opens **in a tab of the application** (`psm` tab kind): the
+platform's HTML5 gateway in a sandboxed iframe. There is **no direct PSM connection** (no
+RDP file to the PSM server).
 
 - `POST /PasswordVault/API/Accounts/{id}/PSMConnect` on the vault host
-  (`<subdomain>.privilegecloud.<domain>`, the SDK's vault client with the platform token),
-  body `ConnectionComponent` (settings `PSMComponentRDP` / `PSMComponentSSH`, PSM-RDP /
-  PSM-SSH by default) and `reason` when the asset requires a justification
-  (`workflowStatus.require_reason` of the portal → `Connection.RequireReason`; the UI asks
-  for it). The connection method is chosen by the `Accept` header, the convention of the
-  vault's REST clients: `* / *` for the HTML5 gateway, `application/octet-stream` for the
-  RDP file.
-- **HTML5 gateway** (default, `PSMMode` "html5"): the answer is JSON
-  `{PSMGWURL, PSMGWRequest}`; the gateway URL must be https. The session opens in the
-  **default browser** from a private temporary page (`launch.PSMGatewayPage`, 0600, removed
-  after 2 minutes) that posts the one-time request, as the vault's web portal does. Not in
-  a window of the application: a remote page loaded in the webview could reach the
-  application's bindings.
-- **RDP file** (`PSMMode` "rdp", or when the platform has no HTML5 gateway: it then
-  answers with the RDP file whatever the `Accept` header, checked on the demo tenant): the
-  file points to the PSM server (often an internal host, reachable from the customer's
-  network only) and opens in the embedded RDP engine or FreeRDP like the "RDP file
-  generated by the PAM" mode (`startRDP`).
+  (`<subdomain>.privilegecloud.<domain>`, the SDK's vault client with the platform token;
+  `internal/pam/psm.go`), body `ConnectionComponent` (settings `PSMComponentRDP` /
+  `PSMComponentSSH`, PSM-RDP / PSM-SSH by default, Settings → RDP → Advanced), `reason` when
+  the asset requires a justification (`workflowStatus.require_reason` of the portal →
+  `Connection.RequireReason`; the UI asks for it), ticket fields with `ConnectPSMTicket`. The
+  connection method is chosen by the `Accept` header, the convention of the vault's REST
+  clients: always `* / *` (HTML5 gateway). The answer is JSON `{PSMGWURL, PSMGWRequest}`.
+  A platform without HTML5 gateway answers with an RDP file whatever the header (checked on
+  the demo tenant): refused with `pam.psm_no_html5_gateway` ("ask your administrator"). The
+  former `psmMode` setting (HTML5 / RDP file) is gone; old configurations keep the key,
+  ignored when read.
+- **Gateway URL check** (`pam.CheckGatewayURL`, in `ConnectPSMTicket`): https, no
+  credentials, no IP address, host equal to or under the tenant's platform domain
+  (`claims.PlatformDomain`) or under the vault host's parent domain (`PSMConnection.VaultHost`,
+  from the vault client's base URL; never a bare top-level domain); otherwise
+  `pam.psm_gateway_not_allowed`. A gateway hosted on another domain (self-hosted on a
+  customer domain) is therefore refused.
+- **Framing check** (`pam.ProbeFraming` / `FramingAllowed`): a GET of the gateway URL without
+  query nor token (4 s, redirects followed) and its `X-Frame-Options` /
+  `Content-Security-Policy` `frame-ancestors`, judged for the application's origin
+  (`appOrigin`: `wails://localhost` on macOS / Linux, `http://wails.localhost` on Windows) as
+  the engines do: frame-ancestors wins over X-Frame-Options; `'none'` and `'self'` forbid
+  (the application is never the gateway's origin); `*` matches only http(s) / ws(s)
+  ancestors, so not `wails:`; scheme and host sources match by scheme + host;
+  X-Frame-Options DENY / SAMEORIGIN forbid, ALLOW-FROM and unknown values are ignored; no
+  header allows. An unreachable gateway counts as allowed (the frame shows what the real
+  request gets).
+- **Result**: `ConnectResult{action: "psm-tab", url, framed, gatewayRequest}`. Framed: the
+  one-time token goes to the interface once and is not kept by the backend; it travels
+  `App.openPsm` → `psm/psmRequests.ts` (memory, taken once) → `PsmTab`, never in the tabs'
+  state. Not framed: the token stays in the backend (`App.psmPending`, by tab, 5 minutes,
+  `PSMClose` when the tab closes) and the tab shows a notice with **Open in browser**
+  (`PSMOpenInBrowser`: a private temporary page that auto-posts the request,
+  `launch.PSMGatewayPage`, 0600, removed after 2 minutes; the request is used once).
+  Neither the token nor the page is ever logged.
+- **Tab** (`frontend/src/psm/PsmTab.tsx`): `SessionBar` (title, Reload, Disconnect = close
+  the tab, which asks first once connected) and an `<iframe name="psm-frame-<tab>">` without
+  `src`. On mount (per attempt) a hidden `<form method="post" target=<frame name>
+  action=PSMGWURL>` with the `PSMGWRequest` field is built in a ref, submitted once, then its
+  value cleared and the form removed (the entry list is built synchronously by `submit()`).
+  The frame's first load after that (not the empty `about:blank` one) marks the tab
+  connected. **Reload** = a new `ConnectPSM` in the same tab (`connect(c, tabId, 'psm')`,
+  the justification asked again): the request is one-time, a plain reload would post
+  nothing. Tab icon `MonitorPlay` in the target protocol's colour (`kindColor`).
+- **Isolation**: `sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock
+  allow-popups allow-modals allow-downloads"` (never `allow-top-navigation*` nor
+  `allow-popups-to-escape-sandbox`: the gateway cannot navigate the application away),
+  `referrerpolicy="no-referrer"`, `allow="clipboard-read; clipboard-write; fullscreen"`. The
+  gateway is another origin than the application (`allow-same-origin` keeps the gateway's
+  own origin), so it cannot read the parent, and the parent never reads the frame (only a
+  guarded `location.href === 'about:blank'` check, which throws on the gateway page). The
+  bindings cannot be reached from the frame: Wails v3.1 drops `wails:` IPC messages posted by
+  child frames (`pkg/application/application.go` `handleWindowMessage`, `childFrame` guard;
+  macOS reports the frame natively, Linux injects a child-frame guard script, WebView2
+  delivers `chrome.webview.postMessage` of the top document only), and runtime calls are
+  HTTP fetches to `/wails/runtime` with custom headers on the application's own scheme: a
+  cross-origin request from the frame needs a CORS preflight the asset server never answers
+  (and on Windows the https frame cannot fetch `http://wails.localhost`: mixed content).
+- **Keyboard**: shown in the focused tile, the tab focuses the frame (like the terminals); a
+  click into the frame focuses its tile (window `blur` with the frame active → `focusin`);
+  key events inside a cross-origin frame never reach the parent document, so the
+  application's shortcuts do not fire while the gateway has the focus (⌘⇧W, ⌘\ … need a
+  click outside the frame first).
+- **Tiles**: moving the tab between tiles only moves its pane (no reinsertion in the DOM,
+  checked by `TileArea.test.tsx`), so the frame does not reload. **Detach** is disabled for
+  PSM tabs (tooltip / notice `tiles.detach_unavailable_psm`): moving an iframe to another
+  window reloads it and its request is spent; a detached PSM window would need a fresh
+  `ConnectPSM` there.
+- **Not verified on a tenant with an HTML5 gateway**: the gateway's framing headers, whether
+  it needs third-party cookies (WebKit blocks them in frames of another site), its host name
+  (platform domain or not), clipboard and full screen inside the frame.
 - The portal's `workflowStatus.dual_control.status` is kept (`Connection.ApprovalStatus`)
-  for the access requests to come.
+  for the access requests.
 
 ### Access requests (dual control) and justification
 
@@ -554,8 +612,8 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
   user, Reattach, or the system) sends `session:attached` / `rdp:attached` and the tab shows
   the session again; closing the session (`SSHClose`, `DBClose`, `RDPClose`) closes its
   window. Only the window showing a terminal drives its size. Dragging a tab out of the
-  main window or the tab menu's Detach do the same (see "Tiles"); SFTP tabs cannot be
-  detached.
+  main window or the tab menu's Detach do the same (see "Tiles"); SFTP and PSM tabs cannot
+  be detached.
   - **Terminals** (`/?detached=ssh&session=<id>`, `terminal/DetachedTerminal.tsx`): the
     sshterm session keeps running; each session keeps its last 256 KiB of output in memory
     (`sshterm` ring buffer, `Manager.Scrollback`, never written anywhere). `ssh:data` carries
@@ -911,9 +969,10 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
 - **Website** (`pages` job, `website/`, https://privsock.gitlab.io/privsock/): static presentation and download page on GitLab
   Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
-  `public/`, replaces `{{PROJECT_URL}}` and `{{SITE_URL}}` (`CI_PAGES_URL`) and writes `release.json` (latest release, from the
-  releases API); `app.js` reads it for the download links, which otherwise point to the
-  releases page. Deployed after each release and when `website/` changes on the default
+  `public/`, replaces `{{PROJECT_URL}}`, `{{SITE_URL}}` (`CI_PAGES_URL`), `{{RELEASES_URL}}`
+  and `{{CANONICAL_URL}}` (always the GitLab site) and writes `release.json` (latest release,
+  from the releases API); `app.js` reads it for the download links, which otherwise point to
+  the releases page. Deployed after each release and when `website/` changes on the default
   branch. Local preview: `website/build.sh /tmp/site && python3 -m http.server -d /tmp/site`.
 - **Website screenshots**: `website/screenshots/capture.sh [scene…] [--theme dark|light]`
   rebuilds `website/assets/screens/<scene>-<theme>.webp` (+ `-thumb.webp`, 800 px) from a
@@ -922,14 +981,36 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
   build, `tsc` nor vitest), which aliases `@wailsio/runtime` to a stub whose `Call.ByName`
   answers the generated bindings from `frontend/demo/backend.ts` (unknown methods → `null`)
   and pushes the events (stages, terminal output, transfers; the RDP stream is a drawn fake
-  desktop). Scenes: `?demo=<setup>&theme=…`, then clicks in `capture.mjs` (Playwright pinned
+  desktop; the PSM scene's gateway is the static `demo/psm-gateway.html`, loaded instead of
+  the posted request by a `form.submit` shim of `demo/main.ts`, since a static server cannot
+  answer a POST). Scenes: `?demo=<setup>&theme=…`, then clicks in `capture.mjs` (Playwright pinned
   to the cached browsers, WebKit, 1440×900 at 2×). After a UI change, rerun it and check the
   images; `build.sh` leaves `screenshots/` out of the site.
 - libfreerdp (≈ 5 min) is cached per platform and rebuilt when `scripts/build-freerdp.sh`
   or the patches change.
 
-The GitHub workflow `.github/workflows/build.yml` is still available (same Windows
-cross-compilation).
+#### GitHub mirror
+
+GitLab is the source; https://github.com/privsock/privsock is a mirror of the code, the
+releases and the site, fed automatically:
+
+- **Code**: GitLab push mirroring (Settings → Repository → Mirroring repositories, push,
+  every branch and tag) with a fine-grained GitHub token of the repository (Contents and
+  Workflows read/write: pushing `.github/workflows/` needs the latter). No branch exists only
+  on GitHub (the mirror would delete it), hence no `gh-pages` branch.
+- **Releases**: the `release:github` job of `.gitlab-ci.yml`, after `release`, waits for the
+  tag to reach GitHub (10 min max), then creates the GitHub release with the same archives
+  (`dist/` of the three build jobs) and notes, or uploads them again if it exists. It runs
+  only when the masked, protected CI variable `GITHUB_TOKEN` is set (fine-grained token,
+  Contents read/write); a GitHub failure does not fail the pipeline (`allow_failure`).
+- **Site**: `.github/workflows/pages.yml` (GitHub Pages, source "GitHub Actions") on the
+  mirror's pushes to `main` touching `website/` and on each published release (created with
+  a personal token, so it starts workflows): `GITHUB_REPOSITORY=… website/build.sh public`
+  points the links to GitHub (`/releases`), builds `release.json` from the GitHub releases
+  API converted by `jq` to the fields `app.js` reads, and keeps the GitLab site as canonical
+  URL. Served at https://privsock.github.io/privsock/.
+- `.github/workflows/build.yml` only runs by hand (a tag pushed by the mirror must not start
+  a second build); issues, wiki and pull requests belong on GitLab.
 
 #### macOS runner
 
@@ -1083,5 +1164,8 @@ never contains typed characters; the report's `info.txt` and `sftp.log` are in E
 - RDP shared folders: only the exchange folder and the chosen folders are exposed to
   sessions. Uncheck the exchange folder to expose none.
 - The PAM session is not persisted: a new authentication is required at each launch.
+- PSM: the HTML5 gateway runs in a sandboxed cross-origin iframe of a tab (no top
+  navigation, no referrer), its URL checked against the platform's domains; the one-time
+  request is posted once and never logged nor kept (see "PSM connections").
 - The SDK sends limited telemetry. To disable it, set
   `IDSEC_DISABLE_TELEMETRY_COLLECTION=true`.

@@ -99,11 +99,7 @@ export default function RdpSettings({ s, set, setS, rdpEmbedded, detect, runDete
         </>
       )}
       <h4>{t('dialogs.psm_connections')}</h4>
-      <div className="segmented">
-        <button className={s.psmMode !== 'rdp' ? 'on' : ''} onClick={() => set('psmMode', 'html5')}>{t('dialogs.psm_html5_gateway')}</button>
-        <button className={s.psmMode === 'rdp' ? 'on' : ''} onClick={() => set('psmMode', 'rdp')}>{t('dialogs.psm_rdp_file')}</button>
-      </div>
-      <p className="hint">{s.psmMode === 'rdp' ? t('dialogs.psm_rdp_file_hint') : t('dialogs.psm_html5_gateway_hint')}</p>
+      <p className="hint">{t('dialogs.psm_tab_hint')}</p>
       <h4>{t('dialogs.pam_authentication')}</h4>
       <div className="field">
         <span>{t('dialogs.connection_mode')}</span>

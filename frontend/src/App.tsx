@@ -20,6 +20,8 @@ import SftpTab from './sftp/SftpTab';
 import DbTab from './db/DbTab';
 import { dbapi } from './db/dbapi';
 import RdpTab from './rdp/RdpTab';
+import PsmTab from './psm/PsmTab';
+import { dropPsmRequest, putPsmRequest } from './psm/psmRequests';
 import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
@@ -40,7 +42,7 @@ import { buildTree, findFolder, ROOT_LOCAL, ROOT_PAM, tenantRoot, TreeNode, View
 import Header from './app/Header';
 import TileArea from './app/tiles/TileArea';
 import { useTiles } from './app/tiles/useTiles';
-import { canDetach, tabMenuItems } from './app/tiles/tabMenu';
+import { canDetach, detachUnavailable, tabMenuItems } from './app/tiles/tabMenu';
 import { HOME, orderedTabs, tileOfTab } from './app/tiles/layout';
 import StatusBar from './app/StatusBar';
 import { useShortcuts } from './app/useShortcuts';
@@ -337,6 +339,7 @@ export default function App() {
   const askJustification = access.askJustification;
 
   // ------------------------------------------------------------ actions
+  const openPsmRef = useRef<(c: Connection, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => Promise<void>>(undefined);
   const connect = useCallback(
     async (c: Connection, replaceTab?: string, via: 'pam' | 'psm' = 'pam') => {
       // PSM: the justification first, when the platform requires one.
@@ -353,13 +356,14 @@ export default function App() {
         if (r === null || !r.trim()) return;
         reason = r.trim();
       }
+      if (via === 'psm') return openPsmRef.current?.(c, reason, ticket, replaceTab);
       setConnecting((s) => new Set(s).add(c.id));
       setConnectErrors(({ [c.id]: _, ...rest }) => rest);
       connectStages.reset({ connectionId: c.id, tabId: replaceTab });
       // Embedded remote desktop: its tab opens right away, in the connecting
       // state, while the MFA caching token is fetched.
       const pending =
-        !replaceTab && via === 'pam' && c.protocol === 'rdp' && !!stateRef.current?.rdpEmbedded && settingsRef.current?.rdpClient !== 'external'
+        !replaceTab && c.protocol === 'rdp' && !!stateRef.current?.rdpEmbedded && settingsRef.current?.rdpClient !== 'external'
           ? `pending-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
           : '';
       if (pending) {
@@ -383,12 +387,7 @@ export default function App() {
         const dpr = logical ? 1 : window.devicePixelRatio || 1;
         const width = Math.floor((area?.width || 1280) * dpr) & ~1;
         const height = Math.floor(((area?.height || 800) - 36) * dpr) & ~1;
-        const r =
-          via === 'psm'
-            ? ticket.id
-              ? await api.connectPSMTicket(c.id, reason, ticket.system, ticket.id, width, height, Math.round(dpr * 100))
-              : await api.connectPSM(c.id, reason, width, height, Math.round(dpr * 100))
-            : await api.connect(c.id, width, height, Math.round(dpr * 100));
+        const r = await api.connect(c.id, width, height, Math.round(dpr * 100));
         if (r.action === 'rdp-embedded' && pending) {
           const tab: SessionTab = { kind: 'rdp', tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', url: r.url, tenant: tenantOf(c) };
           if (!tabsRef.current.some((x) => x.tabId === pending)) {
@@ -412,9 +411,6 @@ export default function App() {
           dropPending();
           setTabs((list) => [...list, { kind: 'db', tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', tenant: tenantOf(c) }]);
           setActiveTab(r.sessionId);
-        } else if (r.action === 'psm-html5') {
-          dropPending();
-          toast('success', t('app.psm_session', { name: c.name }), t('app.psm_opened_in_browser'), { source: c.name });
         } else if (r.action === 'rdp') {
           dropPending();
           toast('success', t('app.rdp_session', { name: c.name }), t('app.freerdp_starts_with_pam'), { source: c.name });
@@ -443,6 +439,54 @@ export default function App() {
     [toast, ask, askJustification, tiles.rename, setActiveTab],
   );
   connectRef.current = connect;
+
+  /**
+   * PSM: the tab opens right away (connecting) while the platform opens the
+   * PSM connection, then shows the HTML5 gateway; replaceTab (Reload, Retry)
+   * asks a new one in the same tab (the gateway request is one-time). The
+   * request token goes to the tab once (psmRequests), never into the tabs.
+   */
+  const openPsm = async (c: Connection, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
+    const again = !!replaceTab && tabsRef.current.some((x) => x.tabId === replaceTab);
+    const tabId = again ? replaceTab! : `psm-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setConnecting((s) => new Set(s).add(c.id));
+    setConnectErrors(({ [c.id]: _, ...rest }) => rest);
+    connectStages.reset({ connectionId: c.id, tabId });
+    dropPsmRequest(tabId);
+    if (again) {
+      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, framed: undefined } : x)));
+    } else {
+      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title: `${c.name} (PSM)`, status: 'connecting', tenant: tenantOf(c), attempt: 0 }]);
+    }
+    setActiveTab(tabId);
+    try {
+      const r = ticket.id ? await api.connectPSMTicket(tabId, c.id, reason, ticket.system, ticket.id) : await api.connectPSM(tabId, c.id, reason);
+      if (!tabsRef.current.some((x) => x.tabId === tabId)) {
+        // Closed meanwhile: the request is dropped.
+        void api.psmClose(tabId).catch(() => {});
+        return;
+      }
+      if (r.framed && r.gatewayRequest) putPsmRequest(tabId, { url: r.url, token: r.gatewayRequest });
+      setTabs((list) =>
+        list.map((x) => (x.tabId === tabId ? { ...x, url: r.url, framed: r.framed, attempt: (x.attempt || 0) + 1, status: r.framed ? 'connecting' : 'closed' } : x)),
+      );
+      const now = new Date().toISOString();
+      setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, lastUsed: now } : x)));
+    } catch (e) {
+      const msg = errorMessage(e) || t('common.error');
+      connectStages.fail({ connectionId: c.id, tabId }, msg);
+      toast('error', t('app.unable_to_connect_to', { name: c.name }), msg, { source: c.name });
+      setConnectErrors((m) => ({ ...m, [c.id]: msg }));
+      setTabStatus(tabId, 'error');
+    } finally {
+      setConnecting((s) => {
+        const n = new Set(s);
+        n.delete(c.id);
+        return n;
+      });
+    }
+  };
+  openPsmRef.current = openPsm;
 
   // File transfer tab (SFTP through the gateway) for an SSH connection.
   const openSftp = (c: Connection) => {
@@ -517,7 +561,8 @@ export default function App() {
   const requestDetach = (tab: SessionTab) => {
     if (tab.detached) return void api.focusDetached(tab.tabId).catch(() => {});
     if (!canDetach(tab)) {
-      if (tab.kind === 'sftp') toast('info', t('common.detach'), t('tiles.detach_unavailable'), { source: tab.title });
+      const why = detachUnavailable(tab);
+      if (why) toast('info', t('common.detach'), why, { source: tab.title });
       return;
     }
     if (tab.kind === 'db') return void detachers.current.get(tab.tabId)?.();
@@ -541,6 +586,10 @@ export default function App() {
   const closeTabNow = (tabId: string) => {
     const tab = tabs.find((x) => x.tabId === tabId);
     if (tab?.kind === 'rdp' && tab.url) api.rdpClose(tabId);
+    if (tab?.kind === 'psm') {
+      dropPsmRequest(tabId);
+      void api.psmClose(tabId).catch(() => {});
+    }
     dirtyTabs.current.delete(tabId);
     connectStages.reset({ tabId });
     // Its tile shows another tab, or collapses when it was the last one.
@@ -799,6 +848,28 @@ export default function App() {
             detached={!!tab.detached}
             onDetach={() => void detachTab(tab)}
             onAttach={() => attachTab(tab)}
+            onClose={() => closeTab(tab.tabId)}
+          />
+        );
+        break;
+      case 'psm':
+        body = (
+          <PsmTab
+            tabId={tab.tabId}
+            connectionId={tab.connectionId}
+            title={tab.title}
+            protocol={tab.protocol}
+            status={tab.status}
+            url={tab.url}
+            framed={tab.framed}
+            attempt={tab.attempt || 0}
+            active={shown}
+            focused={focused}
+            onStatus={setTabStatus}
+            onReload={() => {
+              const c = connections.find((x) => x.id === tab.connectionId);
+              if (c) void connect(c, tab.tabId, 'psm');
+            }}
             onClose={() => closeTab(tab.tabId)}
           />
         );

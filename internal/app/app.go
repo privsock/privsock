@@ -67,6 +67,8 @@ type App struct {
 
 	rdpConns sync.Map // embedded RDP session ID → connection ID, while it connects (stages)
 
+	psmPending sync.Map // PSM tab ID → psmTicket kept for "Open in browser" (gateway that refuses frames)
+
 	ui      shell           // nil until the interface is up, and in tests
 	stopCtx context.Context // canceled at shutdown
 	stop    context.CancelFunc
@@ -171,10 +173,16 @@ type AppState struct {
 
 // ConnectResult tells the UI what happened / what to do next.
 type ConnectResult struct {
-	Action    string `json:"action"` // "rdp", "rdp-embedded", "ssh-external", "ssh-embedded", "db", "psm-html5"
-	URL       string `json:"url"`    // rdp-embedded: viewer stream
+	Action    string `json:"action"` // "rdp", "rdp-embedded", "ssh-external", "ssh-embedded", "db", "psm-tab"
+	URL       string `json:"url"`    // rdp-embedded: viewer stream; psm-tab: the HTML5 gateway
 	SessionID string `json:"sessionId"`
 	Name      string `json:"name"`
+	// psm-tab: the one-time request token the tab posts to the gateway (only
+	// when Framed; never logged nor kept by the backend then), and whether
+	// the gateway lets the application frame its pages (otherwise the tab
+	// offers to open the session in the browser: PSMOpenInBrowser).
+	GatewayRequest string `json:"gatewayRequest,omitempty"`
+	Framed         bool   `json:"framed"`
 }
 
 // ConnectionInfo exposes the PAM connection strings for manual use.
@@ -1078,81 +1086,6 @@ func vaultedAccountID(c Connection) string {
 		return c.AssetID
 	}
 	return ""
-}
-
-// ConnectPSM opens a vaulted account through PSM: in the HTML5 gateway (the
-// browser, from a private temporary page that posts the one-time request),
-// or, when the platform returns an RDP file (no gateway, or the "rdp"
-// setting), in the RDP client like Connect. reason is the justification
-// asked when the asset requires one.
-func (a *App) ConnectPSM(id, reason string, width, height, scale int) (ConnectResult, error) {
-	return a.ConnectPSMTicket(id, reason, "", "", width, height, scale)
-}
-
-// ConnectPSMTicket is ConnectPSM with a ticket of one of the asset's
-// ticketing systems (Connection.TicketingSystems), when the platform asks for one.
-func (a *App) ConnectPSMTicket(id, reason, ticketingSystem, ticketID string, width, height, scale int) (res ConnectResult, err error) {
-	c, err := a.findConnection(id)
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	st := a.stages("", c.ID)
-	defer func() { st.fail(err) }()
-	accountID := vaultedAccountID(c)
-	if accountID == "" {
-		return ConnectResult{}, i18n.Error("pam.psm_vaulted_only")
-	}
-	client, err := a.clientFor(c)
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	s := a.store.Settings()
-	component := s.PSMComponentRDP
-	if c.Protocol == protoSSH {
-		component = s.PSMComponentSSH
-	}
-	st.stage(stageCredentials)
-	conn, err := client.PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
-		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID), HTML5: s.PSMMode != "rdp"})
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	_ = a.store.Touch(id)
-	if conn.GatewayURL != "" {
-		page, err := launch.PSMGatewayPage(c.Name, conn.GatewayURL, conn.GatewayRequest)
-		if err != nil {
-			return ConnectResult{}, err
-		}
-		// The page holds the one-time token: private, removed soon after.
-		path, err := launch.WriteSecretFile("privsock-psm-*.html", page, 2*time.Minute)
-		if err != nil {
-			return ConnectResult{}, err
-		}
-		if err := launch.OpenWithSystem(path); err != nil {
-			return ConnectResult{}, err
-		}
-		st.stage(stageDone)
-		return ConnectResult{Action: "psm-html5", Name: c.Name}, nil
-	}
-
-	// RDP file to the PSM server.
-	dir, err := os.MkdirTemp("", "privsock-psm-*")
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	path := filepath.Join(dir, "psm.rdp")
-	if err := os.WriteFile(path, conn.RDPFile, 0o600); err != nil {
-		os.RemoveAll(dir)
-		return ConnectResult{}, err
-	}
-	launch.RemoveLater(dir, 10*time.Minute)
-	width, height, scale = rdpEmbedding(s, width, height, scale)
-	target := launch.RDPTarget{Title: c.Name + " (PSM)", RDPFile: path, EmbedWidth: width, EmbedHeight: height, EmbedScale: scale}
-	sessionID, err := a.startRDP(newID("rdp-"), c, s, target, func() { os.RemoveAll(dir) }, st)
-	if err != nil {
-		return ConnectResult{}, err
-	}
-	return a.rdpResult(c, sessionID, width > 0)
 }
 
 // GetConnectionInfo returns the PAM connection strings of a connection, to

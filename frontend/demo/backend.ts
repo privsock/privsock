@@ -110,7 +110,16 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
         return { action: 'db', url: '', sessionId, name: c?.name ?? '' };
     }
   },
-  ConnectPSM: () => ({ action: 'psm-html5', url: '', sessionId: '', name: '' }),
+  // PSM: the "gateway" is a static page of the demo (psm-gateway.html), framed.
+  ConnectPSM: async (tabId: string, id: string) => {
+    const c = D.byId(id);
+    emit('connect:stage', { tabId, connectionId: id, stage: 'credentials' });
+    await wait(300);
+    emit('connect:stage', { tabId, connectionId: id, stage: 'gateway' });
+    return { action: 'psm-tab', url: new URL('psm-gateway.html', location.href).href, sessionId: tabId, name: c?.name ?? '', gatewayRequest: 'demo-request', framed: true };
+  },
+  PSMOpenInBrowser: () => undefined,
+  PSMClose: () => undefined,
   SSHStart: async (tab: string, connectionId: string) => {
     const c = D.byId(connectionId) ?? tabConn.get(tab);
     await stages({ tabId: tab }, c);

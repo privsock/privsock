@@ -68,11 +68,9 @@ type Settings struct {
 	MySQLPath         string `json:"mysqlPath"`         // mysql client of the CLI tabs (MySQL / MariaDB)
 	OraclePath        string `json:"oraclePath"`        // Oracle client of the CLI tabs (sqlplus, or sql for SQLcl)
 
-	// PSM connections (vaulted accounts): "html5" (HTML5 gateway, in the
-	// browser; the RDP file when the platform has no gateway) or "rdp" (RDP
-	// file to the PSM server, in the RDP client), and the connection
-	// components used for RDP and SSH targets.
-	PSMMode         string `json:"psmMode"`
+	// PSM connections (vaulted accounts, always through the HTML5 gateway, in
+	// a tab): the connection components used for RDP and SSH targets. The
+	// former "psmMode" of old configurations is ignored when read.
 	PSMComponentRDP string `json:"psmComponentRdp"`
 	PSMComponentSSH string `json:"psmComponentSsh"`
 
@@ -205,7 +203,6 @@ func DefaultSettings() Settings {
 		PsqlPath:             "psql",
 		MySQLPath:            "mysql",
 		OraclePath:           "sqlplus",
-		PSMMode:              "html5",
 		PSMComponentRDP:      "PSM-RDP",
 		PSMComponentSSH:      "PSM-SSH",
 		SSHMode:              "embedded",
