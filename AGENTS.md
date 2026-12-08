@@ -1009,6 +1009,10 @@ releases and the site, fed automatically:
   points the links to GitHub (`/releases`), builds `release.json` from the GitHub releases
   API converted by `jq` to the fields `app.js` reads, and keeps the GitLab site as canonical
   URL. Served at https://privsock.github.io/privsock/.
+  The `github-pages` environment only lets the default branch deploy (GitHub's default rule,
+  "Tag … is not allowed to deploy"): a release event runs on its tag, so its job
+  `redeploy-from-main` only starts the workflow again on `main` (`gh workflow run`; a
+  `workflow_dispatch` made with the workflow's own token does start a run).
 - `.github/workflows/build.yml` only runs by hand (a tag pushed by the mirror must not start
   a second build); issues, wiki and pull requests belong on GitLab.
 

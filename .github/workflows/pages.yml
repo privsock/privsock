@@ -8,6 +8,11 @@
 # links to GitHub, reads the latest GitHub release for the download buttons,
 # and keeps the GitLab site as canonical URL (no duplicate content).
 #
+# The github-pages environment only lets the default branch deploy (GitHub's
+# default protection rule): a release event runs on its tag, so it does not
+# deploy itself but starts this workflow again on main (workflow_dispatch
+# events created with the workflow's own token do start a run).
+#
 # Repository setting: Settings → Pages → Source = "GitHub Actions".
 name: pages
 
@@ -29,7 +34,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A release: deploy from main (the new release is then the latest one).
+  redeploy-from-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run pages.yml --ref main -R "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
