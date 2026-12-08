@@ -480,6 +480,18 @@ RDP file to the PSM server).
   `Connection.RequireReason`; the UI asks for it), ticket fields with `ConnectPSMTicket`. The
   connection method is chosen by the `Accept` header, the convention of the vault's REST
   clients: always `* / *` (HTML5 gateway). The answer is JSON `{PSMGWURL, PSMGWRequest}`.
+- **Connection component**: each target platform of the vault enables its own (PSM-RDP,
+  PSM-SSH, PSMP-SSH, custom ones), and PSMConnect with another one fails with "EPVWA093E
+  Failed to get the relevant connection component". Before PSMConnect,
+  `pam.Client.PSMComponents(c.PlatformID)` reads the enabled ones of the account's platform
+  (`GET /PasswordVault/API/Platforms/Targets` → numeric ID, then
+  `/Platforms/Targets/{ID}/PrivilegedSessionManagement` → `PSMConnectors`; cached per
+  session; readable with an end-user token on the demo tenant) and
+  `pam.ChoosePSMComponent` keeps the configured component when enabled there, else
+  `PSM-<RDP|SSH>`, else one naming the protocol, else the first — PSMP-* (the SSH proxy,
+  no HTML5 gateway) only as a last resort; unknown list → the configured one. A refusal
+  still reported by the vault gives `pam.psm_component_unavailable` (component, platform,
+  enabled ones).
   A platform without HTML5 gateway answers with an RDP file whatever the header (checked on
   the demo tenant): refused with `pam.psm_no_html5_gateway` ("ask your administrator"). The
   former `psmMode` setting (HTML5 / RDP file) is gone; old configurations keep the key,

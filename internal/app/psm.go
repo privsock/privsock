@@ -18,6 +18,9 @@ import (
 // psmConnector opens PSM connections: a *pam.Client, a fake in the tests.
 type psmConnector interface {
 	PSMConnect(req pam.PSMRequest) (*pam.PSMConnection, error)
+	// PSMComponents lists the connection components enabled on a target
+	// platform of the vault (error: unknown, the configured one is used).
+	PSMComponents(platform string) ([]string, error)
 }
 
 var (
@@ -81,15 +84,28 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID stri
 		return ConnectResult{}, err
 	}
 	s := a.store.Settings()
-	component := s.PSMComponentRDP
+	configured := s.PSMComponentRDP
 	if c.Protocol == protoSSH {
-		component = s.PSMComponentSSH
+		configured = s.PSMComponentSSH
 	}
 	a.psmPending.Delete(tabID)
 	st.stage(stageCredentials)
-	conn, err := psmSource(client).PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
+	// The component must be one the account's platform enables (otherwise
+	// "EPVWA093E Failed to get the relevant connection component"): the
+	// configured one if enabled there, else one of the protocol.
+	src := psmSource(client)
+	enabled, _ := src.PSMComponents(c.PlatformID)
+	component := pam.ChoosePSMComponent(c.Protocol, configured, enabled)
+	conn, err := src.PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
 		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID)})
 	if err != nil {
+		if strings.Contains(err.Error(), "EPVWA093E") {
+			list := strings.Join(enabled, ", ")
+			if list == "" {
+				list = "—"
+			}
+			return ConnectResult{}, i18n.Errorf("pam.psm_component_unavailable", component, c.PlatformID, list)
+		}
 		return ConnectResult{}, err
 	}
 	if err := pam.CheckGatewayURL(conn.GatewayURL, claims.PlatformDomain, conn.VaultHost); err != nil {

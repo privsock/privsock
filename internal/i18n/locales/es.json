@@ -166,6 +166,7 @@
   "pam.password_expired_choose_new": "Su contraseña ha caducado: elija una nueva.",
   "pam.phone_call": "Llamada telefónica",
   "pam.pin_code_rejected": "código PIN rechazado: %s",
+  "pam.psm_component_unavailable": "el componente de conexión PSM %s no está activado en la plataforma %s de la cuenta (componentes activados: %s); cámbielo en Ajustes → RDP → Opciones avanzadas o consulte a su administrador",
   "pam.psm_failed": "conexión PSM imposible: %v",
   "pam.psm_gateway_not_allowed": "pasarela HTML5 rechazada: %s no pertenece al dominio de la plataforma PAM",
   "pam.psm_invalid_gateway_url": "URL de pasarela no válida",

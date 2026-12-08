@@ -166,6 +166,7 @@
   "pam.password_expired_choose_new": "Ihr Passwort ist abgelaufen: Wählen Sie ein neues.",
   "pam.phone_call": "Telefonanruf",
   "pam.pin_code_rejected": "PIN abgelehnt: %s",
+  "pam.psm_component_unavailable": "die PSM-Verbindungskomponente %s ist auf der Plattform %s des Kontos nicht aktiviert (aktivierte Komponenten: %s); ändern Sie sie unter Einstellungen → RDP → Erweiterte Optionen oder wenden Sie sich an Ihren Administrator",
   "pam.psm_failed": "PSM-Verbindung fehlgeschlagen: %v",
   "pam.psm_gateway_not_allowed": "HTML5-Gateway abgelehnt: %s gehört nicht zur Domäne der PAM-Plattform",
   "pam.psm_invalid_gateway_url": "ungültige Gateway-URL",

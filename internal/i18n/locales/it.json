@@ -166,6 +166,7 @@
   "pam.password_expired_choose_new": "La password è scaduta: scegline una nuova.",
   "pam.phone_call": "Chiamata telefonica",
   "pam.pin_code_rejected": "codice PIN rifiutato: %s",
+  "pam.psm_component_unavailable": "il componente di connessione PSM %s non è attivato sulla piattaforma %s dell'account (componenti attivati: %s); modificalo in Impostazioni → RDP → Opzioni avanzate o rivolgiti all'amministratore",
   "pam.psm_failed": "connessione PSM impossibile: %v",
   "pam.psm_gateway_not_allowed": "gateway HTML5 rifiutato: %s non appartiene al dominio della piattaforma PAM",
   "pam.psm_invalid_gateway_url": "URL del gateway non valido",

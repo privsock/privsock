@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -17,6 +18,17 @@ type fakePSM struct {
 	conn *pam.PSMConnection
 	err  error
 	reqs []pam.PSMRequest
+	// components: enabled components by platform (nil: the vault refuses to tell).
+	components map[string][]string
+}
+
+func (f *fakePSM) PSMComponents(platform string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.components == nil {
+		return nil, errors.New("not readable")
+	}
+	return f.components[platform], nil
 }
 
 func (f *fakePSM) PSMConnect(r pam.PSMRequest) (*pam.PSMConnection, error) {
@@ -153,4 +165,48 @@ func TestConnectPSMRefused(t *testing.T) {
 	f.err = errors.New("unused")
 	_, err = a.ConnectPSM("psm-5", pamConnectionID("acme", "zsp-1"), "")
 	wantErr(t, err, i18n.T("pam.psm_vaulted_only"))
+}
+
+// The connection component comes from the account's platform: the configured
+// one when enabled there, else the platform's own; a component refused by the
+// vault (EPVWA093E) gives a clear message with the enabled ones.
+func TestConnectPSMComponent(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	setAssets(a, "acme",
+		pam.Asset{ID: "173_5", Name: "srv01", Protocol: "rdp", Address: "srv01.corp", AccessMethod: "vaulted", PlatformID: "WinServerLocal"},
+		pam.Asset{ID: "180_1", Name: "dc01", Protocol: "rdp", Address: "dc01.corp", AccessMethod: "vaulted", PlatformID: "JCORP-WindowsDomainAccount"},
+		pam.Asset{ID: "176_4", Name: "lnx", Protocol: "ssh", Address: "lnx.corp", AccessMethod: "vaulted", PlatformID: "UnixSSHKeys"},
+	)
+	f := &fakePSM{
+		conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok", VaultHost: "acme.privilegecloud.example.test"},
+		components: map[string][]string{
+			"WinServerLocal":             {"PSM-RDP"},
+			"JCORP-WindowsDomainAccount": {"PSM-RDP-JCORP"},
+			"UnixSSHKeys":                {"PSMP-SSH", "PSM-SSH"},
+		},
+	}
+	usePSM(t, f, true)
+	for i, c := range []struct{ asset, want string }{{"173_5", "PSM-RDP"}, {"180_1", "PSM-RDP-JCORP"}, {"176_4", "PSM-SSH"}} {
+		if _, err := a.ConnectPSM(fmt.Sprintf("psm-c%d", i), pamConnectionID("acme", c.asset), ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != c.want {
+			t.Errorf("%s: component %s, want %s", c.asset, got, c.want)
+		}
+	}
+
+	// The vault refuses the component.
+	f.err = errors.New("PSM connection failed: CAWS00001E: EPVWA093E Failed to get the relevant connection component")
+	_, err := a.ConnectPSM("psm-c9", pamConnectionID("acme", "180_1"), "")
+	wantErr(t, err, i18n.Tf("pam.psm_component_unavailable", "PSM-RDP-JCORP", "JCORP-WindowsDomainAccount", "PSM-RDP-JCORP"))
+
+	// Components unknown (the vault does not describe its platforms): the setting.
+	f.err, f.components = nil, nil
+	if _, err := a.ConnectPSM("psm-c10", pamConnectionID("acme", "180_1"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != "PSM-RDP" {
+		t.Fatalf("fallback component %s", got)
+	}
 }

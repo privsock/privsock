@@ -47,6 +47,7 @@ type Client struct {
 	assets   *assets.IdsecAccessAssetsService
 	sso      *sso.IdsecSIASSOService
 	username string
+	psmCache psmComponentCache // PSM connection components of the vault's platforms
 }
 
 // NewClient builds the SDK services from a token obtained by Flow.

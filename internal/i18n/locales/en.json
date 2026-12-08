@@ -166,6 +166,7 @@
   "pam.password_expired_choose_new": "Your password has expired: choose a new one.",
   "pam.phone_call": "Phone call",
   "pam.pin_code_rejected": "PIN code rejected: %s",
+  "pam.psm_component_unavailable": "the PSM connection component %s is not enabled on the account's platform %s (enabled components: %s); change it in Settings → RDP → Advanced options or ask your administrator",
   "pam.psm_failed": "PSM connection failed: %v",
   "pam.psm_gateway_not_allowed": "HTML5 gateway refused: %s is not in the PAM platform's domain",
   "pam.psm_invalid_gateway_url": "invalid gateway URL",

@@ -166,6 +166,7 @@
   "pam.password_expired_choose_new": "Votre mot de passe a expiré : choisissez-en un nouveau.",
   "pam.phone_call": "Appel téléphonique",
   "pam.pin_code_rejected": "code PIN refusé : %s",
+  "pam.psm_component_unavailable": "le composant de connexion PSM %s n'est pas activé sur la plateforme %s du compte (composants activés : %s) ; changez-le dans Réglages → RDP → Options avancées ou demandez à votre administrateur",
   "pam.psm_failed": "connexion PSM impossible : %v",
   "pam.psm_gateway_not_allowed": "passerelle HTML5 refusée : %s n'appartient pas au domaine de la plateforme PAM",
   "pam.psm_invalid_gateway_url": "URL de passerelle invalide",
