@@ -969,8 +969,9 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
   message of an annotated tag (`git tag -a v1.0.6 -m "…"`) becomes the release notes.
 - **Website** (`pages` job, `website/`, https://privsock.gitlab.io/privsock/): static presentation and download page on GitLab
   Pages, plain HTML / CSS / JS without build tool. `website/build.sh` copies it into
-  `public/`, replaces `{{PROJECT_URL}}`, `{{SITE_URL}}` (`CI_PAGES_URL`), `{{RELEASES_URL}}`
-  and `{{CANONICAL_URL}}` (always the GitLab site) and writes `release.json` (latest release,
+  `public/`, replaces `{{PROJECT_URL}}`, `{{SITE_URL}}` (`CI_PAGES_URL`), `{{RELEASES_URL}}`,
+  `{{FILES_URL}}` (files of `main`: GitLab `/-/blob/main`, GitHub `/blob/main`) and
+  `{{CANONICAL_URL}}` (always the GitLab site) and writes `release.json` (latest release,
   from the releases API); `app.js` reads it for the download links, which otherwise point to
   the releases page. Deployed after each release and when `website/` changes on the default
   branch. Local preview: `website/build.sh /tmp/site && python3 -m http.server -d /tmp/site`.

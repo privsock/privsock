@@ -6,6 +6,8 @@
 #      {{SITE_URL}}       this site;
 #      {{RELEASES_URL}}   the releases page (GitLab: <project>/-/releases,
 #                         GitHub: <project>/releases);
+#      {{FILES_URL}}      the files of the default branch (GitLab:
+#                         <project>/-/blob/main, GitHub: <project>/blob/main);
 #      {{CANONICAL_URL}}  the reference site for search engines (the GitLab
 #                         one, also on the GitHub mirror: no duplicate content);
 #  - writes release.json, the latest release, used by app.js for the download
@@ -27,10 +29,12 @@ if [ -n "${GITHUB_REPOSITORY:-}" ]; then
   PROJECT_URL=${PROJECT_URL:-https://github.com/$GITHUB_REPOSITORY}
   SITE_URL=${SITE_URL:-https://$OWNER.github.io/$REPO}
   RELEASES_URL=${RELEASES_URL:-$PROJECT_URL/releases}
+  FILES_URL=${FILES_URL:-$PROJECT_URL/blob/main}
 else
   PROJECT_URL=${PROJECT_URL:-${CI_PROJECT_URL:-https://gitlab.com/privsock/privsock}}
   SITE_URL=${SITE_URL:-${CI_PAGES_URL:-$GITLAB_SITE}}
   RELEASES_URL=${RELEASES_URL:-$PROJECT_URL/-/releases}
+  FILES_URL=${FILES_URL:-$PROJECT_URL/-/blob/main}
 fi
 SITE_URL=${SITE_URL%/}
 CANONICAL_URL=${CANONICAL_URL:-$GITLAB_SITE}
@@ -43,7 +47,8 @@ cp -R "$ROOT/website/." "$OUT/"
 rm -rf "$OUT/build.sh" "$OUT/screenshots"
 for f in "$OUT"/*.html; do
   sed -e "s#{{PROJECT_URL}}#$PROJECT_URL#g" -e "s#{{SITE_URL}}#$SITE_URL#g" \
-      -e "s#{{RELEASES_URL}}#$RELEASES_URL#g" -e "s#{{CANONICAL_URL}}#$CANONICAL_URL#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      -e "s#{{RELEASES_URL}}#$RELEASES_URL#g" -e "s#{{FILES_URL}}#$FILES_URL#g" \
+      -e "s#{{CANONICAL_URL}}#$CANONICAL_URL#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done
 
 # Latest release (public project: no token needed). Missing release or API

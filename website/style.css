@@ -514,6 +514,38 @@ p { margin: 0; text-wrap: pretty; }
 .platform h3 { font-size: 22px; font-weight: 680; }
 .platform .req { color: var(--text-dim); font-size: 15px; margin-top: -6px; }
 .platform .note { font-size: 14px; color: var(--text-faint); line-height: 1.55; }
+/* A command to copy (macOS quarantine flag). */
+.cmd {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+.cmd code {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  user-select: all;
+}
+.cmd-copy {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.cmd-copy:hover { color: var(--text); }
 .platform:not(.recommended) .btn.primary {
   background: var(--surface);
   color: var(--text);
