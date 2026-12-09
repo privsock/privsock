@@ -187,10 +187,14 @@ release:
   needs: [upload]
   script:
     - echo "Release ${CI_COMMIT_TAG}"
+    # The notes go through a file: the release keyword puts an inline
+    # description into a shell command as is, and a tag message with double
+    # quotes broke it (v1.5.7).
+    - printf 'Privilege Socket %s\n\n%s\n' "$CI_COMMIT_TAG" "$CI_COMMIT_TAG_MESSAGE" > release-notes.md
   release:
     tag_name: $CI_COMMIT_TAG
     name: "Privilege Socket $CI_COMMIT_TAG"
-    description: "Privilege Socket $CI_COMMIT_TAG\n\n$CI_COMMIT_TAG_MESSAGE"
+    description: ./release-notes.md
     assets:
       links:
         - name: "macOS (Apple Silicon)"
