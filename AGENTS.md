@@ -141,9 +141,8 @@ status colours only for status, one `:focus-visible` ring.
     target through it —, after it = session), connected = done, closed before connecting =
     failed at the stage reached (`App.rdpStage`). External FreeRDP: done once started.
   - **PSM** (`ConnectPSMTicket`, the tab ID given by the interface): credentials around
-    `PSMConnect`, gateway once the gateway URL is checked (the frame loads), done reported by
-    the tab itself (`connectStages.handle`) on the frame's load event after its request was
-    posted. Stepper labels: Authentication, HTML5 gateway, PSM session.
+    `PSMConnect`, gateway once the gateway URL is checked, done once the session window is
+    open. Stepper labels: Authentication, HTML5 gateway, PSM session.
   - **SSH** (`SSHStart`; external terminal in `Connect`): credentials around
     `MFACachingSSHKey`, gateway before the dial, then `sshterm.Params.OnStage`: native engine
     session once the gateway accepted the key (after `ssh.Dial`) and ready = done once the
@@ -245,7 +244,8 @@ frontend/src/rdp            <canvas> display, keyboard/mouse, tab and detached w
 internal/sshterm            Embedded SSH and SFTP sessions (OpenSSH or x/crypto/ssh, TOFU on the gateway)
 internal/files              Listing, rename, delete and recursive copies local ⇄ SFTP
 frontend/src/sftp           File transfer tab (two panes, transfer queue)
-frontend/src/psm            PSM tab: the HTML5 gateway in a sandboxed iframe
+frontend/src/psm            PSM tab: follows the session window (or offers the browser)
+internal/psmwindow          PSM session window: native webview of the HTML5 gateway (macOS, Linux gtk3, Windows)
 internal/sqldb              Types shared by the database engines (explorer, results, operations)
 internal/pg                 PostgreSQL engine (pgx): introspection, queries, DDL, data editing
 internal/mysql              MySQL / MariaDB engine (go-sql-driver/mysql), same API as internal/pg
@@ -468,9 +468,10 @@ Client needed for the tab).
 
 Vaulted RDP and SSH accounts of the portal (`canUsePSM`: access method `vaulted`, account
 ID `<safe>_<account>`) can also open through PSM: "Open through PSM" in the context menu
-and the dashboard. The session opens **in a tab of the application** (`psm` tab kind): the
-platform's HTML5 gateway in a sandboxed iframe. There is **no direct PSM connection** (no
-RDP file to the PSM server).
+and the dashboard. The session opens **in a session window of its own** (macOS, Linux gtk3
+builds, Windows), followed by a tab of the application (`psm` tab kind); in other builds
+the tab offers the browser. There is **no direct PSM connection** (no RDP file to the PSM
+server).
 
 - `POST /PasswordVault/API/Accounts/{id}/PSMConnect` on the vault host
   (`<subdomain>.privilegecloud.<domain>`, the SDK's vault client with the platform token;
@@ -502,60 +503,65 @@ RDP file to the PSM server).
   from the vault client's base URL; never a bare top-level domain); otherwise
   `pam.psm_gateway_not_allowed`. A gateway hosted on another domain (self-hosted on a
   customer domain) is therefore refused.
-- **Framing check** (`pam.ProbeFraming` / `FramingAllowed`): a GET of the gateway URL without
-  query nor token (4 s, redirects followed) and its `X-Frame-Options` /
-  `Content-Security-Policy` `frame-ancestors`, judged for the application's origin
-  (`appOrigin`: `wails://localhost` on macOS / Linux, `http://wails.localhost` on Windows) as
-  the engines do: frame-ancestors wins over X-Frame-Options; `'none'` and `'self'` forbid
-  (the application is never the gateway's origin); `*` matches only http(s) / ws(s)
-  ancestors, so not `wails:`; scheme and host sources match by scheme + host;
-  X-Frame-Options DENY / SAMEORIGIN forbid, ALLOW-FROM and unknown values are ignored; no
-  header allows. An unreachable gateway counts as allowed (the frame shows what the real
-  request gets).
-- **Result**: `ConnectResult{action: "psm-tab", url, framed, gatewayRequest}`. Framed: the
-  one-time token goes to the interface once and is not kept by the backend; it travels
-  `App.openPsm` → `psm/psmRequests.ts` (memory, taken once) → `PsmTab`, never in the tabs'
-  state. Not framed: the token stays in the backend (`App.psmPending`, by tab, 5 minutes,
-  `PSMClose` when the tab closes) and the tab shows a notice with **Open in browser**
-  (`PSMOpenInBrowser`: a private temporary page that auto-posts the request,
-  `launch.PSMGatewayPage`, 0600, removed after 2 minutes; the request is used once).
-  Neither the token nor the page is ever logged.
-- **Tab** (`frontend/src/psm/PsmTab.tsx`): `SessionBar` (title, Reload, Disconnect = close
-  the tab, which asks first once connected) and an `<iframe name="psm-frame-<tab>">` without
-  `src`. On mount (per attempt) a hidden `<form method="post" target=<frame name>
-  action=PSMGWURL>` with the `PSMGWRequest` field is built in a ref, submitted once, then its
-  value cleared and the form removed (the entry list is built synchronously by `submit()`).
-  The frame's first load after that (not the empty `about:blank` one) marks the tab
-  connected. **Reload** = a new `ConnectPSM` in the same tab (`connect(c, tabId, 'psm')`,
-  the justification asked again): the request is one-time, a plain reload would post
-  nothing. Tab icon `MonitorPlay` in the target protocol's colour (`kindColor`).
-- **Isolation**: `sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock
-  allow-popups allow-modals allow-downloads"` (never `allow-top-navigation*` nor
-  `allow-popups-to-escape-sandbox`: the gateway cannot navigate the application away),
-  `referrerpolicy="no-referrer"`, `allow="clipboard-read; clipboard-write; fullscreen"`. The
-  gateway is another origin than the application (`allow-same-origin` keeps the gateway's
-  own origin), so it cannot read the parent, and the parent never reads the frame (only a
-  guarded `location.href === 'about:blank'` check, which throws on the gateway page). The
-  bindings cannot be reached from the frame: Wails v3.1 drops `wails:` IPC messages posted by
-  child frames (`pkg/application/application.go` `handleWindowMessage`, `childFrame` guard;
-  macOS reports the frame natively, Linux injects a child-frame guard script, WebView2
-  delivers `chrome.webview.postMessage` of the top document only), and runtime calls are
-  HTTP fetches to `/wails/runtime` with custom headers on the application's own scheme: a
-  cross-origin request from the frame needs a CORS preflight the asset server never answers
-  (and on Windows the https frame cannot fetch `http://wails.localhost`: mixed content).
-- **Keyboard**: shown in the focused tile, the tab focuses the frame (like the terminals); a
-  click into the frame focuses its tile (window `blur` with the frame active → `focusin`);
-  key events inside a cross-origin frame never reach the parent document, so the
-  application's shortcuts do not fire while the gateway has the focus (⌘⇧W, ⌘\ … need a
-  click outside the frame first).
-- **Tiles**: moving the tab between tiles only moves its pane (no reinsertion in the DOM,
-  checked by `TileArea.test.tsx`), so the frame does not reload. **Detach** is disabled for
-  PSM tabs (tooltip / notice `tiles.detach_unavailable_psm`): moving an iframe to another
-  window reloads it and its request is spent; a detached PSM window would need a fresh
-  `ConnectPSM` there.
-- **Not verified on a tenant with an HTML5 gateway**: the gateway's framing headers, whether
-  it needs third-party cookies (WebKit blocks them in frames of another site), its host name
-  (platform domain or not), clipboard and full screen inside the frame.
+- **The gateway needs the user's platform token** (checked on the demo tenant, gateway
+  `<subdomain>.webaccess.<domain>/guac/direct`): the POST of `PSMGWRequest` alone gets 403
+  whatever its headers (Origin, Referer, Sec-Fetch-*: no effect); with
+  `Authorization: Bearer <platform token>` or the portal's session cookie
+  `idToken-<tenant ID>` (a browser signed in to the portal has it, domain of the platform)
+  it gets 200 and the session page; a malformed request gets 400. As a form field the token
+  is ignored (403). A frame of the application cannot do it: a form cannot carry the header,
+  and WebKit sends no cookie of another site from a frame (a cookie put in the webview's
+  store for the gateway host was not sent; the gateway's own cookies would be blocked the
+  same way). Hence the session window.
+- **Session window** (`internal/psmwindow`): a native window with its own webview created
+  by the application, **not a Wails window** (no runtime, no bindings, no asset scheme: a
+  remote page in a Wails window could reach the IPC). One window per tab
+  (`psmwindow.Session.ID` = tab ID; a new connection replaces it). Before the request, the
+  portal's session cookies (`App.portalCookies`: `idToken-<tenant ID>` = the platform
+  token, `loggedIn-<tenant ID>` = true, `tenantSubdomain`; host-only for the gateway host,
+  Secure, HttpOnly, SameSite=None, session) go in the window's own store — the set checked
+  on the demo tenant (200). The gateway is the window's main document, so they are
+  first-party cookies there. Per system:
+  - **macOS** (`psmwindow_darwin.m`): `NSWindow` + `WKWebView`, non-persistent website data
+    store (memory only); the first navigation is a `POST` of `PSMGWRequest` with
+    `Authorization: Bearer <platform token>` too. The delegate handles file inputs
+    (`NSOpenPanel`), downloads (`WKDownload`, `NSSavePanel` in Downloads), `alert` /
+    `confirm` / `prompt` (sheets), new windows (http(s) → default browser) and
+    `window.close()`. Closing loads an empty page (ends the gateway's connection).
+  - **Linux** (`psmwindow_linux.c`, gtk3 builds only: `linux && gtk3`, the toolkit of the
+    application's Linux builds): `GtkWindow` + `WebKitWebView` in an ephemeral
+    `WebKitWebContext` (memory only); cookies through its `WebKitCookieManager` (libsoup 3
+    `SoupCookie`), then `webkit_web_view_load_html` of a page that auto-posts the request
+    (`postPage`: WebKitGTK cannot load a POST); file chooser, downloads and script dialogs
+    are WebKitGTK's own; new windows → default browser; `close` signal → window destroyed.
+  - **Windows** (`psmwindow_windows.go`, pure Go): a Win32 window (class
+    `PrivsockPSMSession`, the application's icon) + its own WebView2 (`go-webview2`
+    `edge.Chromium`, profile `%LocalAppData%\privsock\psm-webview`, separate from the
+    application's; cookies deleted before and after each session); web messages and host
+    objects disabled; cookies through the WebView2 cookie manager, then `NavigateToString`
+    of the auto-posting page. Runs on the UI thread (`application.InvokeSync`; Wails'
+    message loop dispatches its messages). Downloads, file inputs and dialogs are
+    WebView2's own.
+  Devtools builds make the windows inspectable. File transfer and clipboard inside the
+  session are platform settings of the administrator (the gateway says "disabled for this
+  session" otherwise). Linux and Windows are **not verified on a tenant yet**.
+- **Result**: `ConnectResult{action: "psm-tab", url, window}`. `window`: the window is
+  open, stage done, the tab connected; the request never reaches the interface nor stays in
+  the backend. Otherwise (builds without session windows) the request stays in the
+  backend (`App.psmPending`, by tab, 5 minutes, `PSMClose` when the tab closes) and the tab
+  offers **Open in browser** (`PSMOpenInBrowser`: a private temporary page that auto-posts
+  the request, `launch.PSMGatewayPage`, 0600, removed after 2 minutes; the request is used
+  once; works when that browser is signed in to the portal). Neither the request, the token
+  nor the page is ever logged.
+- **Tab** (`frontend/src/psm/PsmTab.tsx`): `SessionBar` (title, Show the window, Reload,
+  Disconnect = close the tab, which asks first once connected; closing the tab closes the
+  window: `PSMClose`), a notice "the session shows in its own window" with **Show the
+  window** (`PSMFocus`; false = closed → tab closed). The window closed by the user or the
+  gateway: `psmwindow.OnClosed` → event `psm:closed` (tab ID) → tab closed with **Reload**.
+  **Reload** = a new `ConnectPSM` for the same tab (`connect(c, tabId, 'psm')`, the
+  justification asked again): the request is one-time. Tab icon `MonitorPlay` in the target
+  protocol's colour (`kindColor`). **Detach** stays disabled (`tiles.detach_unavailable_psm`):
+  the session already has its window.
 - The portal's `workflowStatus.dual_control.status` is kept (`Connection.ApprovalStatus`)
   for the access requests.
 
@@ -1181,8 +1187,10 @@ never contains typed characters; the report's `info.txt` and `sftp.log` are in E
 - RDP shared folders: only the exchange folder and the chosen folders are exposed to
   sessions. Uncheck the exchange folder to expose none.
 - The PAM session is not persisted: a new authentication is required at each launch.
-- PSM: the HTML5 gateway runs in a sandboxed cross-origin iframe of a tab (no top
-  navigation, no referrer), its URL checked against the platform's domains; the one-time
-  request is posted once and never logged nor kept (see "PSM connections").
+- PSM: the HTML5 gateway runs in a session window of its own (a native webview, not a
+  Wails window: no runtime nor bindings; its own cookie store, in memory on macOS and
+  Linux, cleared before and after each session on Windows), its URL checked against
+  the platform's domains; the one-time request and the platform token go to the gateway
+  only, never logged nor kept (see "PSM connections").
 - The SDK sends limited telemetry. To disable it, set
   `IDSEC_DISABLE_TELEMETRY_COLLECTION=true`.

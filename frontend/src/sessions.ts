@@ -12,11 +12,9 @@ export interface SessionTab {
   protocol?: Protocol;
   title: string;
   status: string;
-  url?: string; // rdp: viewer stream; psm: the HTML5 gateway (its token is never here: psm/psmRequests.ts)
-  /** psm: the gateway lets the application frame its pages (false: notice and browser fallback). */
-  framed?: boolean;
-  /** psm: connection attempt, bumped by each new gateway request (the tab posts it once). */
-  attempt?: number;
+  url?: string; // rdp: viewer stream; psm: the HTML5 gateway
+  /** psm: the session shows in its own window (false: the tab offers the browser). */
+  window?: boolean;
   detached?: boolean;
   tenant: string; // PAM tenant the session was opened through (closed with its sign-out)
 }

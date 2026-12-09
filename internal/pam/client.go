@@ -142,6 +142,9 @@ func (c *Client) currentToken() (string, error) {
 	return tok.Token, nil
 }
 
+// PlatformToken is the current platform token (the PSM gateway asks for it).
+func (c *Client) PlatformToken() (string, error) { return c.currentToken() }
+
 // Renew renews the platform token when it is about to expire (the SDK
 // refreshes it with the refresh token within a minute of its expiry; it does
 // nothing otherwise). The token lives about 15 minutes; an error means the

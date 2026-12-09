@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
 	"privsock/internal/i18n"
 	"privsock/internal/pam"
+	"privsock/internal/psmwindow"
 )
 
 // fakePSM answers PSMConnect like the vault, and records the requests.
@@ -31,6 +33,8 @@ func (f *fakePSM) PSMComponents(platform string) ([]string, error) {
 	return f.components[platform], nil
 }
 
+func (f *fakePSM) PlatformToken() (string, error) { return "plat-tok", nil }
+
 func (f *fakePSM) PSMConnect(r pam.PSMRequest) (*pam.PSMConnection, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -42,25 +46,46 @@ func (f *fakePSM) PSMConnect(r pam.PSMRequest) (*pam.PSMConnection, error) {
 	return &c, nil
 }
 
-// usePSM installs the fake vault, the framing answer of the gateway and a
-// browser that records the pages it is asked to open.
-func usePSM(t *testing.T, f *fakePSM, framed bool) *[]string {
+// psmWindows records the session windows: opened, focused, closed.
+type psmWindows struct {
+	opened  []psmwindow.Session
+	closed  []string
+	openErr error
+	shown   map[string]bool
+}
+
+// usePSM installs the fake vault, session windows (or none: the browser
+// fallback) and a browser that records the pages it is asked to open.
+func usePSM(t *testing.T, f *fakePSM, windows bool) (*[]string, *psmWindows) {
 	t.Helper()
-	oldSrc, oldProbe, oldOpen := psmSource, probeFraming, openWithSystem
+	oldSrc, oldOpen := psmSource, openWithSystem
+	oldSup, oldWin, oldFocus, oldClose := psmWindowSupported, openPSMWindow, focusPSMWindow, closePSMWindow
 	var opened []string
+	w := &psmWindows{shown: map[string]bool{}}
 	psmSource = func(*pam.Client) psmConnector { return f }
-	probeFraming = func(gw, origin string) (bool, string) {
-		if strings.Contains(gw, "tok") {
-			t.Errorf("token sent to the framing probe: %s", gw)
+	psmWindowSupported = windows
+	openPSMWindow = func(s psmwindow.Session) error {
+		if w.openErr != nil {
+			return w.openErr
 		}
-		return framed, ""
+		w.opened = append(w.opened, s)
+		w.shown[s.ID] = true
+		return nil
+	}
+	focusPSMWindow = func(id string) bool { return w.shown[id] }
+	closePSMWindow = func(id string) {
+		w.closed = append(w.closed, id)
+		delete(w.shown, id)
 	}
 	openWithSystem = func(p string) error {
 		opened = append(opened, p)
 		return nil
 	}
-	t.Cleanup(func() { psmSource, probeFraming, openWithSystem = oldSrc, oldProbe, oldOpen })
-	return &opened
+	t.Cleanup(func() {
+		psmSource, openWithSystem = oldSrc, oldOpen
+		psmWindowSupported, openPSMWindow, focusPSMWindow, closePSMWindow = oldSup, oldWin, oldFocus, oldClose
+	})
+	return &opened, w
 }
 
 func psmApp(t *testing.T) (*App, string) {
@@ -74,24 +99,31 @@ func psmApp(t *testing.T) (*App, string) {
 	return a, pamConnectionID("acme", "173_5")
 }
 
-// The gateway in a tab: action psm-tab with the URL and the token (framed),
-// stages credentials then gateway on the tab; nothing kept for the browser.
-func TestConnectPSMFramed(t *testing.T) {
+// The gateway in its session window: the request posted there with the
+// platform token (and the portal's cookies), stages up to done; nothing kept
+// for the browser. Focus and Close reach the window; its closing by the user
+// reaches the interface.
+func TestConnectPSMWindow(t *testing.T) {
 	a, id := psmApp(t)
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-1", VaultHost: "acme.privilegecloud.example.test"}}
-	usePSM(t, f, true)
+	_, w := usePSM(t, f, true)
 	log := recordStages(a)
 	res, err := a.ConnectPSM("psm-1", id, " because ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Action != "psm-tab" || res.URL != "https://gw.example.test/guac/" || res.GatewayRequest != "tok-1" || !res.Framed || res.SessionID != "psm-1" || res.Name != "srv01" {
+	if res.Action != "psm-tab" || res.URL != "https://gw.example.test/guac/" || !res.Window || res.SessionID != "psm-1" || res.Name != "srv01" {
 		t.Fatalf("result %+v", res)
 	}
 	if r := f.reqs[0]; r.AccountID != "173_5" || r.ConnectionComponent != "PSM-RDP" || r.Reason != "because" {
 		t.Fatalf("request %+v", r)
 	}
-	log.want(t, "credentials", "gateway")
+	want := []psmwindow.Session{{ID: "psm-1", Title: "srv01 (PSM)", URL: "https://gw.example.test/guac/", Request: "tok-1", Bearer: "plat-tok",
+		Cookies: []psmwindow.Cookie{{Name: "idToken-T1", Value: "plat-tok"}, {Name: "loggedIn-T1", Value: "true"}, {Name: "tenantSubdomain", Value: "acme"}}}}
+	if !reflect.DeepEqual(w.opened, want) {
+		t.Fatalf("windows %+v", w.opened)
+	}
+	log.want(t, "credentials", "gateway", "done")
 	for _, ev := range log.all() {
 		if ev.TabID != "psm-1" || ev.ConnectionID != id {
 			t.Fatalf("event %+v", ev)
@@ -101,19 +133,38 @@ func TestConnectPSMFramed(t *testing.T) {
 		t.Fatal("token kept by the backend")
 	}
 	wantErr(t, a.PSMOpenInBrowser("psm-1"), i18n.T("app.psm_request_expired"))
+
+	if !a.PSMFocus("psm-1") {
+		t.Fatal("window not shown")
+	}
+	var events []string
+	a.onEmit = func(name string, data ...any) { events = append(events, fmt.Sprint(name, data)) }
+	a.psmWindowClosed("psm-1")
+	if !reflect.DeepEqual(events, []string{"psm:closed[psm-1]"}) {
+		t.Fatalf("events %v", events)
+	}
+	a.PSMClose("psm-1")
+	if !reflect.DeepEqual(w.closed, []string{"psm-1"}) || a.PSMFocus("psm-1") {
+		t.Fatalf("closed %v", w.closed)
+	}
+
+	// A window that cannot open: an error, the stages fail.
+	w.openErr = errors.New("no window")
+	_, err = a.ConnectPSM("psm-2", id, "")
+	wantErr(t, err, "no window")
 }
 
-// A gateway that refuses frames: no token to the interface, kept for "Open
-// in browser" (once), which writes a private page posting it.
-func TestConnectPSMNotFramed(t *testing.T) {
+// No session windows: no token to the interface, kept for "Open in browser"
+// (once), which writes a private page posting it.
+func TestConnectPSMBrowser(t *testing.T) {
 	a, id := psmApp(t)
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-2"}}
-	opened := usePSM(t, f, false)
+	opened, _ := usePSM(t, f, false)
 	res, err := a.ConnectPSMTicket("psm-2", id, "", "ServiceNow", " INC1 ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Action != "psm-tab" || res.Framed || res.GatewayRequest != "" || res.URL == "" {
+	if res.Action != "psm-tab" || res.Window || res.URL == "" {
 		t.Fatalf("result %+v", res)
 	}
 	if r := f.reqs[0]; r.TicketingSystem != "ServiceNow" || r.TicketID != "INC1" {

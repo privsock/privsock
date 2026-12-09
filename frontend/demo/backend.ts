@@ -110,16 +110,21 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
         return { action: 'db', url: '', sessionId, name: c?.name ?? '' };
     }
   },
-  // PSM: the "gateway" is a static page of the demo (psm-gateway.html), framed.
+  // PSM: the session window of the real application (a native window) is drawn
+  // over the page, showing the demo's static gateway page (psm-gateway.html).
   ConnectPSM: async (tabId: string, id: string) => {
     const c = D.byId(id);
     emit('connect:stage', { tabId, connectionId: id, stage: 'credentials' });
     await wait(300);
     emit('connect:stage', { tabId, connectionId: id, stage: 'gateway' });
-    return { action: 'psm-tab', url: new URL('psm-gateway.html', location.href).href, sessionId: tabId, name: c?.name ?? '', gatewayRequest: 'demo-request', framed: true };
+    const url = new URL('psm-gateway.html', location.href).href;
+    psmWindow(tabId, `${c?.name ?? ''} (PSM)`, url);
+    emit('connect:stage', { tabId, connectionId: id, stage: 'done' });
+    return { action: 'psm-tab', url, sessionId: tabId, name: c?.name ?? '', window: true };
   },
   PSMOpenInBrowser: () => undefined,
-  PSMClose: () => undefined,
+  PSMFocus: (tabId: string) => !!document.getElementById(`demo-psm-${tabId}`),
+  PSMClose: (tabId: string) => document.getElementById(`demo-psm-${tabId}`)?.remove(),
   SSHStart: async (tab: string, connectionId: string) => {
     const c = D.byId(connectionId) ?? tabConn.get(tab);
     await stages({ tabId: tab }, c);
@@ -186,6 +191,18 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       ? { sessionId: id, url: `ws://demo.rdp/${id}?w=${Math.floor(innerWidth * devicePixelRatio)}&h=${Math.floor((innerHeight - 36) * devicePixelRatio)}`, title: 'jump-win01', width: innerWidth, height: innerHeight }
       : null,
 };
+
+/** A PSM session window (title bar, the gateway page) over the application. */
+function psmWindow(tabId: string, title: string, url: string) {
+  document.getElementById(`demo-psm-${tabId}`)?.remove();
+  const win = Object.assign(document.createElement('div'), { id: `demo-psm-${tabId}`, className: 'demo-psm-window' });
+  const bar = Object.assign(document.createElement('div'), { className: 'demo-psm-title' });
+  const lights = Object.assign(document.createElement('div'), { className: 'demo-traffic-lights' });
+  lights.append(...[0, 1, 2].map(() => document.createElement('i')));
+  bar.append(lights, Object.assign(document.createElement('span'), { textContent: title }));
+  win.append(bar, Object.assign(document.createElement('iframe'), { src: url, title }));
+  document.body.appendChild(win);
+}
 
 export function handle(method: string, args: unknown[]): unknown {
   const h = handlers[method];

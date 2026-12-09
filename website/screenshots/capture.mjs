@@ -118,7 +118,7 @@ const scenes = {
   psm: {
     setup: 'home',
     run: async (page) => {
-      // A vaulted account through PSM: the HTML5 gateway (a static page of the demo) in a tab.
+      // A vaulted account through PSM: the HTML5 gateway (a static page of the demo) in its session window.
       await open(page, 'web01');
       await page.click(conn('fileserver01'), { button: 'right' });
       await pause(page, 200);

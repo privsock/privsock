@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { AskProvider, useAsk } from '../components/Ask';
 import { confirmCloseSession } from '../components/confirmClose';
@@ -9,26 +9,17 @@ import { connectStages } from '../components/connectStages';
 import { canDetach, detachUnavailable, tabMenuItems } from '../app/tiles/tabMenu';
 import { initialLayout, insertTab } from '../app/tiles/layout';
 import type { SessionTab } from '../sessions';
-import PsmTab, { psmFrameName, PsmTabProps } from './PsmTab';
-import { putPsmRequest, takePsmRequest } from './psmRequests';
+import PsmTab, { PsmTabProps } from './PsmTab';
 
-const mocks = vi.hoisted(() => ({ psmOpenInBrowser: vi.fn(), setConfirmCloseSession: vi.fn() }));
+const mocks = vi.hoisted(() => ({ psmOpenInBrowser: vi.fn(), psmFocus: vi.fn(), setConfirmCloseSession: vi.fn() }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), api: mocks }));
 vi.mock('@wailsio/runtime', () => ({ Events: { On: vi.fn(() => () => {}) }, Clipboard: {} }));
 
 const GW = 'https://gw.example.test/guac/';
 
-/** What each form submission sent: read at submit time (jsdom does not navigate). */
-let posts: { action: string; method: string; target: string; fields: Record<string, string>; connected: boolean }[] = [];
-
 beforeEach(() => {
-  posts = [];
   mocks.psmOpenInBrowser.mockReset().mockResolvedValue(undefined);
-  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
-    const fields: Record<string, string> = {};
-    new FormData(this).forEach((v, k) => (fields[k] = String(v)));
-    posts.push({ action: this.action, method: this.method, target: this.target, fields, connected: this.isConnected });
-  });
+  mocks.psmFocus.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -40,64 +31,60 @@ const props = (over: Partial<PsmTabProps> = {}): PsmTabProps => ({
   connectionId: 'pam:acme:173_5',
   title: 'srv01 (PSM)',
   protocol: 'rdp',
-  status: 'connecting',
+  status: 'connected',
   url: GW,
-  framed: true,
-  attempt: 1,
+  window: true,
   active: true,
-  focused: true,
   onStatus: vi.fn(),
   onReload: vi.fn(),
   onClose: vi.fn(),
   ...over,
 });
 
-const frame = () => document.querySelector('iframe') as HTMLIFrameElement;
+const notice = () => document.querySelector('.psm-notice strong')?.textContent;
 
 describe('PsmTab', () => {
-  it('posts the one-time request once to its own frame, then forgets it', () => {
-    putPsmRequest('psm-1', { url: GW, token: 'tok-secret' });
-    const p = props();
-    const { rerender } = render(<PsmTab {...p} />);
-    expect(posts).toEqual([{ action: GW, method: 'post', target: psmFrameName('psm-1'), fields: { PSMGWRequest: 'tok-secret' }, connected: true }]);
-    expect(frame().name).toBe(psmFrameName('psm-1'));
-    // Nothing left: not in the DOM, not in the store.
-    expect(document.querySelector('form')).toBeNull();
-    expect(document.body.innerHTML).not.toContain('tok-secret');
-    expect(takePsmRequest('psm-1')).toBeUndefined();
-    // A new render of the same attempt posts nothing.
-    rerender(<PsmTab {...p} status="connected" />);
-    expect(posts).toHaveLength(1);
-    // A new attempt (Reload) posts its own request, in a new frame.
-    const first = frame();
-    putPsmRequest('psm-1', { url: GW, token: 'tok-2' });
-    rerender(<PsmTab {...p} attempt={2} />);
-    expect(posts.map((x) => x.fields.PSMGWRequest)).toEqual(['tok-secret', 'tok-2']);
-    expect(frame()).not.toBe(first);
-  });
-
-  it('sandboxes the gateway frame', () => {
-    putPsmRequest('psm-1', { url: GW, token: 'x' });
+  it('never shows the gateway itself: no frame', () => {
     render(<PsmTab {...props()} />);
-    const f = frame();
-    const sandbox = f.getAttribute('sandbox')!.split(' ');
-    expect(sandbox.sort()).toEqual(
-      ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-pointer-lock', 'allow-popups', 'allow-same-origin', 'allow-scripts'].sort(),
-    );
-    expect(sandbox.some((s) => s.startsWith('allow-top-navigation') || s === 'allow-popups-to-escape-sandbox')).toBe(false);
-    expect(f.getAttribute('referrerpolicy')).toBe('no-referrer');
-    expect(f.getAttribute('allow')).toBe('clipboard-read; clipboard-write; fullscreen');
-    // Never a src: the gateway only gets the posted request.
-    expect(f.getAttribute('src')).toBeNull();
+    expect(document.querySelector('iframe')).toBeNull();
   });
 
-  it('shows the steps until the gateway page loads, then is connected', () => {
-    putPsmRequest('psm-1', { url: GW, token: 'x' });
+  it('follows the session window, and brings it to the front', async () => {
+    const user = userEvent.setup();
+    const p = props();
+    render(<PsmTab {...p} />);
+    expect(notice()).toBe(t('psm.window_open'));
+    const buttons = screen.getAllByRole('button', { name: t('psm.show_window') });
+    expect(buttons).toHaveLength(2); // session bar and notice
+    await user.click(buttons[1]);
+    expect(mocks.psmFocus).toHaveBeenCalledWith('psm-1');
+    expect(p.onStatus).not.toHaveBeenCalled();
+  });
+
+  it('shows a window found closed as closed', async () => {
+    const user = userEvent.setup();
+    mocks.psmFocus.mockResolvedValue(false);
+    const p = props();
+    render(<PsmTab {...p} />);
+    await user.click(screen.getAllByRole('button', { name: t('psm.show_window') })[0]);
+    expect(p.onStatus).toHaveBeenCalledWith('psm-1', 'closed');
+  });
+
+  it('offers a new connection once the window is closed', async () => {
+    const user = userEvent.setup();
+    const p = props({ status: 'closed' });
+    render(<PsmTab {...p} />);
+    expect(notice()).toBe(t('psm.window_closed'));
+    expect(screen.queryByRole('button', { name: t('psm.show_window') })).toBeNull();
+    await user.click(within(document.querySelector<HTMLElement>('.psm-notice')!).getByRole('button'));
+    expect(p.onReload).toHaveBeenCalledOnce();
+  });
+
+  it('shows the steps while connecting', () => {
     connectStages.reset({ tabId: 'psm-1' });
     act(() => connectStages.handle({ tabId: 'psm-1', stage: 'credentials' }));
     act(() => connectStages.handle({ tabId: 'psm-1', stage: 'gateway' }));
-    const p = props();
-    render(<PsmTab {...p} />);
+    render(<PsmTab {...props({ status: 'connecting', url: undefined, window: undefined })} />);
     const steps = screen.getAllByRole('listitem');
     expect(steps.map((li) => li.textContent)).toEqual([
       expect.stringContaining(t('connect.step_credentials')),
@@ -105,64 +92,13 @@ describe('PsmTab', () => {
       expect.stringContaining(t('connect.step_psm_session')),
     ]);
     expect(steps[1].classList.contains('current')).toBe(true);
-    // The gateway page is another origin: its location cannot be read.
-    Object.defineProperty(frame(), 'contentWindow', {
-      get: () => ({
-        get location() {
-          throw new DOMException('cross-origin', 'SecurityError');
-        },
-      }),
-    });
-    fireEvent.load(frame());
-    expect(p.onStatus).toHaveBeenCalledWith('psm-1', 'connected');
-    expect(connectStages.tab('psm-1')).toEqual({ stage: 'done' });
+    expect(document.querySelector('.psm-notice')).toBeNull();
   });
 
-  it('ignores the load of the empty frame', () => {
-    putPsmRequest('psm-1', { url: GW, token: 'x' });
-    const p = props();
-    render(<PsmTab {...p} />);
-    Object.defineProperty(frame(), 'contentWindow', { get: () => ({ location: { href: 'about:blank' } }) });
-    fireEvent.load(frame());
-    expect(p.onStatus).not.toHaveBeenCalled();
-  });
-
-  it('gives the keyboard to the frame when shown in the focused tile', async () => {
-    vi.useFakeTimers();
-    try {
-      putPsmRequest('psm-1', { url: GW, token: 'x' });
-      const p = props({ focused: false });
-      const { rerender } = render(<PsmTab {...p} />);
-      act(() => void vi.advanceTimersByTime(100));
-      expect(document.activeElement).not.toBe(frame());
-      rerender(<PsmTab {...p} focused />);
-      act(() => void vi.advanceTimersByTime(100));
-      expect(document.activeElement).toBe(frame());
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('focuses its tile when the window loses the focus to the frame', () => {
-    putPsmRequest('psm-1', { url: GW, token: 'x' });
-    const onFocus = vi.fn();
-    render(
-      <div onFocusCapture={onFocus}>
-        <PsmTab {...props({ focused: false })} />
-      </div>,
-    );
-    frame().focus();
-    onFocus.mockClear();
-    fireEvent.blur(window);
-    expect(onFocus).toHaveBeenCalledOnce();
-  });
-
-  it('offers the browser when the gateway refuses frames', async () => {
+  it('offers the browser without session windows', async () => {
     const user = userEvent.setup();
-    render(<PsmTab {...props({ framed: false, status: 'closed' })} />);
-    expect(frame()).toBeNull();
-    expect(posts).toHaveLength(0);
-    expect(screen.getByText(t('psm.framing_refused'))).toBeTruthy();
+    render(<PsmTab {...props({ window: false, status: 'closed' })} />);
+    expect(notice()).toBe(t('psm.browser_only'));
     await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
     expect(mocks.psmOpenInBrowser).toHaveBeenCalledWith('psm-1');
     expect(screen.getByText(t('psm.opened_in_browser'))).toBeTruthy();
@@ -172,7 +108,7 @@ describe('PsmTab', () => {
   it('shows the error of the browser fallback with Reload', async () => {
     const user = userEvent.setup();
     mocks.psmOpenInBrowser.mockRejectedValue(new Error('expired'));
-    const p = props({ framed: false, status: 'closed' });
+    const p = props({ window: false, status: 'closed' });
     render(<PsmTab {...p} />);
     await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
     expect(screen.getByText('expired')).toBeTruthy();
@@ -184,7 +120,7 @@ describe('PsmTab', () => {
     const user = userEvent.setup();
     connectStages.reset({ tabId: 'psm-1' });
     act(() => connectStages.fail({ tabId: 'psm-1' }, 'no gateway'));
-    const p = props({ url: undefined, framed: undefined, status: 'error', attempt: 0 });
+    const p = props({ url: undefined, window: undefined, status: 'error' });
     render(<PsmTab {...p} />);
     expect(screen.getByText('no gateway')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: new RegExp(t('common.reconnect')) }));
@@ -197,7 +133,7 @@ describe('PsmTab', () => {
 /** The tab as App wires it: its status in the tabs, Disconnect = closeTab (asks when connected). */
 function Wired({ onClosed }: { onClosed: () => void }) {
   const ask = useAsk();
-  const [status, setStatus] = useState('connecting');
+  const [status, setStatus] = useState('connected');
   return (
     <PsmTab
       {...props({ status, onStatus: (_, s) => setStatus(s) })}
@@ -210,17 +146,14 @@ function Wired({ onClosed }: { onClosed: () => void }) {
 }
 
 describe('PSM tab closing', () => {
-  it('asks before closing once the gateway session is shown', async () => {
+  it('asks before closing while the session window is open', async () => {
     const user = userEvent.setup();
     const closed = vi.fn();
-    putPsmRequest('psm-1', { url: GW, token: 'x' });
     render(
       <AskProvider>
         <Wired onClosed={closed} />
       </AskProvider>,
     );
-    Object.defineProperty(frame(), 'contentWindow', { get: () => null });
-    fireEvent.load(frame());
     await user.click(screen.getByRole('button', { name: t('rdp.disconnect') }));
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain('srv01 (PSM)');
@@ -234,7 +167,7 @@ describe('PSM tab closing', () => {
 
 describe('PSM tab menu', () => {
   it('cannot be detached, with the reason', () => {
-    const tab: SessionTab = { kind: 'psm', tabId: 'psm-1', connectionId: 'c', title: 'srv01 (PSM)', status: 'connected', tenant: 'acme', url: GW, framed: true };
+    const tab: SessionTab = { kind: 'psm', tabId: 'psm-1', connectionId: 'c', title: 'srv01 (PSM)', status: 'connected', tenant: 'acme', url: GW, window: true };
     expect(canDetach(tab)).toBe(false);
     expect(detachUnavailable(tab)).toBe(t('tiles.detach_unavailable_psm'));
     const items = tabMenuItems(insertTab(initialLayout(), 'psm-1'), tab, { split: vi.fn(), moveTo: vi.fn(), detach: vi.fn(), attach: vi.fn(), close: vi.fn() });

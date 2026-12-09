@@ -1,19 +1,21 @@
 package app
 
 import (
-	"runtime"
 	"strings"
 	"time"
 
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
 	"privsock/internal/pam"
+	"privsock/internal/psmwindow"
 )
 
-// PSM connections (vaulted accounts) open in a tab of the application: the
-// vault's HTML5 gateway in a sandboxed iframe, which posts the one-time
-// request token once. There is no direct PSM connection (the RDP file of a
-// platform without gateway is refused). See AGENTS.md, "PSM connections".
+// PSM connections (vaulted accounts) open in a session window of their own
+// (internal/psmwindow: a native webview whose main document is the vault's
+// HTML5 gateway, separate from the application's), followed by a tab of the
+// application. Where there are no session windows, the tab offers the
+// browser. There is no direct PSM connection (the RDP file of a platform
+// without gateway is refused). See AGENTS.md, "PSM connections".
 
 // psmConnector opens PSM connections: a *pam.Client, a fake in the tests.
 type psmConnector interface {
@@ -21,18 +23,24 @@ type psmConnector interface {
 	// PSMComponents lists the connection components enabled on a target
 	// platform of the vault (error: unknown, the configured one is used).
 	PSMComponents(platform string) ([]string, error)
+	// PlatformToken is the user's current platform token: the gateway
+	// refuses (403) a request that does not come with it.
+	PlatformToken() (string, error)
 }
 
 var (
 	// psmSource returns the PSM connector of a tenant's client.
 	psmSource = func(c *pam.Client) psmConnector { return c }
-	// probeFraming asks the gateway whether the application may frame it.
-	probeFraming = pam.ProbeFraming
+	// Session windows (replaced in the tests).
+	psmWindowSupported = psmwindow.Supported
+	openPSMWindow      = psmwindow.Open
+	focusPSMWindow     = psmwindow.Focus
+	closePSMWindow     = psmwindow.Close
 	// openWithSystem opens the browser fallback page (replaced in the tests).
 	openWithSystem = launch.OpenWithSystem
 )
 
-// psmTicketTTL is how long the token of a gateway that refuses frames is
+// psmTicketTTL is how long the request of a tab without session window is
 // kept for "Open in browser" (the vault's tokens are short-lived anyway).
 const psmTicketTTL = 5 * time.Minute
 
@@ -42,17 +50,8 @@ type psmTicket struct {
 	expires            time.Time
 }
 
-// appOrigin is the origin of the application's pages in its webview (Wails'
-// asset server): the ancestor a gateway page must accept to be framed.
-func appOrigin() string {
-	if runtime.GOOS == "windows" {
-		return "http://wails.localhost"
-	}
-	return "wails://localhost"
-}
-
-// ConnectPSM opens a vaulted account through PSM in the tab tabID: the
-// vault's HTML5 gateway, shown in the tab (action "psm-tab"). reason is the
+// ConnectPSM opens a vaulted account through PSM for the tab tabID: the
+// vault's HTML5 gateway, in its session window (action "psm-tab"). reason is the
 // justification asked when the asset requires one.
 func (a *App) ConnectPSM(tabID, id, reason string) (ConnectResult, error) {
 	return a.ConnectPSMTicket(tabID, id, reason, "", "")
@@ -62,12 +61,11 @@ func (a *App) ConnectPSM(tabID, id, reason string) (ConnectResult, error) {
 // ticketing systems (Connection.TicketingSystems), when the platform asks for one.
 //
 // The gateway URL must be https, under the tenant's platform domain or the
-// vault host's domain. The gateway is then asked (without the token) whether
-// it lets the application frame its pages: if so the token goes to the tab,
-// once, and is not kept here; otherwise it stays in memory for
-// PSMOpenInBrowser (Framed false). Stages: credentials around PSMConnect,
-// gateway once the gateway data is checked; the tab reports done when the
-// gateway page has loaded.
+// vault host's domain. The session window then posts the request with the
+// user's platform token (Window true): the request is not kept here. Without
+// session windows, it stays in memory for PSMOpenInBrowser (Window false).
+// Stages: credentials around PSMConnect, gateway once the gateway data is
+// checked, done once the window shows the gateway.
 func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID string) (res ConnectResult, err error) {
 	c, err := a.findConnection(id)
 	if err != nil {
@@ -114,8 +112,17 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID stri
 	_ = a.store.Touch(id)
 	st.stage(stageGateway)
 	res = ConnectResult{Action: "psm-tab", URL: conn.GatewayURL, SessionID: tabID, Name: c.Name}
-	if framed, _ := probeFraming(conn.GatewayURL, appOrigin()); framed {
-		res.Framed, res.GatewayRequest = true, conn.GatewayRequest
+	if psmWindowSupported {
+		token, err := src.PlatformToken()
+		if err != nil {
+			return ConnectResult{}, err
+		}
+		if err := openPSMWindow(psmwindow.Session{ID: tabID, Title: c.Name + " (PSM)", URL: conn.GatewayURL,
+			Request: conn.GatewayRequest, Bearer: token, Cookies: portalCookies(claims, token)}); err != nil {
+			return ConnectResult{}, i18n.Errorf("pam.psm_failed", err)
+		}
+		st.stage(stageDone)
+		res.Window = true
 		return res, nil
 	}
 	a.prunePSMTickets()
@@ -123,8 +130,23 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID stri
 	return res, nil
 }
 
-// PSMOpenInBrowser opens the PSM session of a tab whose gateway refuses to be
-// framed in the default browser, from a private temporary page that posts the
+// portalCookies are the session cookies a browser signed in to the portal
+// sends to the gateway (the gateway takes the request with them, checked on
+// the demo tenant): the platform token, signed in, the tenant.
+func portalCookies(claims *pam.Claims, token string) []psmwindow.Cookie {
+	if claims == nil || claims.TenantID == "" {
+		return nil
+	}
+	cs := []psmwindow.Cookie{{Name: "idToken-" + claims.TenantID, Value: token}, {Name: "loggedIn-" + claims.TenantID, Value: "true"}}
+	if claims.Subdomain != "" {
+		cs = append(cs, psmwindow.Cookie{Name: "tenantSubdomain", Value: claims.Subdomain})
+	}
+	return cs
+}
+
+// PSMOpenInBrowser opens the PSM session of a tab without session window in
+// the default browser (the gateway takes it when the browser is signed in to
+// the portal), from a private temporary page that posts the
 // one-time request (0600, removed after 2 minutes). The request is used once.
 func (a *App) PSMOpenInBrowser(tabID string) error {
 	v, ok := a.psmPending.LoadAndDelete(tabID)
@@ -143,8 +165,20 @@ func (a *App) PSMOpenInBrowser(tabID string) error {
 	return openWithSystem(path)
 }
 
-// PSMClose forgets the gateway request kept for a PSM tab (the tab closed).
-func (a *App) PSMClose(tabID string) { a.psmPending.Delete(tabID) }
+// PSMClose ends the PSM session of a tab (the tab closed): its window
+// closes, the gateway request kept for the browser is forgotten.
+func (a *App) PSMClose(tabID string) {
+	a.psmPending.Delete(tabID)
+	closePSMWindow(tabID)
+}
+
+// PSMFocus brings the session window of a tab to the front: false when it is
+// closed.
+func (a *App) PSMFocus(tabID string) bool { return focusPSMWindow(tabID) }
+
+// psmWindowClosed: the user (or the gateway) closed the session window of a
+// tab: the tab shows it.
+func (a *App) psmWindowClosed(tabID string) { a.emit("psm:closed", tabID) }
 
 // prunePSMTickets drops the expired gateway requests.
 func (a *App) prunePSMTickets() {

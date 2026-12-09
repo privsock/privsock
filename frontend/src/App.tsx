@@ -21,7 +21,6 @@ import DbTab from './db/DbTab';
 import { dbapi } from './db/dbapi';
 import RdpTab from './rdp/RdpTab';
 import PsmTab from './psm/PsmTab';
-import { dropPsmRequest, putPsmRequest } from './psm/psmRequests';
 import ViewerRoot from './rdp/ViewerRoot';
 import type { RdpState } from './rdp/RdpView';
 import ContextMenu, { MenuItem } from './components/ContextMenu';
@@ -231,6 +230,10 @@ export default function App() {
       }),
       // Connection steps of the tabs and of the connection detail.
       listenConnectStages(),
+      // The session window of a PSM tab was closed (by the user or the gateway).
+      api.on('psm:closed', (tabId: string) => {
+        setTabs((list) => list.map((x) => (x.tabId === tabId && x.kind === 'psm' ? { ...x, status: 'closed' } : x)));
+      }),
       api.on('rdp:exit', (info: RdpExit) => {
         if (info.exitCode !== 0) {
           toast('error', t('app.rdp_session_ended_code', { name: info.name, code: info.exitCode }), info.output || undefined, { source: info.name });
@@ -442,9 +445,9 @@ export default function App() {
 
   /**
    * PSM: the tab opens right away (connecting) while the platform opens the
-   * PSM connection, then shows the HTML5 gateway; replaceTab (Reload, Retry)
-   * asks a new one in the same tab (the gateway request is one-time). The
-   * request token goes to the tab once (psmRequests), never into the tabs.
+   * PSM connection, shown in its own session window (the tab follows it);
+   * replaceTab (Reload, Retry) asks a new one for the same tab (the gateway
+   * request is one-time). The request never reaches the interface.
    */
   const openPsm = async (c: Connection, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
     const again = !!replaceTab && tabsRef.current.some((x) => x.tabId === replaceTab);
@@ -452,24 +455,20 @@ export default function App() {
     setConnecting((s) => new Set(s).add(c.id));
     setConnectErrors(({ [c.id]: _, ...rest }) => rest);
     connectStages.reset({ connectionId: c.id, tabId });
-    dropPsmRequest(tabId);
     if (again) {
-      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, framed: undefined } : x)));
+      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, window: undefined } : x)));
     } else {
-      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title: `${c.name} (PSM)`, status: 'connecting', tenant: tenantOf(c), attempt: 0 }]);
+      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title: `${c.name} (PSM)`, status: 'connecting', tenant: tenantOf(c) }]);
     }
     setActiveTab(tabId);
     try {
       const r = ticket.id ? await api.connectPSMTicket(tabId, c.id, reason, ticket.system, ticket.id) : await api.connectPSM(tabId, c.id, reason);
       if (!tabsRef.current.some((x) => x.tabId === tabId)) {
-        // Closed meanwhile: the request is dropped.
+        // Closed meanwhile: its window closes, its request is dropped.
         void api.psmClose(tabId).catch(() => {});
         return;
       }
-      if (r.framed && r.gatewayRequest) putPsmRequest(tabId, { url: r.url, token: r.gatewayRequest });
-      setTabs((list) =>
-        list.map((x) => (x.tabId === tabId ? { ...x, url: r.url, framed: r.framed, attempt: (x.attempt || 0) + 1, status: r.framed ? 'connecting' : 'closed' } : x)),
-      );
+      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, url: r.url, window: r.window, status: r.window ? 'connected' : 'closed' } : x)));
       const now = new Date().toISOString();
       setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, lastUsed: now } : x)));
     } catch (e) {
@@ -586,10 +585,7 @@ export default function App() {
   const closeTabNow = (tabId: string) => {
     const tab = tabs.find((x) => x.tabId === tabId);
     if (tab?.kind === 'rdp' && tab.url) api.rdpClose(tabId);
-    if (tab?.kind === 'psm') {
-      dropPsmRequest(tabId);
-      void api.psmClose(tabId).catch(() => {});
-    }
+    if (tab?.kind === 'psm') void api.psmClose(tabId).catch(() => {});
     dirtyTabs.current.delete(tabId);
     connectStages.reset({ tabId });
     // Its tile shows another tab, or collapses when it was the last one.
@@ -861,10 +857,8 @@ export default function App() {
             protocol={tab.protocol}
             status={tab.status}
             url={tab.url}
-            framed={tab.framed}
-            attempt={tab.attempt || 0}
+            window={tab.window}
             active={shown}
-            focused={focused}
             onStatus={setTabStatus}
             onReload={() => {
               const c = connections.find((x) => x.id === tab.connectionId);

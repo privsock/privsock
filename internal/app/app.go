@@ -24,6 +24,7 @@ import (
 	"privsock/internal/oracle"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
+	"privsock/internal/psmwindow"
 	"privsock/internal/rdpembed"
 	"privsock/internal/sqldb"
 	"privsock/internal/sshterm"
@@ -177,12 +178,9 @@ type ConnectResult struct {
 	URL       string `json:"url"`    // rdp-embedded: viewer stream; psm-tab: the HTML5 gateway
 	SessionID string `json:"sessionId"`
 	Name      string `json:"name"`
-	// psm-tab: the one-time request token the tab posts to the gateway (only
-	// when Framed; never logged nor kept by the backend then), and whether
-	// the gateway lets the application frame its pages (otherwise the tab
-	// offers to open the session in the browser: PSMOpenInBrowser).
-	GatewayRequest string `json:"gatewayRequest,omitempty"`
-	Framed         bool   `json:"framed"`
+	// psm-tab: the session shows in its own window (otherwise the tab offers
+	// to open it in the browser: PSMOpenInBrowser).
+	Window bool `json:"window"`
 }
 
 // ConnectionInfo exposes the PAM connection strings for manual use.
@@ -226,6 +224,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 func (a *App) start(ui shell) {
 	a.ui = ui
 	a.rdp.SetClipboard(systemClipboard{ui})
+	psmwindow.OnClosed(a.psmWindowClosed)
 	go a.watchToken(a.stopCtx)
 	if bench := os.Getenv("PRIVSOCK_RDP_BENCH"); bench != "" {
 		// PRIVSOCK_RDP_BENCH=1, or the desktop size: PRIVSOCK_RDP_BENCH=2880x1720 (HiDPI tab).

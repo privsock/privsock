@@ -68,9 +68,8 @@ export type Mechanism = Pam.Mechanism;
 export type AuthStep = Narrow<Pam.Step, { kind: 'mechanisms' | 'password' | 'answer' | 'new_password' | 'waiting' | 'idp' | 'done' | 'error' }>;
 
 /**
- * Result of opening a connection. psm-tab: url is the HTML5 gateway and,
- * when framed, gatewayRequest the one-time token the tab posts to it (once;
- * never kept elsewhere).
+ * Result of opening a connection. psm-tab: url is the HTML5 gateway; window:
+ * the session shows in its own window (otherwise the tab offers the browser).
  */
 export type ConnectResult = Narrow<M.ConnectResult, { action: 'rdp' | 'rdp-embedded' | 'ssh-external' | 'ssh-embedded' | 'db' | 'psm-tab' }>;
 
@@ -197,9 +196,11 @@ export const api = {
   /** PSM with a ticket of one of the connection's ticketing systems. */
   connectPSMTicket: (tabId: string, id: string, reason: string, ticketingSystem: string, ticketId: string) =>
     Go.ConnectPSMTicket(tabId, id, reason, ticketingSystem, ticketId).then(asConnectResult),
-  /** Gateway that refuses frames: opens the PSM session of the tab in the browser (its request, once). */
+  /** No session window: opens the PSM session of the tab in the browser (its request, once). */
   psmOpenInBrowser: (tabId: string) => Go.PSMOpenInBrowser(tabId),
-  /** Forgets the gateway request kept for a PSM tab (closed). */
+  /** Brings the session window of a PSM tab to the front (false: it is closed). */
+  psmFocus: (tabId: string) => Go.PSMFocus(tabId),
+  /** Ends the PSM session of a tab (closed): its window closes. */
   psmClose: (tabId: string) => Go.PSMClose(tabId),
   /** Access requests (dual control) of every signed-in tenant, and the sources that could not be read. */
   accessRequests: () => Go.ListAccessRequests().then(toAccessList),

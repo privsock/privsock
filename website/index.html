@@ -186,7 +186,7 @@
           <p>Targets that need an approval show "Request access" instead of Open. Ask for a period with a justification, follow your requests, and open the session as soon as it is approved.</p>
           <ul class="ticks">
             <li>Vaulted accounts and zero standing privileges machines.</li>
-            <li>Sessions through PSM in a tab of the application, isolated in a sandboxed frame, with a reason or a ticket.</li>
+            <li>Sessions through PSM in a session window of their own, isolated from the application, with a reason or a ticket.</li>
             <li>"My access requests" refreshes by itself and tells you when one is approved.</li>
           </ul>
         </div>
@@ -194,7 +194,7 @@
           <div class="switch" role="group" aria-label="Screenshot shown">
             <button type="button" aria-pressed="true" data-shot="access-requests" data-alt="My access requests: one awaiting approval, one approved, one rejected and one expired, with their period and justification.">My requests</button>
             <button type="button" aria-pressed="false" data-shot="access-request-dialog" data-alt="Access request dialog with a justification and a period.">New request</button>
-            <button type="button" aria-pressed="false" data-shot="psm" data-alt="A vaulted Windows account opened through PSM: the platform's HTML5 gateway in a tab of the application.">PSM session</button>
+            <button type="button" aria-pressed="false" data-shot="psm" data-alt="A vaulted Windows account opened through PSM: the platform's HTML5 gateway in its session window, over the application.">PSM session</button>
           </div>
           <button class="frame" type="button" data-open="access-requests" aria-label="Enlarge the screenshot">
             <picture>
@@ -286,7 +286,7 @@
           </article>
           <article class="card">
             <h3>Your session, your machine</h3>
-            <p>The PAM session is not kept between launches. PSM sessions open in a tab of the application, isolated in a sandboxed frame that cannot reach it.</p>
+            <p>The PAM session is not kept between launches. PSM sessions open in a window of their own, with its own browser engine and cookie store: the gateway page cannot reach the application.</p>
           </article>
           <article class="card">
             <h3>Read the code</h3>
