@@ -52,9 +52,10 @@ type psmTicket struct {
 
 // ConnectPSM opens a vaulted account through PSM for the tab tabID: the
 // vault's HTML5 gateway, in its session window (action "psm-tab"). reason is the
-// justification asked when the asset requires one.
-func (a *App) ConnectPSM(tabID, id, reason string) (ConnectResult, error) {
-	return a.ConnectPSMTicket(tabID, id, reason, "", "")
+// justification asked when the asset requires one; component the connection
+// component chosen among Connection.PSMComponents ("" = the default).
+func (a *App) ConnectPSM(tabID, id, reason, component string) (ConnectResult, error) {
+	return a.ConnectPSMTicket(tabID, id, reason, component, "", "")
 }
 
 // ConnectPSMTicket is ConnectPSM with a ticket of one of the asset's
@@ -66,7 +67,7 @@ func (a *App) ConnectPSM(tabID, id, reason string) (ConnectResult, error) {
 // session windows, it stays in memory for PSMOpenInBrowser (Window false).
 // Stages: credentials around PSMConnect, gateway once the gateway data is
 // checked, done once the window shows the gateway.
-func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID string) (res ConnectResult, err error) {
+func (a *App) ConnectPSMTicket(tabID, id, reason, component, ticketingSystem, ticketID string) (res ConnectResult, err error) {
 	c, err := a.findConnection(id)
 	if err != nil {
 		return ConnectResult{}, err
@@ -81,19 +82,23 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID stri
 	if err != nil {
 		return ConnectResult{}, err
 	}
-	s := a.store.Settings()
-	configured := s.PSMComponentRDP
-	if c.Protocol == protoSSH {
-		configured = s.PSMComponentSSH
-	}
 	a.psmPending.Delete(tabID)
 	st.stage(stageCredentials)
-	// The component must be one the account's platform enables (otherwise
-	// "EPVWA093E Failed to get the relevant connection component"): the
-	// configured one if enabled there, else one of the protocol.
+	// The component must be one the account enables (otherwise "EPVWA093E
+	// Failed to get the relevant connection component"): the vault's list for
+	// the user (ConnectionDetails, its default first), else the portal's, else
+	// the platform's (looked up).
 	src := psmSource(client)
-	enabled, _ := src.PSMComponents(c.PlatformID)
-	component := pam.ChoosePSMComponent(c.Protocol, configured, enabled)
+	enabled := c.PSMComponents
+	if len(enabled) == 0 {
+		list, _ := src.PSMComponents(c.PlatformID)
+		enabled = pam.SessionComponents(list)
+	}
+	configured := a.psmConfigured(c.Protocol)
+	if c.psmFromVault && len(enabled) > 0 {
+		configured = enabled[0] // the vault's default for the account
+	}
+	component = pickPSMComponent(strings.TrimSpace(component), c.Protocol, configured, enabled)
 	conn, err := src.PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
 		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID)})
 	if err != nil {
@@ -128,6 +133,33 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, ticketingSystem, ticketID stri
 	a.prunePSMTickets()
 	a.psmPending.Store(tabID, psmTicket{name: c.Name, url: conn.GatewayURL, request: conn.GatewayRequest, expires: time.Now().Add(psmTicketTTL)})
 	return res, nil
+}
+
+// psmConfigured is the component configured for a protocol (Settings →
+// RDP → Advanced): the SSH one for SSH, the RDP one otherwise.
+func (a *App) psmConfigured(protocol string) string {
+	s := a.store.Settings()
+	if protocol == protoSSH {
+		return s.PSMComponentSSH
+	}
+	return s.PSMComponentRDP
+}
+
+// pickPSMComponent is the component asked when the account enables it (or
+// when the enabled ones are unknown), else the default (ChoosePSMComponent):
+// a remembered choice the administrator has since removed falls back.
+func pickPSMComponent(asked, protocol, configured string, enabled []string) string {
+	if asked != "" {
+		if len(enabled) == 0 {
+			return asked
+		}
+		for _, cc := range enabled {
+			if strings.EqualFold(cc, asked) {
+				return cc
+			}
+		}
+	}
+	return pam.ChoosePSMComponent(protocol, configured, enabled)
 }
 
 // portalCookies are the session cookies a browser signed in to the portal

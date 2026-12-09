@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppWindow, ExternalLink, Power, RotateCw } from 'lucide-react';
+import { AppWindow, ExternalLink, Power, RotateCw, ShieldCheck } from 'lucide-react';
 import { api, errorMessage, Protocol } from '../api';
 import { ConnectCard } from '../components/ConnectStepper';
 import { useTabProgress } from '../components/connectStages';
@@ -23,6 +23,8 @@ export interface PsmTabProps {
   onStatus: (tabId: string, status: string) => void;
   /** A new PSM connection for this tab (the request is one-time: no plain reload). */
   onReload: () => void;
+  /** The portal says an approval is required: offered when the connection fails. */
+  onRequestAccess?: () => void;
   onClose: () => void;
 }
 
@@ -102,7 +104,13 @@ export default function PsmTab(p: PsmTabProps) {
           </div>
         )}
         {(p.status === 'connecting' || p.status === 'error') && (
-          <ConnectCard title={p.title} kind="psm" progress={progress} onRetry={p.status === 'error' ? p.onReload : undefined} retryLabel={t('common.reconnect')} />
+          <ConnectCard title={p.title} kind="psm" progress={progress} onRetry={p.status === 'error' ? p.onReload : undefined} retryLabel={t('common.reconnect')}>
+            {p.status === 'error' && p.onRequestAccess && (
+              <button type="button" className="btn small" onClick={p.onRequestAccess}>
+                <ShieldCheck size={14} /> {t('access.request_access')}
+              </button>
+            )}
+          </ConnectCard>
         )}
       </div>
     </div>

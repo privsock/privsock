@@ -53,6 +53,7 @@
   --proto-pg: #c486f7;
   --proto-mysql: #b4d84a;
   --proto-oracle: #f57fb6;
+  --proto-psm: #a3b5c9;
   --folder: #e7c25f;
   --overlay: rgba(6, 7, 9, 0.55);
   --session-bg: #0e0f12;
@@ -92,6 +93,7 @@
   --proto-pg: #8b34d6;
   --proto-mysql: #5a7a00;
   --proto-oracle: #c42a74;
+  --proto-psm: #4b627c;
   --folder: #b08307;
   --overlay: rgba(20, 24, 32, 0.32);
   --session-bg: #1a1b1f;
@@ -2166,6 +2168,43 @@ body.notices-open .toasts {
   box-shadow: var(--shadow);
   animation: slide 0.18s ease-out;
 }
+/* Accounts being read from the portal (status bar): indeterminate bar. */
+.inventory-progress {
+  gap: 8px;
+}
+.progress-track {
+  position: relative;
+  width: 80px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: progress-sweep 1.2s ease-in-out infinite;
+}
+@keyframes progress-sweep {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.6;
+  }
+}
 @keyframes slide {
   from {
     transform: translateX(20px);
@@ -2433,6 +2472,33 @@ body.notices-open .toasts {
 }
 .ask-message code {
   word-break: break-all;
+}
+/* Radio list of a choice (ask.choose): scrolls past a dozen choices. */
+.ask-choices {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.ask-message + .ask-choices {
+  margin-top: 12px;
+}
+.ask-choice {
+  margin-bottom: 4px;
+  padding: 4px 0;
+}
+.ask-choice-detail {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.ask-choice-badge {
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 18px;
 }
 
 /* ------------------------------------------------------------------ RDP drives / drop */
@@ -2812,6 +2878,9 @@ body.notices-open .toasts {
 }
 .proto-oracle {
   --proto: var(--proto-oracle);
+}
+.proto-psm {
+  --proto: var(--proto-psm);
 }
 
 /* Network row of the connection detail: network, its source, edit button. */

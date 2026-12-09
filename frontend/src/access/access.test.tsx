@@ -25,7 +25,7 @@ afterEach(() => {
 const conn = (extra: Partial<Connection> = {}): Connection =>
   ({
     id: 'pam:acme:173_5', name: 'srv01', source: 'pam', tenant: 'acme', assetId: '173_5', protocol: 'rdp', address: 'srv01.corp', accessMethod: 'vaulted',
-    requireReason: false, approvalStatus: 'Required', ticketingSystems: null, targetUser: '', favorite: false, lastUsed: '', ...extra,
+    requireReason: false, approvalStatus: 'Required', ticketingSystems: null, psmComponents: null, approvalScope: '', targetUser: '', favorite: false, lastUsed: '', ...extra,
   }) as Connection;
 
 const vaultForm = (extra: Partial<AccessForm> = {}): AccessForm => ({ kind: 'vault', requireReason: false, ticketingSystems: [], multiple: true, fields: [], ...extra });
@@ -223,11 +223,14 @@ describe('AccessRequestsPanel', () => {
 describe('detail panel', () => {
   const actions = (r?: AccessRequest) => ({ requestFor: () => r, request: vi.fn(), showRequests: vi.fn(), psm: vi.fn() });
 
-  it('gates a connection until its request is approved', () => {
-    expect(accessGated(conn(), actions())).toBe(true);
-    expect(accessGated(conn(), actions(request({ status: 'approved' })))).toBe(false);
-    expect(accessGated(conn({ approvalStatus: 'Not_Required' }), actions())).toBe(false);
-    expect(accessGated(conn(), undefined)).toBe(false);
+  it('gates a ZSP machine until its request is approved, a vaulted account only for connecting', () => {
+    const zsp = (extra: Partial<Connection> = {}) => conn({ accessMethod: 'zsp', assetId: 'z', ...extra });
+    expect(accessGated(zsp(), actions())).toBe(true);
+    expect(accessGated(zsp(), actions(request({ status: 'approved' })))).toBe(false);
+    expect(accessGated(zsp({ approvalStatus: 'Not_Required' }), actions())).toBe(false);
+    expect(accessGated(zsp(), undefined)).toBe(false);
+    // Not known yet whether the approval is for the password only: not gated.
+    expect(accessGated(conn(), actions())).toBe(false);
   });
 
   it('shows the approval badge and the justification notice with PSM', async () => {
@@ -264,7 +267,7 @@ describe('Dashboard with access requests', () => {
     const { default: Dashboard } = await import('../components/Dashboard');
     const a = { requestFor: () => undefined, request: vi.fn(), showRequests: vi.fn(), psm: vi.fn() };
     const onConnect = vi.fn();
-    const c = conn();
+    const c = conn({ accessMethod: 'zsp', assetId: 'z' });
     render(
       <Dashboard
         connections={[c]} selectedConn={c} selectedFolder={null} sessions={[]} tabs={[]} connecting={new Set()} errors={{}} mod="⌘"
@@ -279,6 +282,53 @@ describe('Dashboard with access requests', () => {
     await userEvent.click(screen.getByRole('button', { name: t('dashboard.more_actions') }));
     await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('common.open_session')) }));
     expect(onConnect).toHaveBeenCalledWith(c);
+  });
+});
+
+describe('approval scope of vaulted accounts (from the vault)', () => {
+  const actions = (r?: AccessRequest) => ({ requestFor: () => r, request: vi.fn(), showRequests: vi.fn(), psm: vi.fn() });
+  it('drops the badge and the request when the approval is for the password only, gates when it is for connecting', async () => {
+    const a = actions();
+    // Password only: no badge, no request, not gated.
+    const pw = conn({ approvalScope: 'password' });
+    expect(needsAccessRequest(pw)).toBe(false);
+    expect(accessGated(pw, a)).toBe(false);
+    render(<AccessNotices c={pw} a={a} />);
+    expect(screen.queryByText(t('access.status_required'))).toBeNull();
+    cleanup();
+    // No request needed at all for this user.
+    expect(needsAccessRequest(conn({ approvalScope: 'none' }))).toBe(false);
+    // Connecting: gated like a ZSP machine, until approved.
+    const cn = conn({ approvalScope: 'connect' });
+    expect(accessGated(cn, a)).toBe(true);
+    expect(accessGated(cn, actions(request({ status: 'approved' })))).toBe(false);
+    render(<AccessNotices c={cn} a={a} />);
+    expect(screen.getByText(t('access.status_required'))).toBeTruthy();
+    // Not known yet: the badge, Open kept.
+    expect(accessGated(conn(), a)).toBe(false);
+    expect(needsAccessRequest(conn())).toBe(true);
+  });
+});
+
+describe('Dashboard with a vaulted account requiring an approval', () => {
+  it('keeps Open, and offers the request when the connection fails', async () => {
+    const { default: Dashboard } = await import('../components/Dashboard');
+    const a = { requestFor: () => undefined, request: vi.fn(), showRequests: vi.fn(), psm: vi.fn() };
+    const onConnect = vi.fn();
+    const c = conn();
+    const props = {
+      connections: [c], selectedConn: c, selectedFolder: null, sessions: [], tabs: [], connecting: new Set<string>(), mod: '⌘',
+      onConnect, menuFor: () => [], onRowMenu: () => {}, onSelect: () => {}, onDismissError: () => {}, onKill: () => {},
+      onFocusTab: () => {}, onCloseTab: () => {}, onNewEntry: () => {}, onFocusSearch: () => {}, access: a,
+    };
+    const { rerender } = render(<Dashboard {...props} errors={{}} />);
+    expect(screen.getByText(t('access.status_required'))).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: t('common.open') }));
+    expect(onConnect).toHaveBeenCalledWith(c);
+    expect(screen.queryByRole('button', { name: new RegExp(t('access.request_access')) })).toBeNull();
+    rerender(<Dashboard {...props} errors={{ [c.id]: 'approval required' }} />);
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('access.request_access')) }));
+    expect(a.request).toHaveBeenCalledWith(c);
   });
 });
 

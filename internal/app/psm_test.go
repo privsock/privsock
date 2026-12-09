@@ -108,7 +108,7 @@ func TestConnectPSMWindow(t *testing.T) {
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-1", VaultHost: "acme.privilegecloud.example.test"}}
 	_, w := usePSM(t, f, true)
 	log := recordStages(a)
-	res, err := a.ConnectPSM("psm-1", id, " because ")
+	res, err := a.ConnectPSM("psm-1", id, " because ", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestConnectPSMWindow(t *testing.T) {
 
 	// A window that cannot open: an error, the stages fail.
 	w.openErr = errors.New("no window")
-	_, err = a.ConnectPSM("psm-2", id, "")
+	_, err = a.ConnectPSM("psm-2", id, "", "")
 	wantErr(t, err, "no window")
 }
 
@@ -160,7 +160,7 @@ func TestConnectPSMBrowser(t *testing.T) {
 	a, id := psmApp(t)
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-2"}}
 	opened, _ := usePSM(t, f, false)
-	res, err := a.ConnectPSMTicket("psm-2", id, "", "ServiceNow", " INC1 ")
+	res, err := a.ConnectPSMTicket("psm-2", id, "", "", "ServiceNow", " INC1 ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestConnectPSMBrowser(t *testing.T) {
 	wantErr(t, a.PSMOpenInBrowser("psm-2"), i18n.T("app.psm_request_expired"))
 
 	// Closing the tab forgets it.
-	if _, err := a.ConnectPSM("psm-3", id, ""); err != nil {
+	if _, err := a.ConnectPSM("psm-3", id, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	a.PSMClose("psm-3")
@@ -201,20 +201,20 @@ func TestConnectPSMRefused(t *testing.T) {
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.attacker.test/", GatewayRequest: "tok-3", VaultHost: "acme.privilegecloud.example.test"}}
 	usePSM(t, f, true)
 	log := recordStages(a)
-	_, err := a.ConnectPSM("psm-4", id, "")
+	_, err := a.ConnectPSM("psm-4", id, "", "")
 	wantErr(t, err, "gw.attacker.test")
 	log.want(t, "credentials", "credentials!")
 
 	f.conn.GatewayURL = "http://gw.example.test/"
-	_, err = a.ConnectPSM("psm-4", id, "")
+	_, err = a.ConnectPSM("psm-4", id, "", "")
 	wantErr(t, err, i18n.T("pam.psm_invalid_gateway_url"))
 
 	f.err = i18n.Error("pam.psm_no_html5_gateway")
-	_, err = a.ConnectPSM("psm-4", id, "")
+	_, err = a.ConnectPSM("psm-4", id, "", "")
 	wantErr(t, err, i18n.T("pam.psm_no_html5_gateway"))
 
 	f.err = errors.New("unused")
-	_, err = a.ConnectPSM("psm-5", pamConnectionID("acme", "zsp-1"), "")
+	_, err = a.ConnectPSM("psm-5", pamConnectionID("acme", "zsp-1"), "", "")
 	wantErr(t, err, i18n.T("pam.psm_vaulted_only"))
 }
 
@@ -239,7 +239,7 @@ func TestConnectPSMComponent(t *testing.T) {
 	}
 	usePSM(t, f, true)
 	for i, c := range []struct{ asset, want string }{{"173_5", "PSM-RDP"}, {"180_1", "PSM-RDP-JCORP"}, {"176_4", "PSM-SSH"}} {
-		if _, err := a.ConnectPSM(fmt.Sprintf("psm-c%d", i), pamConnectionID("acme", c.asset), ""); err != nil {
+		if _, err := a.ConnectPSM(fmt.Sprintf("psm-c%d", i), pamConnectionID("acme", c.asset), "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != c.want {
@@ -249,15 +249,113 @@ func TestConnectPSMComponent(t *testing.T) {
 
 	// The vault refuses the component.
 	f.err = errors.New("PSM connection failed: CAWS00001E: EPVWA093E Failed to get the relevant connection component")
-	_, err := a.ConnectPSM("psm-c9", pamConnectionID("acme", "180_1"), "")
+	_, err := a.ConnectPSM("psm-c9", pamConnectionID("acme", "180_1"), "", "")
 	wantErr(t, err, i18n.Tf("pam.psm_component_unavailable", "PSM-RDP-JCORP", "JCORP-WindowsDomainAccount", "PSM-RDP-JCORP"))
 
 	// Components unknown (the vault does not describe its platforms): the setting.
 	f.err, f.components = nil, nil
-	if _, err := a.ConnectPSM("psm-c10", pamConnectionID("acme", "180_1"), ""); err != nil {
+	if _, err := a.ConnectPSM("psm-c10", pamConnectionID("acme", "180_1"), "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != "PSM-RDP" {
 		t.Fatalf("fallback component %s", got)
+	}
+}
+
+// The account's own components (portal asset): listed without PSMP-*, the
+// default first; the one chosen is sent when the account has it, the default
+// otherwise; no platform lookup. A PSM-only account (website) connects too.
+func TestConnectPSMChosenComponent(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	setAssets(a, "acme",
+		pam.Asset{ID: "31_6", Name: "admin2", Protocol: "rdp", Address: "dc.corp", AccessMethod: "vaulted", PlatformID: "WinDomain",
+			ConnectionComponents: []string{"PSM-RDP-LA", "PSM-RDP", "PSMP-SSH", "PSM-ADUC"}},
+		pam.Asset{ID: "153_3", Name: "web", Protocol: protoPSM, Address: "web.example", AccessMethod: "vaulted", PlatformID: "Website",
+			ConnectionComponents: []string{"PSM-WebAppSample", "PSM-PVWA-v10"}},
+	)
+	conns, err := a.ListConnections(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, c := range conns {
+		got[c.AssetID] = c.PSMComponents
+	}
+	if want := []string{"PSM-RDP", "PSM-RDP-LA", "PSM-ADUC"}; !reflect.DeepEqual(got["31_6"], want) {
+		t.Errorf("components %v, want %v", got["31_6"], want)
+	}
+	if want := []string{"PSM-WebAppSample", "PSM-PVWA-v10"}; !reflect.DeepEqual(got["153_3"], want) {
+		t.Errorf("website components %v, want %v", got["153_3"], want)
+	}
+
+	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok", VaultHost: "acme.privilegecloud.example.test"}}
+	usePSM(t, f, true)
+	for i, c := range []struct{ asset, asked, want string }{
+		{"31_6", "psm-aduc", "PSM-ADUC"}, {"31_6", "", "PSM-RDP"}, {"31_6", "PSMP-SSH", "PSM-RDP"}, {"31_6", "PSM-Gone", "PSM-RDP"},
+		{"153_3", "PSM-PVWA-v10", "PSM-PVWA-v10"}, {"153_3", "", "PSM-WebAppSample"},
+	} {
+		if _, err := a.ConnectPSM(fmt.Sprintf("psm-k%d", i), pamConnectionID("acme", c.asset), "", c.asked); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != c.want {
+			t.Errorf("%s asked %q: component %s, want %s", c.asset, c.asked, got, c.want)
+		}
+	}
+}
+
+// The vault's components for the user replace the portal's once read
+// (ConnectionDetails, kept a minute): listed in its order, its default sent
+// when none is chosen, a component only the portal lists falls back to it.
+func TestConnectionDetailsVaultComponents(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	setAssets(a, "acme",
+		pam.Asset{ID: "31_6", Name: "admin2", Protocol: "rdp", Address: "dc.corp", AccessMethod: "vaulted", PlatformID: "WinDomain",
+			ApprovalStatus: "Required", ConnectionComponents: []string{"PSM-RDP-LA", "PSM-RDP", "PSM-ADUC", "PSM-WinSCP"}},
+	)
+	id := pamConnectionID("acme", "31_6")
+	calls := 0
+	old := accountDetails
+	accountDetails = func(_ *pam.Client, accountID string) (pam.AccountDetails, error) {
+		calls++
+		if accountID != "31_6" {
+			t.Errorf("asked %s", accountID)
+		}
+		return pam.AccountDetails{RequestNeeded: true, SkipByPSM: true,
+			Components: []pam.PSMComponent{{ID: "PSM-RDP-LA", Name: "PSM-RDP-LA"}, {ID: "PSM-ADUC", Name: "PSM-ADUC"}, {ID: "PSM-SQL-Win", Name: "SQL Server Mgmt Studio"}}}, nil
+	}
+	t.Cleanup(func() { accountDetails = old })
+
+	d, err := a.ConnectionDetails(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.PSMComponents) != 3 || d.PSMComponents[2].Name != "SQL Server Mgmt Studio" || d.ApprovalScope != "password" {
+		t.Fatalf("details %+v", d)
+	}
+	if _, err := a.ConnectionDetails(id); err != nil || calls != 1 {
+		t.Fatalf("cached: %d calls, %v", calls, err)
+	}
+	conns, _ := a.ListConnections(false)
+	if want := []string{"PSM-RDP-LA", "PSM-ADUC", "PSM-SQL-Win"}; !reflect.DeepEqual(conns[0].PSMComponents, want) || conns[0].ApprovalScope != "password" {
+		t.Fatalf("connection %v %q", conns[0].PSMComponents, conns[0].ApprovalScope)
+	}
+
+	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok", VaultHost: "acme.privilegecloud.example.test"}}
+	usePSM(t, f, true)
+	for i, c := range []struct{ asked, want string }{{"", "PSM-RDP-LA"}, {"PSM-RDP", "PSM-RDP-LA"}, {"PSM-SQL-Win", "PSM-SQL-Win"}} {
+		if _, err := a.ConnectPSM(fmt.Sprintf("psm-v%d", i), id, "", c.asked); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.reqs[len(f.reqs)-1].ConnectionComponent; got != c.want {
+			t.Errorf("asked %q: %s, want %s", c.asked, got, c.want)
+		}
+	}
+
+	// Not a vaulted account.
+	setAssets(a, "acme", pam.Asset{ID: "zsp-1", Name: "zsp", Protocol: "rdp", Address: "z", AccessMethod: "zsp"})
+	if _, err := a.ConnectionDetails(pamConnectionID("acme", "zsp-1")); err == nil {
+		t.Fatal("details of a ZSP target")
 	}
 }

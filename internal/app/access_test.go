@@ -2,7 +2,11 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,5 +233,147 @@ func TestConnectionTicketingSystems(t *testing.T) {
 		if c.ID == "pam:acme:1_2" && (len(c.TicketingSystems) != 1 || c.TicketingSystems[0] != "Jira") {
 			t.Fatalf("%+v", c)
 		}
+	}
+}
+
+// What the approval of vaulted accounts is for comes from the vault after the
+// list, only for those the portal marks, one account per platform (the next
+// one when the vault refuses): password only, connecting, none for the
+// account asked; the interface is told; a later fetch wins.
+func TestLoadApprovals(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	va := func(id, platform, status string) pam.Asset {
+		return pam.Asset{ID: id, Name: id, Protocol: "rdp", Address: "dc", AccessMethod: "vaulted", PlatformID: platform, ApprovalStatus: status}
+	}
+	assets := []pam.Asset{
+		va("31_6", "WinDomain", "Required"), va("31_7", "WinDomain", "Required"), va("31_8", "WinDomain", "Required"),
+		va("31_17", "WinTicketing", "Required"), va("31_18", "WinTicketing", "Required"),
+		va("40_1", "WinDomain", "Not_Required"),
+		va("50_1", "Broken", "Required"), va("50_2", "Broken", "Required"), va("50_3", "Broken", "Required"), va("50_4", "Broken", "Required"),
+		va("60_1", "Mumbai", "Required"), va("60_2", "Mumbai", "Required"),
+		{ID: "zsp-1", Name: "zsp", Protocol: "rdp", Address: "dc", AccessMethod: "zsp", ApprovalStatus: "Required"},
+	}
+	setAssets(a, "acme", assets...)
+	var mu sync.Mutex
+	var asked []string
+	old := accountDetails
+	accountDetails = func(_ *pam.Client, id string) (pam.AccountDetails, error) {
+		mu.Lock()
+		asked = append(asked, id)
+		mu.Unlock()
+		switch {
+		case strings.HasPrefix(id, "31_6"):
+			return pam.AccountDetails{RequestNeeded: true, SkipByPSM: true}, nil
+		case id == "31_17":
+			return pam.AccountDetails{RequestNeeded: true}, nil
+		case id == "60_1":
+			return pam.AccountDetails{RequestNeeded: false}, nil // access without confirmation
+		}
+		return pam.AccountDetails{}, errors.New("refused")
+	}
+	t.Cleanup(func() { accountDetails = old })
+	events := 0
+	a.onEmit = func(name string, _ ...interface{}) {
+		if name == "connections:updated" {
+			events++
+		}
+	}
+	a.mu.Lock()
+	tn := a.tenants[0]
+	tn.fetch = 1
+	a.mu.Unlock()
+
+	a.loadApprovals(tn, 1, assets)
+	sort.Strings(asked)
+	if want := []string{"31_17", "31_6", "50_1", "50_2", "50_3", "60_1"}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("asked %v, want %v", asked, want)
+	}
+	if events != 1 {
+		t.Fatalf("%d events", events)
+	}
+	conns, _ := a.ListConnections(false)
+	got := map[string]string{}
+	for _, c := range conns {
+		got[c.AssetID] = c.ApprovalScope
+	}
+	want := map[string]string{
+		"31_6": "password", "31_7": "password", "31_8": "password", "31_17": "connect", "31_18": "connect", "40_1": "",
+		"50_1": "", "50_2": "", "50_3": "", "50_4": "", "60_1": "none", "60_2": "connect", "zsp-1": "",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scopes %v, want %v", got, want)
+	}
+	if c, _ := a.findConnection(pamConnectionID("acme", "31_18")); c.ApprovalScope != "connect" {
+		t.Fatalf("findConnection scope %q", c.ApprovalScope)
+	}
+
+	// A result of an older fetch is dropped.
+	a.mu.Lock()
+	tn.fetch = 2
+	a.mu.Unlock()
+	accountDetails = func(*pam.Client, string) (pam.AccountDetails, error) { return pam.AccountDetails{}, nil }
+	a.loadApprovals(tn, 1, assets)
+	if c, _ := a.findConnection(pamConnectionID("acme", "31_6")); c.ApprovalScope != "password" || events != 1 {
+		t.Fatalf("stale fetch applied: %q, %d events", c.ApprovalScope, events)
+	}
+}
+
+// A first fetch publishes the assets read so far (the interface shows them),
+// with progress events; a refresh keeps the previous list until done; a
+// tenant being fetched is not fetched twice.
+func TestListConnectionsProgress(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	var mu sync.Mutex
+	var events []string
+	var partial []int
+	a.onEmit = func(name string, data ...interface{}) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch name {
+		case "inventory:progress":
+			p := data[0].(InventoryProgress)
+			events = append(events, fmt.Sprintf("%d:%v", p.Read, p.Done))
+		case "connections:updated":
+			events = append(events, "updated")
+			conns, _ := a.ListConnections(false) // what the interface asks meanwhile
+			partial = append(partial, len(conns))
+		}
+	}
+	oldEvery, oldList := inventoryPublishEvery, listAssets
+	t.Cleanup(func() { inventoryPublishEvery, listAssets = oldEvery, oldList })
+	inventoryPublishEvery = 0
+	calls := 0
+	listAssets = func(_ *pam.Client, progress func(int, func() []pam.Asset)) ([]pam.Asset, error) {
+		calls++
+		var all []pam.Asset
+		for page := range 3 {
+			for i := range 2 {
+				all = append(all, pam.Asset{ID: fmt.Sprintf("a%d-%d", page, i), Name: "n", Protocol: "ssh", Address: "h"})
+			}
+			snap := append([]pam.Asset(nil), all...)
+			progress(len(all), func() []pam.Asset { return snap })
+		}
+		return all, nil
+	}
+	conns, err := a.ListConnections(true)
+	if err != nil || len(conns) != 6 || calls != 1 {
+		t.Fatalf("%d connections, %d calls, %v", len(conns), calls, err)
+	}
+	if want := []string{"2:false", "updated", "4:false", "updated", "6:false", "updated", "6:true", "updated"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("events %v, want %v", events, want)
+	}
+	if want := []int{2, 4, 6, 6}; !reflect.DeepEqual(partial, want) {
+		t.Fatalf("lists seen meanwhile %v, want %v", partial, want)
+	}
+
+	// A refresh: progress only, the previous list stays until the end.
+	events, partial = nil, nil
+	if _, err := a.ListConnections(true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"2:false", "4:false", "6:false", "6:true"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("refresh events %v, want %v", events, want)
 	}
 }

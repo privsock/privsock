@@ -6,7 +6,10 @@ import {
   Connection,
   Entry,
   errorMessage,
+  ConnectionDetails,
   ExternalSession,
+  InventoryProgress,
+  isVaultedAccount,
   RdpExit,
   RdpStateEvent,
   Settings,
@@ -48,10 +51,12 @@ import { useShortcuts } from './app/useShortcuts';
 import { InventoryError, SearchBox, TreeSkeleton } from './app/Sidebar';
 import { connectionMenu, folderMenu } from './app/treeMenus';
 import { useAccessRequests } from './access/useAccessRequests';
+import { needsAccessRequest } from './access/access';
 import { useViews } from './app/views/useViews';
 import { ViewsBar } from './app/views/ViewsBar';
 import { ViewList } from './app/views/ViewList';
 import { addToViewItem } from './app/views/menus';
+import { choosePsmComponent, connectionDetails } from './psm/psmComponent';
 
 type Dialog =
   | { kind: 'settings' }
@@ -83,6 +88,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(false);
+  // Accounts read so far per tenant while its portal is read (status bar).
+  const [inventory, setInventory] = useState<Record<string, number>>({});
   const [view, setView] = useState<View>('all');
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set([ROOT_PAM, ROOT_LOCAL]));
@@ -157,12 +164,17 @@ export default function App() {
     document.documentElement.dataset.theme = settings?.theme || 'dark';
   }, [settings?.theme]);
 
+  // Latest request for the list: an older answer (a partial list asked while
+  // the portal was read) never replaces a newer one.
+  const listSeq = useRef(0);
   const loadConnections = useCallback(
     async (refresh: boolean) => {
       setLoading(true);
+      const seq = ++listSeq.current;
       try {
         const list = await api.connections(refresh);
-        setConnections(list);
+        // Partial lists shown meanwhile: the backend sends the last word itself.
+        if (seq === listSeq.current) setConnections(list);
         setInventoryError('');
         // First sync of a small inventory: open every group.
         if (!autoExpanded.current && list.length > 0) {
@@ -196,6 +208,21 @@ export default function App() {
   useEffect(() => {
     const offs = [
       api.on('sessions:changed', loadSessions),
+      // Accounts read so far from a portal (first fetch), or the access
+      // workflow read from the vault: the list again, without the skeleton.
+      api.on('connections:updated', () => {
+        const seq = ++listSeq.current;
+        api
+          .connections(false)
+          .then((list) => seq === listSeq.current && setConnections(list))
+          .catch(() => {});
+      }),
+      api.on('inventory:progress', (p: InventoryProgress) => {
+        setInventory((m) => {
+          const { [p.tenant]: _, ...rest } = m;
+          return p.done ? rest : { ...rest, [p.tenant]: p.read };
+        });
+      }),
       api.on('rdp:state', (e: RdpStateEvent) => {
         setTabs((list) => list.map((x) => (x.tabId === e.id ? { ...x, status: e.state } : x)));
       }),
@@ -327,6 +354,27 @@ export default function App() {
     return s;
   }, [tabs, sessions]);
 
+  // What the vault says of the vaulted account shown (its components for the
+  // user, what its approval is for): read at once, so that opening it through
+  // PSM asks nothing more; the connection is updated with it.
+  const applyDetails = useCallback((id: string, d: ConnectionDetails) => {
+    setConnections((list) =>
+      list.map((x) =>
+        x.id === id ? { ...x, psmComponents: d.psmComponents.length ? d.psmComponents.map((cc) => cc.id) : x.psmComponents, approvalScope: d.approvalScope } : x,
+      ),
+    );
+  }, []);
+  const applyDetailsRef = useRef(applyDetails);
+  useEffect(() => {
+    const c = selectedConn;
+    if (!c || !isVaultedAccount(c)) return;
+    let live = true;
+    void connectionDetails(c.id).then((d) => live && d && applyDetails(c.id, d));
+    return () => {
+      live = false;
+    };
+  }, [selectedConn?.id, applyDetails]);
+
   // Access requests (dual control): dialog, "My access requests", PSM justification with a ticket.
   const access = useAccessRequests({
     loggedIn: !!state?.loggedIn,
@@ -342,10 +390,26 @@ export default function App() {
   const askJustification = access.askJustification;
 
   // ------------------------------------------------------------ actions
-  const openPsmRef = useRef<(c: Connection, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => Promise<void>>(undefined);
+  const openPsmRef = useRef<(c: Connection, component: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => Promise<void>>(undefined);
   const connect = useCallback(
     async (c: Connection, replaceTab?: string, via: 'pam' | 'psm' = 'pam') => {
-      // PSM: the justification first, when the platform requires one.
+      // A PSM-only account (website, application…) opens through PSM.
+      if (c.protocol === 'psm') via = 'psm';
+      // PSM: the connection component among the account's (Reload: the tab's),
+      // then the justification, when the platform requires one.
+      let component = '';
+      if (via === 'psm') {
+        const kept = replaceTab ? tabsRef.current.find((x) => x.tabId === replaceTab)?.psmComponent : undefined;
+        let chosen = kept ?? null;
+        if (kept === undefined) {
+          // The vault's components for the user (read when the account was shown: immediate).
+          const d = isVaultedAccount(c) ? await connectionDetails(c.id) : null;
+          if (d) applyDetailsRef.current(c.id, d);
+          chosen = await choosePsmComponent(ask, c, d);
+        }
+        if (chosen === null) return;
+        component = chosen;
+      }
       let reason = '';
       let ticket = { system: '', id: '' };
       if (via === 'psm' && c.ticketingSystems?.length) {
@@ -359,7 +423,7 @@ export default function App() {
         if (r === null || !r.trim()) return;
         reason = r.trim();
       }
-      if (via === 'psm') return openPsmRef.current?.(c, reason, ticket, replaceTab);
+      if (via === 'psm') return openPsmRef.current?.(c, component, reason, ticket, replaceTab);
       setConnecting((s) => new Set(s).add(c.id));
       setConnectErrors(({ [c.id]: _, ...rest }) => rest);
       connectStages.reset({ connectionId: c.id, tabId: replaceTab });
@@ -449,20 +513,23 @@ export default function App() {
    * replaceTab (Reload, Retry) asks a new one for the same tab (the gateway
    * request is one-time). The request never reaches the interface.
    */
-  const openPsm = async (c: Connection, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
+  const openPsm = async (c: Connection, component: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
     const again = !!replaceTab && tabsRef.current.some((x) => x.tabId === replaceTab);
     const tabId = again ? replaceTab! : `psm-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     setConnecting((s) => new Set(s).add(c.id));
     setConnectErrors(({ [c.id]: _, ...rest }) => rest);
     connectStages.reset({ connectionId: c.id, tabId });
     if (again) {
-      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, window: undefined } : x)));
+      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, window: undefined, psmComponent: component } : x)));
     } else {
-      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title: `${c.name} (PSM)`, status: 'connecting', tenant: tenantOf(c) }]);
+      const title = component ? `${c.name} (${component})` : `${c.name} (PSM)`;
+      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), psmComponent: component }]);
     }
     setActiveTab(tabId);
     try {
-      const r = ticket.id ? await api.connectPSMTicket(tabId, c.id, reason, ticket.system, ticket.id) : await api.connectPSM(tabId, c.id, reason);
+      const r = ticket.id
+        ? await api.connectPSMTicket(tabId, c.id, reason, component, ticket.system, ticket.id)
+        : await api.connectPSM(tabId, c.id, reason, component);
       if (!tabsRef.current.some((x) => x.tabId === tabId)) {
         // Closed meanwhile: its window closes, its request is dropped.
         void api.psmClose(tabId).catch(() => {});
@@ -864,6 +931,10 @@ export default function App() {
               const c = connections.find((x) => x.id === tab.connectionId);
               if (c) void connect(c, tab.tabId, 'psm');
             }}
+            onRequestAccess={(() => {
+              const c = connections.find((x) => x.id === tab.connectionId);
+              return c && needsAccessRequest(c) ? () => access.request(c) : undefined;
+            })()}
             onClose={() => closeTab(tab.tabId)}
           />
         );
@@ -971,7 +1042,12 @@ export default function App() {
         </main>
       </div>
 
-      <StatusBar state={state} settings={settings} activeCount={activeCount} />
+      <StatusBar
+        state={state}
+        settings={settings}
+        activeCount={activeCount}
+        inventoryRead={Object.keys(inventory).length ? Object.values(inventory).reduce((n, x) => n + x, 0) : undefined}
+      />
 
       {noticesOpen && <NotificationsPanel onClose={() => setNoticesOpen(false)} />}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}

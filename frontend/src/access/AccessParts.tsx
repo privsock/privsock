@@ -4,7 +4,7 @@ import { Clock, MessageSquareWarning, MonitorPlay, ShieldCheck } from 'lucide-re
 import { canUsePSM } from '../api';
 import type { AccessRequest, Connection } from '../api';
 import { t } from '../i18n';
-import { approvalState, canRequestAccess, formatDate, needsAccessRequest } from './access';
+import { approvalOf, approvalState, canRequestAccess, formatDate, needsAccessRequest } from './access';
 import { AccessBadge } from './AccessRequestsPanel';
 import './access.css';
 
@@ -19,10 +19,14 @@ export interface AccessActions {
 
 /**
  * The connection cannot be opened before an approval: the portal says so
- * and no approved request is known yet (the portal's status may lag).
+ * and no approved request is known yet (the portal's status may lag). A
+ * vaulted account only once the vault said the approval is for connecting
+ * (approvalScope "connect"): the portal does not tell it from an approval for
+ * showing the password (until the vault answers, Open stays and a refused
+ * connection offers the request).
  */
 export function accessGated(c: Connection, a: AccessActions | undefined): boolean {
-  return !!a && needsAccessRequest(c) && a.requestFor(c)?.status !== 'approved';
+  return !!a && (c.accessMethod !== 'vaulted' || c.approvalScope === 'connect') && needsAccessRequest(c) && a.requestFor(c)?.status !== 'approved';
 }
 
 /** Primary action of a gated connection: request access, or follow the pending request. */
@@ -41,7 +45,7 @@ export function AccessPrimaryButton({ c, a }: { c: Connection; a: AccessActions 
 
 /** Approval status (badge) and the justification notice of a connection. */
 export function AccessNotices({ c, a }: { c: Connection; a: AccessActions }) {
-  const portal = approvalState(c.approvalStatus);
+  const portal = approvalOf(c);
   const r = a.requestFor(c);
   const gated = accessGated(c, a);
   let badge = null;

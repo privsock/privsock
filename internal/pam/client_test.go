@@ -69,14 +69,21 @@ func TestPortalAssets(t *testing.T) {
 		{AssetID: "a3", Protocol: "postgres", Address: "db.corp"},                                    // name defaults to the address
 		{AssetID: "a4", Protocol: "https", Address: "web"},                                           // unsupported
 		{AssetID: "a5", Protocol: "ssh"},                                                             // no address
+		// A vaulted website: PSM only (its session components, PSMP-* aside).
+		{AssetID: "153_3", Protocol: "Other", Address: "fedex.example", Username: "web", AccessMethod: "Vaulted", PlatformType: "Website",
+			ConnectionComponents: []string{"PSM-WebAppSample", "PSM-PVWA-v10"}},
+		{AssetID: "153_4", Protocol: "Kubernetes", Address: "k8s", AccessMethod: "Vaulted"}, // no component
 	}
 	got := portalAssets(list)
+	none := []string{}
 	want := []Asset{
-		{ID: "ssh:@10.0.0.2", Name: "Alpha", Protocol: "ssh", Address: "10.0.0.2", AccessMethod: "zsp"},
-		{ID: "a3", Name: "db.corp", Protocol: "postgres", Address: "db.corp"},
+		{ID: "ssh:@10.0.0.2", Name: "Alpha", Protocol: "ssh", Address: "10.0.0.2", AccessMethod: "zsp", ConnectionComponents: none},
+		{ID: "a3", Name: "db.corp", Protocol: "postgres", Address: "db.corp", ConnectionComponents: none},
+		{ID: "153_3", Name: "fedex.example", Protocol: ProtocolPSM, Address: "fedex.example", TargetUser: "web", AccessMethod: "vaulted", PlatformType: "Website",
+			ConnectionComponents: []string{"PSM-WebAppSample", "PSM-PVWA-v10"}},
 		{ID: "a1", Name: "zeta", Protocol: "rdp", Address: "10.0.0.1", TargetUser: "Administrator", Domain: "corp",
 			NetworkName: "net", AccessMethod: "vaulted", PlatformID: "WinServer", PlatformType: "Windows", OsType: "windows",
-			Favorite: true, LastAccessed: "2026-01-01T00:00:00Z", Location: "on-premise"},
+			Favorite: true, LastAccessed: "2026-01-01T00:00:00Z", Location: "on-premise", ConnectionComponents: none},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("portalAssets:\n got %+v\nwant %+v", got, want)

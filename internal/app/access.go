@@ -368,3 +368,105 @@ func (a *App) CancelAccessRequest(tenant, source, id, reason string) error {
 	}
 	return i18n.Error("pam.access_request_not_found")
 }
+
+// approvalWorkers bounds the vault calls of loadApprovals.
+const approvalWorkers = 6
+
+// approvalSamples is how many accounts of a platform loadApprovals asks at
+// most before giving up on the platform (an account the vault refuses to
+// describe).
+const approvalSamples = 3
+
+// loadApprovals reads from the vault, in the background after a fetch of the
+// portal, what the approval of the vaulted accounts the portal marks as
+// requiring one is for (the portal does not say: password only, or
+// connecting too), then tells the interface ("connections:updated"). Whether
+// PSM connections skip the approval is a setting of the account's platform:
+// one account per platform is asked (the next one if the vault refuses), so
+// the cost follows the platforms, not the accounts; the account asked also
+// gets its own status (no request needed at all). A later fetch (fetch
+// number) wins; a platform the vault does not describe keeps the portal's
+// status.
+func (a *App) loadApprovals(t *tenant, fetch int, assets []pam.Asset) {
+	type group struct {
+		ids    []string
+		scopes map[string]string
+		asked  string // the account that answered, and its details
+		d      pam.AccountDetails
+	}
+	groups := map[string]*group{}
+	var order []string
+	for _, as := range assets {
+		if vaultedAccountID(assetConnection(t.key, as)) == "" || !approvalNeeded(as.ApprovalStatus) {
+			continue
+		}
+		key := strings.ToLower(as.PlatformID)
+		if key == "" {
+			key = "\x00" + as.ID // no platform: on its own
+		}
+		g := groups[key]
+		if g == nil {
+			g = &group{}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.ids = append(g.ids, as.ID)
+	}
+	work := make(chan *group)
+	var wg sync.WaitGroup
+	for range min(approvalWorkers, len(order)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for g := range work {
+				for _, id := range g.ids[:min(approvalSamples, len(g.ids))] {
+					w, err := accountDetails(t.client, id)
+					if err != nil {
+						continue
+					}
+					g.asked, g.d = id, w
+					platform := pam.AccountDetails{RequestNeeded: true, SkipByPSM: w.SkipByPSM}.Scope()
+					g.scopes = make(map[string]string, len(g.ids))
+					for _, other := range g.ids {
+						g.scopes[other] = platform
+					}
+					g.scopes[id] = w.Scope()
+					break
+				}
+			}
+		}()
+	}
+	for _, key := range order {
+		work <- groups[key]
+	}
+	close(work)
+	wg.Wait()
+	m := map[string]string{}
+	asked := map[string]pam.AccountDetails{}
+	for _, g := range groups {
+		for id, scope := range g.scopes {
+			m[id] = scope
+		}
+		if g.asked != "" {
+			asked[g.asked] = g.d
+		}
+	}
+	a.mu.Lock()
+	current := t.fetch == fetch
+	if current {
+		t.approvals = m
+		for id, d := range asked {
+			t.setDetail(id, d)
+		}
+	}
+	a.mu.Unlock()
+	if current && len(m) > 0 {
+		a.emit("connections:updated")
+	}
+}
+
+// approvalNeeded: the portal's dual control status asks for an approval.
+func approvalNeeded(status string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	return s != "" && s != "not_required" && s != "notrequired"
+}

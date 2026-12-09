@@ -40,6 +40,9 @@ const (
 	protoPostgres = "postgres"
 	protoMySQL    = "mysql"
 	protoOracle   = "oracle"
+	// protoPSM: a vaulted account that only opens through PSM (no gateway
+	// protocol of its own: website, application…).
+	protoPSM = pam.ProtocolPSM
 )
 
 // isDBProtocol tells whether a protocol opens in a database tab.
@@ -85,6 +88,14 @@ type tenant struct {
 	client *pam.Client
 	claims *pam.Claims // tenant details of the session, read at sign-in (nil if unreadable)
 	assets []pam.Asset // portal machines; nil until fetched
+	// What the approval of vaulted accounts is for (asset ID → pam.ApprovalScope*),
+	// read from the vault after each fetch (loadApprovals); fetch counts the fetches.
+	approvals map[string]string
+	fetch     int
+	// Vaulted account details read from the vault (asset ID → when, what):
+	// ConnectionDetails, loadApprovals' samples.
+	details map[string]accountDetail
+	loading bool // a fetch of the portal is running (ListConnections)
 
 	// Token renewal (checkToken, without a.mu held during the network call;
 	// these fields under a.mu).
@@ -132,6 +143,19 @@ type Connection struct {
 	ApprovalStatus string `json:"approvalStatus"` // dual control status ("Not_Required"…)
 	// Ticketing systems a ticket ID can be given for (access requests, PSM).
 	TicketingSystems []string `json:"ticketingSystems"`
+	// ApprovalScope: what the approval of a vaulted account is for, read from
+	// the vault after the list ("" = not known yet or not asked): "none" (no
+	// request needed), "password" (showing the password only: connections
+	// need none), "connect".
+	ApprovalScope string `json:"approvalScope"`
+	// PSMComponents are the connection components of a vaulted account that
+	// open a session through the HTML5 gateway, the default first (decorate):
+	// the user picks one when there are several. Empty: unknown (the
+	// platform's are looked up when connecting).
+	PSMComponents []string `json:"psmComponents"`
+	// psmFromVault: PSMComponents is the vault's list for the user (its
+	// default first), not the portal's.
+	psmFromVault bool
 
 	// Where NetworkName comes from: "portal" (the asset's, or the local entry's
 	// own field), "override" (chosen on this computer), "default" (tenant
@@ -477,7 +501,7 @@ func assetConnection(t string, as pam.Asset) Connection {
 		TargetUser: as.TargetUser, Domain: as.Domain, NetworkName: as.NetworkName,
 		AccessMethod: as.AccessMethod, PlatformID: as.PlatformID, PlatformType: as.PlatformType,
 		OsType: as.OsType, Favorite: as.Favorite, RequireReason: as.RequireReason, ApprovalStatus: as.ApprovalStatus,
-		TicketingSystems: as.TicketingSystems,
+		TicketingSystems: as.TicketingSystems, PSMComponents: pam.SessionComponents(as.ConnectionComponents),
 	}
 }
 
@@ -727,8 +751,30 @@ func (a *App) LogoutTenant(key string) {
 
 // ---------------------------------------------------------------- connections
 
+// InventoryProgress (event "inventory:progress") follows the fetch of a
+// tenant's portal, page after page (the pages are chained: the total is not
+// known before the end).
+type InventoryProgress struct {
+	Tenant string `json:"tenant"`
+	Read   int    `json:"read"` // portal assets read so far
+	Done   bool   `json:"done"`
+}
+
+// inventoryPublishEvery: during a first fetch, how often the assets read so
+// far are published ("connections:updated": the interface shows them while
+// the rest comes; the first page at once).
+var inventoryPublishEvery = 3 * time.Second
+
+// listAssets reads a tenant's portal (replaced in the tests).
+var listAssets = func(c *pam.Client, progress func(read int, snapshot func() []pam.Asset)) ([]pam.Asset, error) {
+	return c.ListAssetsProgress(progress)
+}
+
 // ListConnections returns the machines of every signed-in tenant's portal
-// and the local entries.
+// and the local entries. The portals are read page after page (at most 50
+// assets each, chained), with "inventory:progress" events; a first fetch
+// publishes its assets as they come. A tenant already being fetched is not
+// fetched twice (its current assets are returned).
 func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	a.mu.Lock()
 	list := append([]*tenant(nil), a.tenants...)
@@ -739,17 +785,42 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	var wg sync.WaitGroup
 	for i, t := range list {
 		a.mu.Lock()
-		cached := t.assets
+		cached, loading := t.assets, t.loading
+		fetch := !loading && (refresh || cached == nil)
+		if fetch {
+			t.loading = true
+		}
 		a.mu.Unlock()
-		if !refresh && cached != nil {
+		if !fetch {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			assets, err := t.client.ListAssets()
+			first, published := cached == nil, false
+			var last time.Time
+			assets, err := listAssets(t.client, func(read int, snapshot func() []pam.Asset) {
+				a.emit("inventory:progress", InventoryProgress{Tenant: t.key, Read: read})
+				if first && time.Since(last) >= inventoryPublishEvery {
+					last = time.Now()
+					partial := snapshot()
+					a.mu.Lock()
+					t.assets = partial
+					a.mu.Unlock()
+					published = true
+					a.emit("connections:updated")
+				}
+			})
+			defer func() {
+				a.emit("inventory:progress", InventoryProgress{Tenant: t.key, Read: len(assets), Done: true})
+				if published {
+					// The last word: the interface may have asked for a partial list since.
+					a.emit("connections:updated")
+				}
+			}()
 			a.mu.Lock()
 			defer a.mu.Unlock()
+			t.loading = false
 			if err != nil {
 				errs[i] = err
 				if t.assets == nil {
@@ -760,6 +831,8 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 				return
 			}
 			t.assets = assets
+			t.fetch++
+			go a.loadApprovals(t, t.fetch, assets)
 		}()
 	}
 	wg.Wait()
@@ -777,8 +850,19 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 		a.mu.Lock()
 		assets := t.assets
 		a.mu.Unlock()
+		a.mu.Lock()
+		approvals, details := t.approvals, t.details
+		a.mu.Unlock()
 		for _, as := range assets {
-			out = append(out, a.decorate(assetConnection(t.key, as), as.ID))
+			c := assetConnection(t.key, as)
+			c.ApprovalScope = approvals[as.ID]
+			if d, ok := details[as.ID]; ok {
+				d.apply(&c)
+			}
+			if !c.psmFromVault && len(c.PSMComponents) > 1 {
+				c.PSMComponents = pam.OrderPSMComponents(c.Protocol, a.psmConfigured(c.Protocol), c.PSMComponents)
+			}
+			out = append(out, a.decorate(c, as.ID))
 		}
 	}
 	for _, e := range a.store.Entries() {
@@ -832,7 +916,12 @@ func (a *App) findTarget(id string) (Connection, error) {
 	for _, t := range a.tenants {
 		for _, as := range t.assets {
 			if pamConnectionID(t.key, as.ID) == id {
-				return assetConnection(t.key, as), nil
+				c := assetConnection(t.key, as)
+				c.ApprovalScope = t.approvals[as.ID]
+				if d, ok := t.details[as.ID]; ok {
+					d.apply(&c)
+				}
+				return c, nil
 			}
 		}
 	}

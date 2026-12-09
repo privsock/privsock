@@ -50,7 +50,8 @@ export interface ConnectionMenuActions {
 export function connectionMenu(c: Connection, a: ConnectionMenuActions, withOpen = true): MenuItem[] {
   return [
     ...(withOpen ? [{ label: t('common.open_session'), icon: <Play size={14} />, onClick: () => a.connect(c, 'pam'), shortcut: '↵' }] : []),
-    ...(canUsePSM(c) ? [{ label: t('app.open_through_psm'), icon: <MonitorPlay size={14} />, onClick: () => a.connect(c, 'psm') }] : []),
+    // A PSM-only account opens through PSM anyway ("Open session").
+    ...(canUsePSM(c) && c.protocol !== 'psm' ? [{ label: t('app.open_through_psm'), icon: <MonitorPlay size={14} />, onClick: () => a.connect(c, 'psm') }] : []),
     ...(a.requestAccess && needsAccessRequest(c) ? [{ label: t('access.request_access'), icon: <ShieldCheck size={14} />, onClick: () => a.requestAccess?.(c) }] : []),
     ...(c.protocol === 'ssh' ? [{ label: t('app.file_transfer_sftp'), icon: <FolderSync size={14} />, onClick: () => a.sftp(c) }] : []),
     ...(c.protocol === 'postgres'
@@ -64,7 +65,7 @@ export function connectionMenu(c: Connection, a: ConnectionMenuActions, withOpen
     { label: c.favorite ? t('app.remove_from_favourites') : t('app.add_to_favourites'), icon: <Star size={14} />, onClick: () => a.toggleFavorite(c) },
     ...(a.addToView ? [a.addToView(c)] : []),
     { label: t('common.copy_address'), icon: <Copy size={14} />, onClick: () => api.copy(c.address) },
-    { label: t('app.pam_connection_string'), icon: <Link2 size={14} />, onClick: () => a.info(c) },
+    ...(c.protocol !== 'psm' ? [{ label: t('app.pam_connection_string'), icon: <Link2 size={14} />, onClick: () => a.info(c) }] : []),
     ...networkItem(c, a.setNetwork),
     sep,
     { label: t('common.edit_2'), icon: <Pencil size={14} />, disabled: c.source !== 'local', onClick: () => a.edit(c) },
@@ -74,6 +75,6 @@ export function connectionMenu(c: Connection, a: ConnectionMenuActions, withOpen
 
 /** "Set network…": disabled when the portal gives the network, absent for Oracle (unknown format). */
 function networkItem(c: Connection, setNetwork?: (c: Connection) => void): MenuItem[] {
-  if (!setNetwork || c.protocol === 'oracle') return [];
+  if (!setNetwork || c.protocol === 'oracle' || c.protocol === 'psm') return [];
   return [{ label: t('network.set_network'), icon: <Network size={14} />, disabled: !canSetNetwork(c), onClick: () => setNetwork(c) }];
 }

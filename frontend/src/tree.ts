@@ -148,10 +148,21 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
 }
 
 /** Flattens the visible rows (for keyboard navigation). */
-export function visibleRows(nodes: TreeNode[], expanded: Set<string>, forceOpen: boolean, depth = 0, out: { node: TreeNode; depth: number }[] = []) {
+/**
+ * Rows shown: the expanded folders' children; with forceOpen (a search) every
+ * folder is open except those collapsed during it (collapsed).
+ */
+export function visibleRows(
+  nodes: TreeNode[],
+  expanded: Set<string>,
+  forceOpen: boolean,
+  collapsed: Set<string> = new Set(),
+  depth = 0,
+  out: { node: TreeNode; depth: number }[] = [],
+) {
   for (const n of nodes) {
     out.push({ node: n, depth });
-    if (n.kind === 'folder' && (forceOpen || expanded.has(n.id))) visibleRows(n.children, expanded, forceOpen, depth + 1, out);
+    if (n.kind === 'folder' && (forceOpen ? !collapsed.has(n.id) : expanded.has(n.id))) visibleRows(n.children, expanded, forceOpen, collapsed, depth + 1, out);
   }
   return out;
 }

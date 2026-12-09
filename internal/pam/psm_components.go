@@ -166,3 +166,33 @@ func ChoosePSMComponent(protocol, configured string, enabled []string) string {
 	}
 	return enabled[0]
 }
+
+// SessionComponents are the components that open a session through the HTML5
+// gateway: all but PSMP-* (the SSH proxy, used by SSH clients).
+func SessionComponents(list []string) []string {
+	out := []string{}
+	for _, cc := range list {
+		if cc != "" && !strings.HasPrefix(strings.ToUpper(cc), "PSMP-") {
+			out = append(out, cc)
+		}
+	}
+	return out
+}
+
+// OrderPSMComponents is the session components of an account with the one
+// ChoosePSMComponent would pick first (the default of a choice), the others
+// in their order.
+func OrderPSMComponents(protocol, configured string, list []string) []string {
+	list = SessionComponents(list)
+	if len(list) == 0 {
+		return list
+	}
+	first := ChoosePSMComponent(protocol, configured, list)
+	out := []string{first}
+	for _, cc := range list {
+		if cc != first {
+			out = append(out, cc)
+		}
+	}
+	return out
+}

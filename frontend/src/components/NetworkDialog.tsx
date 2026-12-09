@@ -9,7 +9,7 @@ import { IconButton } from './IconButton';
 import { Modal } from './Modal';
 
 /** Whether the network of a connection can be chosen here: not for a portal network, nor Oracle (unknown format). */
-export const canSetNetwork = (c: Connection) => c.protocol !== 'oracle' && !(c.source === 'pam' && c.networkSource === 'portal');
+export const canSetNetwork = (c: Connection) => c.protocol !== 'oracle' && c.protocol !== 'psm' && !(c.source === 'pam' && c.networkSource === 'portal');
 
 /** Where the network of a connection comes from, as shown to the user ("" without network). */
 export function networkSourceLabel(c: Connection): string {

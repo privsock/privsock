@@ -12,7 +12,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const conn = (id: string, name: string): Connection =>
-  ({ id, name, source: 'pam', protocol: 'ssh', address: `${name}.corp`, targetUser: '', favorite: false } as Connection);
+  ({ id, name, source: 'pam', protocol: 'ssh', address: `${name}.corp`, targetUser: '', favorite: false }) as Connection;
 
 const leaf = (c: Connection): TreeNode => ({ kind: 'conn', id: c.id, conn: c });
 const folder = (id: string, name: string, children: TreeNode[]): FolderNode => ({ kind: 'folder', id, name, icon: 'folder', children, count: children.length });
@@ -22,14 +22,14 @@ const nodes: FolderNode[] = [
   folder('pam', 'PAM', [folder('linux', 'linux', [leaf(conn('c1', 'srv1')), leaf(conn('c2', 'srv2'))]), folder('win', 'windows', [leaf(conn('c3', 'win1'))])]),
 ];
 
-function Host({ onOpen = vi.fn(), onContextMenu = vi.fn(), initial = 'linux', connecting = new Set<string>() }) {
+function Host({ onOpen = vi.fn(), onContextMenu = vi.fn(), initial = 'linux', connecting = new Set<string>(), forceOpen = false }) {
   const [selected, setSelected] = useState<string | null>(initial);
   const [expanded, setExpanded] = useState(new Set(['pam', 'linux']));
   return (
     <NavTree
       nodes={nodes}
       expanded={expanded}
-      forceOpen={false}
+      forceOpen={forceOpen}
       selectedId={selected}
       activeSessions={new Set()}
       connecting={connecting}
@@ -102,5 +102,87 @@ describe('NavTree', () => {
     const busy = rows.filter((r) => r.getAttribute('aria-busy') === 'true');
     expect(busy.map((r) => r.textContent)).toEqual(['srv2']);
     expect(busy[0].querySelector('.spin')).toBeTruthy();
+  });
+
+  it('collapses folders during a search, until it ends', () => {
+    const { rerender } = render(<Host forceOpen initial="win" />);
+    const names = () => screen.getAllByRole('treeitem').map((x) => x.textContent);
+    expect(names().some((n) => n?.includes('win1'))).toBe(true);
+    // Chevron, then the keyboard (ArrowLeft on the selected folder).
+    fireEvent.click(
+      screen
+        .getAllByRole('treeitem')
+        .find((x) => x.textContent?.startsWith('linux'))!
+        .querySelector('.chevron')!,
+    );
+    expect(names().some((n) => n?.includes('srv1'))).toBe(false);
+    press('ArrowLeft');
+    expect(names().some((n) => n?.includes('win1'))).toBe(false);
+    press('ArrowRight');
+    expect(names().some((n) => n?.includes('win1'))).toBe(true);
+    // The search ends, then starts again: everything open.
+    rerender(<Host initial="win" />);
+    rerender(<Host forceOpen initial="win" />);
+    expect(names().some((n) => n?.includes('srv1'))).toBe(true);
+  });
+
+  it('renders only the rows in view of a large tree, and the selected one when moving to it', () => {
+    // jsdom has no layout: a 600 px tree, the rows' position following its scroll.
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('tree') ? 600 : 0;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const top = this.classList.contains('tree-rows') ? -(this.parentElement?.scrollTop ?? 0) : 0;
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    try {
+      const many = Array.from({ length: 10000 }, (_, i) => leaf(conn(`m${i}`, `host${i}`)));
+      const big: FolderNode[] = [folder('pam', 'PAM', many)];
+      const { rerender } = render(
+        <NavTree
+          nodes={big}
+          expanded={new Set(['pam'])}
+          forceOpen={false}
+          selectedId={null}
+          activeSessions={new Set()}
+          onToggle={() => {}}
+          onSelect={() => {}}
+          onOpen={() => {}}
+          onContextMenu={() => {}}
+        />,
+      );
+      const shown = screen.getAllByRole('treeitem');
+      expect(shown.length).toBeGreaterThan(10);
+      expect(shown.length).toBeLessThan(100);
+      expect(screen.queryByText('host9999')).toBeNull();
+      // Selecting the last row (keyboard End, a search…) scrolls to it: it is rendered.
+      rerender(
+        <NavTree
+          nodes={big}
+          expanded={new Set(['pam'])}
+          forceOpen={false}
+          selectedId="m9999"
+          activeSessions={new Set()}
+          onToggle={() => {}}
+          onSelect={() => {}}
+          onOpen={() => {}}
+          onContextMenu={() => {}}
+        />,
+      );
+      expect(tree().scrollTop).toBeGreaterThan(0);
+      // (no style sheet in jsdom: the window is the scrolling ancestor found)
+      fireEvent.scroll(window);
+      expect(screen.getByText('host9999')).toBeTruthy();
+      expect(screen.queryByText('host0')).toBeNull();
+      expect(screen.getAllByRole('treeitem').length).toBeLessThan(100);
+    } finally {
+      if (height) Object.defineProperty(HTMLElement.prototype, 'clientHeight', height);
+      HTMLElement.prototype.getBoundingClientRect = rect;
+    }
   });
 });

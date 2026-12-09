@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,25 @@ func TestChoosePSMComponent(t *testing.T) {
 		if got := ChoosePSMComponent(c.proto, c.configured, c.enabled); got != c.want {
 			t.Errorf("%s %s %v: got %s, want %s", c.proto, c.configured, c.enabled, got, c.want)
 		}
+	}
+}
+
+func TestSessionComponentsOrder(t *testing.T) {
+	list := []string{"PSM-RDP-LA", "PSM-RDP", "PSMP-SSH", "PSM-SSH", ""}
+	if got := SessionComponents(list); !reflect.DeepEqual(got, []string{"PSM-RDP-LA", "PSM-RDP", "PSM-SSH"}) {
+		t.Fatalf("session %v", got)
+	}
+	if got := OrderPSMComponents("rdp", "PSM-RDP", list); !reflect.DeepEqual(got, []string{"PSM-RDP", "PSM-RDP-LA", "PSM-SSH"}) {
+		t.Fatalf("rdp %v", got)
+	}
+	if got := OrderPSMComponents("ssh", "PSM-SSH", list); got[0] != "PSM-SSH" {
+		t.Fatalf("ssh %v", got)
+	}
+	// A PSM-only account (website): the first of its own.
+	if got := OrderPSMComponents("psm", "PSM-RDP", []string{"PSM-WebAppSample", "PSM-PVWA-v10"}); !reflect.DeepEqual(got, []string{"PSM-WebAppSample", "PSM-PVWA-v10"}) {
+		t.Fatalf("psm %v", got)
+	}
+	if got := OrderPSMComponents("rdp", "PSM-RDP", []string{"PSMP-SSH"}); len(got) != 0 {
+		t.Fatalf("none %v", got)
 	}
 }

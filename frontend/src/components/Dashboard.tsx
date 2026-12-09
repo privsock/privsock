@@ -1,5 +1,5 @@
-import { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { Folder, Loader2, Play, Plus, RotateCw, Search, Star, X } from 'lucide-react';
+import { MouseEvent as ReactMouseEvent, ReactNode, useMemo, useRef } from 'react';
+import { Folder, Loader2, Play, Plus, RotateCw, Search, ShieldCheck, Star, X } from 'lucide-react';
 import { isDatabase } from '../api';
 import type { Connection, ExternalSession } from '../api';
 import type { FolderNode } from '../tree';
@@ -11,6 +11,9 @@ import { MenuButton, MenuItem } from './ContextMenu';
 import { IconButton } from './IconButton';
 import { NetworkValue } from './NetworkDialog';
 import { AccessActions, accessGated, AccessNotices, AccessPrimaryButton } from '../access/AccessParts';
+import { needsAccessRequest } from '../access/access';
+import { componentName } from '../psm/psmComponent';
+import { rowOffsets, useVirtualRows } from './useVirtualRows';
 import type { SessionTab } from '../sessions';
 import { locale, t } from '../i18n';
 
@@ -128,7 +131,19 @@ function SessionList({ tabs, sessions, p }: { tabs: SessionTab[]; sessions: Exte
 }
 
 /** Failure of the last attempt to open a connection, with Retry. */
-function ConnectError({ c, message, onRetry, onDismiss }: { c: Connection; message: string; onRetry: () => void; onDismiss: () => void }) {
+function ConnectError({
+  c,
+  message,
+  onRetry,
+  onDismiss,
+  onRequest,
+}: {
+  c: Connection;
+  message: string;
+  onRetry: () => void;
+  onDismiss: () => void;
+  onRequest?: () => void;
+}) {
   return (
     <div className="inline-banner" role="alert">
       <span className="inline-banner-text">
@@ -138,6 +153,12 @@ function ConnectError({ c, message, onRetry, onDismiss }: { c: Connection; messa
       <button type="button" className="btn small" onClick={onRetry}>
         <RotateCw size={14} /> {t('common.retry')}
       </button>
+      {/* The platform asks for an approval (vaulted accounts are not gated: it may be for the password only). */}
+      {onRequest && (
+        <button type="button" className="btn small" onClick={onRequest}>
+          <ShieldCheck size={14} /> {t('access.request_access')}
+        </button>
+      )}
       <IconButton small icon={<X size={14} />} label={t('common.close')} onClick={onDismiss} />
     </div>
   );
@@ -217,11 +238,19 @@ function ConnectionDetail({ c, p }: { c: Connection; p: Props }) {
       {/* Steps of the connection being opened (or of its failure, explained below). */}
       {(busy || (error && progress?.error)) && (
         <div className="detail-progress">
-          <ConnectStepper progress={progress} kind={c.protocol === 'rdp' || c.protocol === 'ssh' ? c.protocol : 'db'} />
+          <ConnectStepper progress={progress} kind={c.protocol === 'rdp' || c.protocol === 'ssh' || c.protocol === 'psm' ? c.protocol : 'db'} />
         </div>
       )}
 
-      {error && <ConnectError c={c} message={error} onRetry={() => p.onConnect(c)} onDismiss={() => p.onDismissError(c.id)} />}
+      {error && (
+        <ConnectError
+          c={c}
+          message={error}
+          onRetry={() => p.onConnect(c)}
+          onDismiss={() => p.onDismissError(c.id)}
+          onRequest={p.access && needsAccessRequest(c) ? () => p.access?.request(c) : undefined}
+        />
+      )}
 
       {(own.length > 0 || external.length > 0) && (
         <Section title={t('dashboard.active_sessions')} count={own.length + external.length}>
@@ -235,7 +264,7 @@ function ConnectionDetail({ c, p }: { c: Connection; p: Props }) {
             t('common.general'),
             [
               [t('dashboard.host'), c.address, true],
-              [t('common.port'), c.port || t('dashboard.default', { port: defaultPort(c.protocol) })],
+              [t('common.port'), c.port || (defaultPort(c.protocol) ? t('dashboard.default', { port: defaultPort(c.protocol) }) : '')],
               [t('common.description'), c.description],
             ],
           ],
@@ -247,7 +276,13 @@ function ConnectionDetail({ c, p }: { c: Connection; p: Props }) {
               [t('dashboard.access_method'), c.accessMethod ? accessLabel(c) : ''],
               [
                 t('dashboard.authentication'),
-                c.protocol === 'rdp' ? t('dashboard.pam_mfa_caching_password') : isDatabase(c.protocol) ? t('dashboard.database_mfa_caching_token') : t('dashboard.pam_mfa_caching_ssh'),
+                c.protocol === 'rdp'
+                  ? t('dashboard.pam_mfa_caching_password')
+                  : isDatabase(c.protocol)
+                    ? t('dashboard.database_mfa_caching_token')
+                    : c.protocol === 'psm'
+                      ? t('dashboard.psm_html5_gateway')
+                      : t('dashboard.pam_mfa_caching_ssh'),
               ],
             ],
           ],
@@ -256,7 +291,8 @@ function ConnectionDetail({ c, p }: { c: Connection; p: Props }) {
             [
               [t('dashboard.source'), c.source === 'pam' ? t('dashboard.pam_portal') : t('common.local_entry')],
               [t('dashboard.platform'), c.platformId || c.platformType || c.osType],
-              [t('dashboard.network'), c.protocol === 'oracle' ? c.networkName : <NetworkValue c={c} onEdit={p.onSetNetwork} />],
+              [t('dashboard.psm_components'), c.psmComponents?.map(componentName).join(', ')],
+              [t('dashboard.network'), c.protocol === 'oracle' || c.protocol === 'psm' ? c.networkName : <NetworkValue c={c} onEdit={p.onSetNetwork} />],
               [t('dashboard.last_opened'), c.lastUsed ? since(c.lastUsed) : ''],
             ],
           ],
@@ -279,23 +315,35 @@ function FolderDetail({ f, p }: { f: FolderNode; p: Props }) {
           <div className="muted">{list.length > 1 ? t('common.entries', { n: list.length }) : t('dashboard.entry', { n: list.length })}</div>
         </div>
       </div>
-      {list.length === 0 ? (
-        <p className="muted">{t('dashboard.folder_empty')}</p>
-      ) : (
-        <ul className="row-list">
-          {list.map((x) => (
-            <ConnRow
-              key={x.id}
-              c={x}
-              busy={p.connecting.has(x.id)}
-              onActivate={() => p.onSelect(x.id)}
-              onOpen={() => p.onConnect(x)}
-              onMenu={(e) => p.onRowMenu(e, x)}
-            />
-          ))}
-        </ul>
-      )}
+      {list.length === 0 ? <p className="muted">{t('dashboard.folder_empty')}</p> : <FolderRows list={list} p={p} />}
     </div>
+  );
+}
+
+// Height of a connection row (styles.css .conn-row): only the rows in view
+// are rendered (a folder may hold tens of thousands of accounts).
+const CONN_ROW_HEIGHT = 32;
+
+/** A folder's connections, rendered as they scroll into view. */
+function FolderRows({ list, p }: { list: Connection[]; p: Props }) {
+  const ref = useRef<HTMLUListElement>(null);
+  const offsets = useMemo(() => rowOffsets(list.length, () => CONN_ROW_HEIGHT), [list.length]);
+  const { from, to } = useVirtualRows(ref, offsets);
+  return (
+    <ul className="row-list" ref={ref}>
+      <li style={{ height: offsets[from] }} aria-hidden="true" />
+      {list.slice(from, to).map((x) => (
+        <ConnRow
+          key={x.id}
+          c={x}
+          busy={p.connecting.has(x.id)}
+          onActivate={() => p.onSelect(x.id)}
+          onOpen={() => p.onConnect(x)}
+          onMenu={(e) => p.onRowMenu(e, x)}
+        />
+      ))}
+      <li style={{ height: offsets[list.length] - offsets[to] }} aria-hidden="true" />
+    </ul>
   );
 }
 

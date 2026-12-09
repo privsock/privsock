@@ -22,6 +22,16 @@ export function approvalState(status: string): ApprovalState {
   return 'required';
 }
 
+/**
+ * Approval state of a connection: the portal's, unless the vault said the
+ * approval of the vaulted account is not needed by the user, or is for
+ * showing the password only (Connection.approvalScope "none" / "password").
+ */
+export function approvalOf(c: Connection): ApprovalState {
+  if (c.approvalScope === 'none' || c.approvalScope === 'password') return 'none';
+  return approvalState(c.approvalStatus);
+}
+
 /** Connection access can be requested for: a vaulted account or a ZSP machine (RDP, SSH). */
 export const canRequestAccess = (c: Connection) =>
   c.source === 'pam' &&
@@ -29,7 +39,7 @@ export const canRequestAccess = (c: Connection) =>
 
 /** The connection requires an approval it does not have (yet). */
 export const needsAccessRequest = (c: Connection) => {
-  const s = approvalState(c.approvalStatus);
+  const s = approvalOf(c);
   return s !== 'none' && s !== 'approved' && canRequestAccess(c);
 };
 

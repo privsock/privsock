@@ -205,23 +205,44 @@ type Asset struct {
 	ApprovalStatus string `json:"approvalStatus"` // dual control: Not_Required, Pending, Approved…
 	// Ticketing systems a ticket ID can be given for (workflowStatus.ticketing_systems).
 	TicketingSystems []string `json:"ticketingSystems"`
+	// PSM connection components of a vaulted account (the portal's
+	// connectionComponents: those its platform enables), in the portal's order.
+	ConnectionComponents []string `json:"connectionComponents"`
 }
 
+// ProtocolPSM is the protocol of a vaulted account without a protocol of the
+// application (website, AS400, cloud console…): it opens through PSM only.
+const ProtocolPSM = "psm"
+
 // ListAssets returns the targets of the access portal the user can access
-// (RDP, SSH, PostgreSQL, MySQL / MariaDB and Oracle).
-func (c *Client) ListAssets() ([]Asset, error) {
+// (RDP, SSH, PostgreSQL, MySQL / MariaDB and Oracle; other vaulted accounts
+// with PSM connection components as ProtocolPSM).
+func (c *Client) ListAssets() ([]Asset, error) { return c.ListAssetsProgress(nil) }
+
+// ListAssetsProgress is ListAssets reporting its progress after each page of
+// the portal: the number of portal assets read, and snapshot, which converts
+// those read so far (call it only when needed: it costs the conversion).
+func (c *Client) ListAssetsProgress(progress func(read int, snapshot func() []Asset)) ([]Asset, error) {
 	if _, err := c.currentToken(); err != nil {
 		return nil, err
 	}
-	list, err := listAllAssets(c.assets.ISPClient())
+	var onPage func([]*assetsmodels.IdsecAccessAssetsAsset)
+	if progress != nil {
+		onPage = func(all []*assetsmodels.IdsecAccessAssetsAsset) {
+			progress(len(all), func() []Asset { return portalAssets(all) })
+		}
+	}
+	list, err := listAllAssets(c.assets.ISPClient(), onPage)
 	if err != nil {
 		return nil, err
 	}
 	return portalAssets(list), nil
 }
 
-// portalAssets converts the access portal assets into connections: assets
-// without a supported protocol or address are skipped, the list is sorted by name.
+// portalAssets converts the access portal assets into connections: a vaulted
+// account without a supported protocol is a PSM-only target when it has a
+// session component, other assets without a supported protocol or address
+// are skipped; the list is sorted by name.
 func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 	out := make([]Asset, 0, len(list))
 	for _, a := range list {
@@ -229,6 +250,9 @@ func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 			continue
 		}
 		proto := inferProtocol(a)
+		if proto == "" && strings.EqualFold(a.AccessMethod, "vaulted") && len(SessionComponents(a.ConnectionComponents)) > 0 {
+			proto = ProtocolPSM
+		}
 		if proto == "" {
 			continue
 		}
@@ -262,6 +286,8 @@ func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 			Favorite:     a.IsFavorite,
 			LastAccessed: a.LastAccessed,
 			Location:     a.LocationType,
+			// The portal sends no list for some assets: never nil (JSON []).
+			ConnectionComponents: append([]string{}, a.ConnectionComponents...),
 		}.withWorkflow(a.WorkflowStatus))
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

@@ -31,6 +31,8 @@ function conn(c: Partial<Connection>): Connection {
     requireReason: false,
     approvalStatus: '',
     ticketingSystems: null,
+    psmComponents: null,
+    approvalScope: '',
     ...c,
   };
 }
@@ -217,6 +219,11 @@ describe('tree navigation helpers', () => {
     const rows = visibleRows(tree, new Set(), true);
     expect(rows.map((r) => r.node.id)).toEqual([ROOT_PAM, `${ROOT_PAM}/CORP`, 'p1', 'p2', ROOT_LOCAL, `${ROOT_LOCAL}/A`, `${ROOT_LOCAL}/A/B`, 'l1']);
     expect(rows.at(-1)!.depth).toBe(3);
+  });
+
+  it('hides the folders collapsed during a search', () => {
+    const rows = visibleRows(tree, new Set(), true, new Set([`${ROOT_LOCAL}/A`]));
+    expect(rows.map((r) => r.node.id)).toEqual([ROOT_PAM, `${ROOT_PAM}/CORP`, 'p1', 'p2', ROOT_LOCAL, `${ROOT_LOCAL}/A`]);
   });
 
   it('does not show children of a collapsed parent even if they are expanded', () => {

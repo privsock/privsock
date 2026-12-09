@@ -3,6 +3,7 @@ package pam
 import (
 	"context"
 	"fmt"
+	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
 	"io"
 	"net/http"
 	"strings"
@@ -50,7 +51,7 @@ func (f *fakePortal) Get(_ context.Context, route string, params interface{}) (*
 func TestListAllAssetsPages(t *testing.T) {
 	for _, total := range []int{0, 12, 50, 51, 137} {
 		f := &fakePortal{total: total}
-		list, err := listAllAssets(f)
+		list, err := listAllAssets(f, nil)
 		if err != nil {
 			t.Fatalf("%d assets: %v", total, err)
 		}
@@ -74,6 +75,19 @@ func TestListAllAssetsPages(t *testing.T) {
 	}
 }
 
+// More than 10,000 assets are all read, the progress reported after each page.
+func TestListAllAssetsLarge(t *testing.T) {
+	f := &fakePortal{total: 12345}
+	var reads []int
+	list, err := listAllAssets(f, func(all []*assetsmodels.IdsecAccessAssetsAsset) { reads = append(reads, len(all)) })
+	if err != nil || len(list) != 12345 {
+		t.Fatalf("%d assets, %v", len(list), err)
+	}
+	if len(reads) != 247 || reads[0] != 50 || reads[len(reads)-1] != 12345 {
+		t.Fatalf("progress %d reports, first %d, last %d", len(reads), reads[0], reads[len(reads)-1])
+	}
+}
+
 // A portal that keeps returning the same token does not loop forever.
 type stuckPortal struct{ calls int }
 
@@ -84,7 +98,7 @@ func (s *stuckPortal) Get(context.Context, string, interface{}) (*http.Response,
 
 func TestListAllAssetsStuckToken(t *testing.T) {
 	s := &stuckPortal{}
-	if _, err := listAllAssets(s); err != nil || s.calls != 2 {
+	if _, err := listAllAssets(s, nil); err != nil || s.calls != 2 {
 		t.Fatalf("calls %d, err %v", s.calls, err)
 	}
 }

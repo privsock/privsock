@@ -20,6 +20,25 @@ interface PromptOptions {
   confirmLabel?: string;
 }
 
+/** One choice of a list (radio buttons). */
+export interface Choice {
+  value: string;
+  label: string;
+  /** Secondary text after the label (an identifier, monospace). */
+  detail?: string;
+  /** Small tag after it (e.g. "default"). */
+  badge?: string;
+}
+
+interface ChooseOptions {
+  title: string;
+  message?: ReactNode;
+  choices: Choice[];
+  /** Selected at first (the first choice otherwise). */
+  initial?: string;
+  confirmLabel?: string;
+}
+
 interface CheckboxConfirmOptions extends ConfirmOptions {
   /** Label of a checkbox under the message (e.g. "Don't ask again"). */
   checkbox: string;
@@ -36,13 +55,21 @@ export interface Ask {
   /** A confirmation with a checkbox under the message. */
   confirmWithCheckbox: (o: CheckboxConfirmOptions) => Promise<CheckboxAnswer>;
   prompt: (o: PromptOptions) => Promise<string | null>;
+  /** One value among choices (radio buttons); null when canceled. */
+  choose: (o: ChooseOptions) => Promise<string | null>;
 }
 
 type Pending =
   | { id: number; kind: 'confirm'; o: ConfirmOptions & { checkbox?: string }; resolve: (v: CheckboxAnswer) => void }
-  | { id: number; kind: 'prompt'; o: PromptOptions; resolve: (v: string | null) => void };
+  | { id: number; kind: 'prompt'; o: PromptOptions; resolve: (v: string | null) => void }
+  | { id: number; kind: 'choose'; o: ChooseOptions; resolve: (v: string | null) => void };
 
-const AskContext = createContext<Ask>({ confirm: async () => false, confirmWithCheckbox: async () => ({ ok: false, checked: false }), prompt: async () => null });
+const AskContext = createContext<Ask>({
+  confirm: async () => false,
+  confirmWithCheckbox: async () => ({ ok: false, checked: false }),
+  prompt: async () => null,
+  choose: async () => null,
+});
 
 export const useAsk = () => useContext(AskContext);
 
@@ -61,7 +88,11 @@ export function AskProvider({ children }: { children: ReactNode }) {
     (o: PromptOptions) => new Promise<string | null>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'prompt', o, resolve }])),
     [],
   );
-  const api = useRef<Ask>({ confirm, confirmWithCheckbox, prompt }).current;
+  const choose = useCallback(
+    (o: ChooseOptions) => new Promise<string | null>((resolve) => setQueue((q) => [...q, { id: nextId++, kind: 'choose', o, resolve }])),
+    [],
+  );
+  const api = useRef<Ask>({ confirm, confirmWithCheckbox, prompt, choose }).current;
   const pending = queue[0] ?? null;
 
   const close = (value: boolean | string | null, checked = false) => {
@@ -76,6 +107,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
       {children}
       {pending?.kind === 'confirm' && <ConfirmBody key={pending.id} o={pending.o} onClose={close} />}
       {pending?.kind === 'prompt' && <PromptBody key={pending.id} o={pending.o} onClose={close} />}
+      {pending?.kind === 'choose' && <ChooseBody key={pending.id} o={pending.o} onClose={close} />}
     </AskContext.Provider>
   );
 }
@@ -136,6 +168,53 @@ function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | nu
         <span>{o.label}</span>
         <input ref={input} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={o.placeholder} spellCheck={false} />
       </label>
+    </Modal>
+  );
+}
+
+function ChooseBody({ o, onClose }: { o: ChooseOptions; onClose: (v: string | null) => void }) {
+  const [value, setValue] = useState(o.choices.some((c) => c.value === o.initial) ? o.initial! : (o.choices[0]?.value ?? ''));
+  const name = useRef(`ask-choice-${nextId++}`).current;
+  const submit = () => value && onClose(value);
+  return (
+    <Modal
+      size="sm"
+      title={o.title}
+      onClose={() => onClose(null)}
+      footer={
+        <>
+          <button className="btn" onClick={() => onClose(null)}>{t('common.cancel')}</button>
+          <button className="btn primary" disabled={!value} onClick={submit}>{o.confirmLabel || t('ask.confirm')}</button>
+        </>
+      }
+    >
+      {o.message && <div className="ask-message">{o.message}</div>}
+      <form
+        className="ask-choices"
+        role="radiogroup"
+        aria-label={o.title}
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        {o.choices.map((c) => (
+          <label key={c.value} className="check ask-choice">
+            <input
+              type="radio"
+              name={name}
+              value={c.value}
+              checked={value === c.value}
+              autoFocus={value === c.value}
+              onChange={() => setValue(c.value)}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), onClose(c.value))}
+            />
+            <span className="ask-choice-label">{c.label}</span>
+            {c.detail && <span className="muted ask-choice-detail">{c.detail}</span>}
+            {c.badge && <span className="ask-choice-badge">{c.badge}</span>}
+          </label>
+        ))}
+      </form>
     </Modal>
   );
 }

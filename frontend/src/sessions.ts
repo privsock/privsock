@@ -15,6 +15,8 @@ export interface SessionTab {
   url?: string; // rdp: viewer stream; psm: the HTML5 gateway
   /** psm: the session shows in its own window (false: the tab offers the browser). */
   window?: boolean;
+  /** psm: the connection component chosen ('' = the default), reused by Reload. */
+  psmComponent?: string;
   detached?: boolean;
   tenant: string; // PAM tenant the session was opened through (closed with its sign-out)
 }

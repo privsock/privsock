@@ -20,7 +20,7 @@ import (
 const (
 	assetsRoute    = "/api/assets"
 	assetsPageSize = 50
-	assetsMaxPages = 200 // 10,000 assets
+	assetsMaxPages = 10000 // 500,000 assets: a guard against a portal looping
 )
 
 // assetPage is one page of the portal's asset list.
@@ -66,8 +66,10 @@ func fetchAssetPage(g getter, token string) (assetPage, error) {
 	return page, nil
 }
 
-// listAllAssets reads every page of the portal's asset list.
-func listAllAssets(g getter) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
+// listAllAssets reads every page of the portal's asset list (the pages are
+// chained by their token: one after the other). onPage, when set, gets the
+// assets read so far after each page (not to be kept nor changed).
+func listAllAssets(g getter, onPage func(all []*assetsmodels.IdsecAccessAssetsAsset)) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
 	var all []*assetsmodels.IdsecAccessAssetsAsset
 	seen := map[string]bool{}
 	token := ""
@@ -77,6 +79,9 @@ func listAllAssets(g getter) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
 			return nil, err
 		}
 		all = append(all, page.assets...)
+		if onPage != nil {
+			onPage(all)
+		}
 		if page.next == "" || seen[page.next] {
 			break
 		}

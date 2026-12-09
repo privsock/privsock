@@ -131,3 +131,37 @@ describe('useAsk — prompt', () => {
     expect(results).toEqual([null]);
   });
 });
+
+function Choose({ initial }: { initial?: string }) {
+  const ask = useAsk();
+  const choices = [{ value: 'PSM-RDP', label: 'PSM-RDP', badge: 'default' }, { value: 'PSM-ADUC', label: 'PSM-ADUC' }, { value: 'PSM-DNS', label: 'PSM-DNS' }];
+  return <button onClick={async () => results.push(await ask.choose({ title: 'Composant', choices, initial, confirmLabel: 'Ouvrir' }))}>go-choose</button>;
+}
+
+describe('useAsk — choose', () => {
+  it('preselects the initial choice (the first otherwise) and resolves the one confirmed', async () => {
+    const user = setup(<Choose />);
+    await user.click(screen.getByText('go-choose'));
+    expect((screen.getByRole('radio', { name: /PSM-RDP/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('default')).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: /PSM-DNS/ }));
+    await user.click(screen.getByRole('button', { name: 'Ouvrir' }));
+    await flush();
+    expect(results).toEqual(['PSM-DNS']);
+    expect(screen.queryByRole('radio')).toBeNull();
+  });
+
+  it('takes Enter on a choice, and null when canceled', async () => {
+    const user = setup(<Choose initial="PSM-ADUC" />);
+    await user.click(screen.getByText('go-choose'));
+    const aduc = screen.getByRole('radio', { name: /PSM-ADUC/ }) as HTMLInputElement;
+    expect(aduc.checked).toBe(true);
+    expect(document.activeElement).toBe(aduc);
+    await user.keyboard('{Enter}');
+    await flush();
+    await user.click(screen.getByText('go-choose'));
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+    await flush();
+    expect(results).toEqual(['PSM-ADUC', null]);
+  });
+});

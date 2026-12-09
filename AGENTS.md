@@ -98,13 +98,13 @@ sessions, favourites and recents; a connection shows one "Open" button, a "⋯" 
 `styles.css`: font sizes `--fs-*` (11/12/13/15/20), radii `--r-*` (4/6/10), 4 px spacing,
 status colours only for status, one `:focus-visible` ring.
 
-- **Protocol colours** (`--proto-rdp|ssh|sftp|pg|mysql|oracle` and `--folder`, one value per
+- **Protocol colours** (`--proto-rdp|ssh|sftp|pg|mysql|oracle|psm` and `--folder`, one value per
   theme; `.proto-<protocol>` classes set `--proto`): indigo RDP, teal SSH, sky SFTP, violet
-  PostgreSQL, lime MySQL, rose Oracle, warm yellow folders — saturated, away from the status
+  PostgreSQL, lime MySQL, rose Oracle, slate PSM-only accounts, warm yellow folders — saturated, away from the status
   colours (red / amber / green) and from the accent blue (PostgreSQL is violet for that
   reason). `ProtocolIcon`: the glyph on a 17 % tint of its colour. `SessionIcon` (tab bar,
   session bars, dashboard): the kind glyph in its protocol's colour (database and CLI tabs:
-  their engine, PSM tabs: their target's RDP / SSH, `SessionTab.protocol`) with the status as a dot — green connected, pulsing
+  their engine, PSM tabs: their target's protocol, `SessionTab.protocol`) with the status as a dot — green connected, pulsing
   amber connecting, red failed (glyph red too), an ended session greyed without dot.
 - **Notifications history** (`components/notifications.ts`, `NotificationsPanel.tsx`): every
   toast (`toast(kind, title, detail, { source })`) is also kept in memory for the session
@@ -170,6 +170,14 @@ status colours only for status, one `:focus-visible` ring.
   `main.tsx`): `shortcutLabel('Mod+Enter')` is "⌘↵" on macOS, "Ctrl+Enter" elsewhere;
   `deleteShortcut()` "⌘⌫" / "Del" (the handlers accept ⌘/Ctrl and Delete / Mod+Backspace).
   Never write "⌘" in a label by hand.
+- **Long lists** (`components/useVirtualRows.ts`): the navigation tree (`NavTree`) and a
+  folder's connections (dashboard `FolderRows`) render only the rows in view plus a margin
+  (10), between two spacers keeping the full height: row heights are fixed (tree row 28 px,
+  root folder 32 px with its margin, connection row 32 px — keep them in sync with
+  `styles.css`), offsets are prefix sums, the window follows the scrolling ancestor
+  (scroll, resize). Moving the selection scrolls to its row (offset computed, the row may
+  not be rendered yet). Inventories of tens of thousands of accounts stay smooth, search
+  included.
 - **Tiles** (`frontend/src/app/tiles`): the tab area is a layout tree — splits (`row` side
   by side / `column` stacked, n children with ratios summing to 1) whose leaves are tiles,
   each with its own tab bar (`TileTabBar`, `role=tablist`), ordered tabs and active tab. One
@@ -273,7 +281,16 @@ dialog, `Login` with `onClose`); signing in again to the same tenant replaces it
 The access portal returns the assets by pages of at most 50 (a larger `limit` is refused
 with HTTP 400 "The provided input doesn't match the expected schema"; the SDK sends 1000
 and reads one page): `internal/pam/assets_list.go` follows `nextToken`, passed back as the
-`token` parameter.
+`token` parameter. The token is opaque, so the pages are read one after the other; there is
+no total. Inventories of more than 10,000 accounts are read in full (guard: 10,000 pages).
+`ListConnections` reports each page (`pam.Client.ListAssetsProgress` → event
+`inventory:progress` `{tenant, read, done}`: the status bar shows an indeterminate bar
+with the count, bottom right). A **first** fetch of a tenant publishes the assets read so
+far (the first page at once, then every 3 s: `t.assets` partial, event
+`connections:updated`, the interface asks `ListConnections(false)` again) and ends with a
+last `connections:updated`; a refresh keeps the previous list until it is done. A tenant
+being fetched is not fetched twice (`tenant.loading`). The interface applies only the
+answer of its latest request (`listSeq`), so a partial list never replaces the final one.
 
 The platform token lives about 15 minutes. The SDK refreshes it (refresh token) during calls
 in its last minute; `App.watchToken` (every 15 s, `checkToken`) also renews it proactively
@@ -466,9 +483,15 @@ Client needed for the tab).
 
 ### PSM connections (vaulted accounts)
 
-Vaulted RDP and SSH accounts of the portal (`canUsePSM`: access method `vaulted`, account
-ID `<safe>_<account>`) can also open through PSM: "Open through PSM" in the context menu
-and the dashboard. The session opens **in a session window of its own** (macOS, Linux gtk3
+Vaulted accounts of the portal (`canUsePSM`: access method `vaulted`, account ID
+`<safe>_<account>`; RDP and SSH targets, and any account with session components of its
+own) can open through PSM: "Open through PSM" in the context menu and the dashboard.
+Vaulted accounts without a gateway protocol (portal `protocol` "Other", e.g. websites)
+but with session components (`connectionComponents` of the portal asset, PSMP-* aside) are
+listed with the protocol **`psm`** (`pam.ProtocolPSM`, `portalAssets`): they open only
+through PSM (Open = PSM; no gateway strings, network, SFTP nor console; icon
+`MonitorPlay`, slate colour, label "PSM session"). Vaulted assets with neither are still
+skipped. The session opens **in a session window of its own** (macOS, Linux gtk3
 builds, Windows), followed by a tab of the application (`psm` tab kind); in other builds
 the tab offers the browser. There is **no direct PSM connection** (no RDP file to the PSM
 server).
@@ -483,14 +506,35 @@ server).
   clients: always `* / *` (HTML5 gateway). The answer is JSON `{PSMGWURL, PSMGWRequest}`.
 - **Connection component**: each target platform of the vault enables its own (PSM-RDP,
   PSM-SSH, PSMP-SSH, custom ones), and PSMConnect with another one fails with "EPVWA093E
-  Failed to get the relevant connection component". Before PSMConnect,
-  `pam.Client.PSMComponents(c.PlatformID)` reads the enabled ones of the account's platform
+  Failed to get the relevant connection component". **The vault's list wins**: the account
+  details (`GET /PasswordVault/API/ExtendedAccounts/{id}`, `ActionsToDisplay.ConnectionDisplay`:
+  `ConnectionComponents` ID → display name, `DefaultConnectionComponent`) give the
+  components the user can actually open the account with — the portal's list may hold
+  others (on the demo tenant, PSM-RDP and PSM-WinSCP for an account whose vault offers
+  PSM-RDP-LA, PSM-ADUC…, default PSM-RDP-LA). `pam.AccountDetails` (default first, then by
+  name, PSMP-* left out) through `App.ConnectionDetails(id)` (cached a minute per account,
+  `tenant.details`; it also gives the account's own approval scope). The interface reads it
+  as soon as a vaulted account is shown (selection: `connectionDetails` in
+  `frontend/src/psm/psmComponent.ts`, deduplicated, the connection updated), so opening it
+  through PSM asks nothing more; `ListConnections` / `findConnection` then carry the vault's
+  list (`Connection.psmFromVault`, kept in its order) and `ConnectPSMTicket` sends the
+  vault's default when none is chosen. Until then (or when the vault does not answer), the
+  portal asset's list (`connectionComponents`, `pam.SessionComponents`, ordered by
+  `pam.OrderPSMComponents` with the configured component of the protocol,
+  `App.psmConfigured`). With several, the interface asks which one (`ask.choose`: the name,
+  the ID when different, "default" on the first; the last choice per connection
+  preselected, kept in memory for the application session; the tab keeps it in
+  `SessionTab.psmComponent` for Reload, and its title shows it), then passes it to
+  `ConnectPSM(tabID, id, reason, component)` / `ConnectPSMTicket(…, component, system,
+  ticket)`; `pickPSMComponent` sends it when the account has it (or when its list is
+  unknown), the default otherwise (a choice removed since by the administrator). Without
+  any list, `pam.Client.PSMComponents(c.PlatformID)` reads the enabled ones of the account's platform
   (`GET /PasswordVault/API/Platforms/Targets` → numeric ID, then
   `/Platforms/Targets/{ID}/PrivilegedSessionManagement` → `PSMConnectors`; cached per
-  session; readable with an end-user token on the demo tenant) and
-  `pam.ChoosePSMComponent` keeps the configured component when enabled there, else
-  `PSM-<RDP|SSH>`, else one naming the protocol, else the first — PSMP-* (the SSH proxy,
-  no HTML5 gateway) only as a last resort; unknown list → the configured one. A refusal
+  session; readable with an end-user token on the demo tenant; PSMP-* left out). The
+  default (`pam.ChoosePSMComponent`) is the configured component when enabled, else
+  `PSM-<RDP|SSH>`, else one naming the protocol, else the first; unknown list → the
+  configured one. A refusal
   still reported by the vault gives `pam.psm_component_unavailable` (component, platform,
   enabled ones).
   A platform without HTML5 gateway answers with an RDP file whatever the header (checked on
@@ -544,7 +588,7 @@ server).
     WebView2's own.
   Devtools builds make the windows inspectable. File transfer and clipboard inside the
   session are platform settings of the administrator (the gateway says "disabled for this
-  session" otherwise). Linux and Windows are **not verified on a tenant yet**.
+  session" otherwise). Checked on a tenant on macOS, Linux and Windows.
 - **Result**: `ConnectResult{action: "psm-tab", url, window}`. `window`: the window is
   open, stage done, the tab connected; the request never reaches the interface nor stays in
   the backend. Otherwise (builds without session windows) the request stays in the
@@ -568,8 +612,26 @@ server).
 ### Access requests (dual control) and justification
 
 Targets whose portal `workflowStatus.dual_control.status` is neither empty nor `Not_Required`
-nor approved need an approved request before opening: the detail panel then shows "Request
-access" instead of Open (Open stays in the "⋯" menu) and an approval badge.
+nor approved need an approved request: an approval badge, "Request access" in the "⋯" /
+context menu, and gated (`accessGated`): the detail panel shows "Request access" instead of
+Open (Open stays in the "⋯" menu).
+
+- **What the approval of a vaulted account is for**: the portal says `Required` whether
+  it is for connecting or only for showing the password (`access_type` always 0). The
+  vault tells it (`GET /PasswordVault/API/ExtendedAccounts/{id}`, readable with an end-user
+  token, checked on the demo tenant): `Details.DualControlStatus` (`RequestNeeded` /
+  `RequestNotNeeded` — the latter also where the portal says Required) and
+  `Details.SkipDualControlByPSM` (PSM connections need no approval: a setting of the
+  account's platform, the same for all its accounts — 16 and 11 accounts of two platforms
+  checked). `pam.AccountWorkflow` / `Scope()`; `App.loadApprovals`, in the background after
+  each fetch, asks **one account per platform** among the vaulted accounts the portal marks
+  (the next one, up to 3, when the vault refuses; 6 at a time), sets
+  `Connection.ApprovalScope` (`password` / `connect` for the platform's accounts, the
+  account's own `none` for the one asked) and emits `connections:updated`; a later fetch
+  wins (`tenant.fetch`). Interface (`approvalOf`): `none` / `password` → no badge, no
+  request; `connect` → gated like a ZSP machine; not known yet (`""`) → badge, Open kept,
+  and a refused connection offers "Request access" (detail panel `ConnectError`, PSM tab
+  card).
 
 - **Vaulted accounts**: the vault's `/PasswordVault/API/MyRequests` (GET list — checked with
   an end-user token —, POST create with `accountId`, `reason`, `multipleAccessRequired`,
