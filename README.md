@@ -10,13 +10,13 @@ handling connection strings or tokens.
 
 | | |
 |---|---|
-| **RDP** (Windows) | Remote desktop in a tab, side by side with other sessions, detachable into its own window, full screen, file drag and drop, shared folders |
+| **RDP** (Windows) | Remote desktop in a tab, side by side with other sessions, detachable into its own window, full screen, file drag and drop, shared folders; a domain account connects to the machine you choose |
 | **SSH** (Linux, Unix) | Built-in terminal, detachable into its own window |
 | **SFTP** | Two-pane file transfer (your computer / the server) |
 | **PostgreSQL** | Database explorer, SQL editor, data editing, role management, `psql` console |
 | **MySQL / MariaDB** | The same database tab: explorer, SQL editor, data editing, account management, `mysql` console |
 | **Oracle** | The same database tab: schemas, PL/SQL, `DBMS_OUTPUT`, users and roles, `sqlplus` console |
-| **PSM** | Vaulted accounts through the session manager, including accounts that only open there (websites, applications…): the platform's HTML5 gateway in a session window of its own, isolated from the application; the connection component is chosen when the account has several |
+| **PSM** | Vaulted accounts through the session manager, including accounts that only open there (websites, applications…): the platform's HTML5 gateway in a session window of its own, isolated from the application; the connection component is chosen when the account has several, and the machine for a domain account |
 | **Access requests** | Request access to targets that need an approval, follow and cancel the requests, give a justification |
 
 Available for **macOS**, **Windows** and **Linux**, in English, French, German, Spanish and

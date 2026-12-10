@@ -2501,6 +2501,42 @@ body.notices-open .toasts {
   line-height: 18px;
 }
 
+.ask-prompt-message {
+  margin-bottom: 12px;
+}
+/* Values offered under a text field (ask.prompt suggestions). */
+.ask-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 30vh;
+  overflow-y: auto;
+  margin-top: 12px;
+}
+.ask-suggestions-label {
+  flex-basis: 100%;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+.ask-suggestion {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 20px;
+  cursor: pointer;
+}
+.ask-suggestion:hover {
+  background: var(--bg-hover);
+}
+.ask-suggestion.selected {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
 /* ------------------------------------------------------------------ RDP drives / drop */
 .drive-row {
   display: flex;

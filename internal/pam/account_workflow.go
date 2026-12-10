@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -50,6 +52,70 @@ type AccountDetails struct {
 	// what the vault offers, which may differ from the portal's list), the
 	// default first, the others by name; PSMP-* left out. Nil: none given.
 	Components []PSMComponent
+	// LogonDomain of a domain account (Details.OptionalProperties.LogonDomain).
+	LogonDomain string
+	// RemoteMachines the account is meant to log on to (Details.AccessDomainList,
+	// ";"-separated in the vault), in the vault's order.
+	RemoteMachines []string
+	// RemoteMachinesOnly: logging on is restricted to RemoteMachines
+	// (Details.LimitDomainAccess other than "DoNotRestrictToList").
+	RemoteMachinesOnly bool
+}
+
+// ChoosesMachine tells whether the user picks the machine to log on to: a
+// domain account (its address is the domain), or one with remote machines.
+func (w AccountDetails) ChoosesMachine() bool {
+	return w.LogonDomain != "" || len(w.RemoteMachines) > 0
+}
+
+// AllowsMachine tells whether the account may log on to host: any host,
+// unless restricted to its remote machines.
+func (w AccountDetails) AllowsMachine(host string) bool {
+	if !w.RemoteMachinesOnly || len(w.RemoteMachines) == 0 {
+		return true
+	}
+	for _, m := range w.RemoteMachines {
+		if strings.EqualFold(m, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidMachine tells whether s can be the machine of a connection: a host
+// name or an IP address. It goes into connection strings split on spaces
+// (SIA): no spaces, slashes nor other separators.
+func ValidMachine(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	if net.ParseIP(strings.Trim(s, "[]")) != nil {
+		return !strings.ContainsAny(s, " \t/%")
+	}
+	return machinePattern.MatchString(s)
+}
+
+var machinePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)*\.?$`)
+
+// remoteMachines splits the vault's list ("a;b", also "," or spaces), without
+// empty values nor duplicates.
+func remoteMachines(list string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range strings.FieldsFunc(list, func(r rune) bool { return r == ';' || r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' }) {
+		if k := strings.ToLower(m); !seen[k] {
+			seen[k] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// restrictedToList reads LimitDomainAccess: "DoNotRestrictToList" (seen), "No",
+// "false" or nothing say no restriction.
+func restrictedToList(v string) bool {
+	n := strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(v))
+	return n != "" && !strings.HasPrefix(n, "donot") && !strings.HasPrefix(n, "no") && n != "false" && n != "0"
 }
 
 // Scope is what the approval is for: one of the ApprovalScope* values.
@@ -98,8 +164,11 @@ func parseAccountDetails(data []byte) (AccountDetails, error) {
 			} `json:"ConnectionDisplay"`
 		} `json:"ActionsToDisplay"`
 		Details struct {
-			DualControlStatus    string `json:"DualControlStatus"`
-			SkipDualControlByPSM bool   `json:"SkipDualControlByPSM"`
+			DualControlStatus    string         `json:"DualControlStatus"`
+			SkipDualControlByPSM bool           `json:"SkipDualControlByPSM"`
+			AccessDomainList     string         `json:"AccessDomainList"`
+			LimitDomainAccess    string         `json:"LimitDomainAccess"`
+			OptionalProperties   map[string]any `json:"OptionalProperties"`
 		} `json:"Details"`
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
@@ -113,6 +182,14 @@ func parseAccountDetails(data []byte) (AccountDetails, error) {
 		RequestNeeded: !strings.Contains(status, "notneeded") && !strings.Contains(status, "notrequired"),
 		SkipByPSM:     v.Details.SkipDualControlByPSM,
 	}
+	for k, val := range v.Details.OptionalProperties {
+		if strings.EqualFold(k, "LogonDomain") {
+			d.LogonDomain, _ = val.(string)
+			d.LogonDomain = strings.TrimSpace(d.LogonDomain)
+		}
+	}
+	d.RemoteMachines = remoteMachines(v.Details.AccessDomainList)
+	d.RemoteMachinesOnly = len(d.RemoteMachines) > 0 && restrictedToList(v.Details.LimitDomainAccess)
 	if v.Actions != nil && v.Actions.Connection != nil {
 		cd := v.Actions.Connection
 		ids := make([]string, 0, len(cd.Components))

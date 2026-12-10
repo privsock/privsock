@@ -132,6 +132,54 @@ describe('useAsk — prompt', () => {
   });
 });
 
+function PromptMachine() {
+  const ask = useAsk();
+  return (
+    <button
+      onClick={async () =>
+        results.push(
+          await ask.prompt({
+            title: 'Machine cible',
+            label: 'Machine',
+            initial: 'dc01.corp.local',
+            suggestions: ['dc01.corp.local', 'srv01.corp.local'],
+            suggestionsLabel: 'Machines du compte',
+            validate: (v) => (v.includes(' ') ? 'Nom invalide' : ''),
+          }),
+        )
+      }
+    >
+      go-machine
+    </button>
+  );
+}
+
+describe('useAsk — prompt with suggestions and validation', () => {
+  it('selects the whole value, fills in a suggestion clicked, submits one double-clicked', async () => {
+    const user = setup(<PromptMachine />);
+    await user.click(screen.getByText('go-machine'));
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'dc01.corp.local'.length]);
+    expect(screen.getByRole('button', { name: 'dc01.corp.local' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'srv01.corp.local' }));
+    expect(input.value).toBe('srv01.corp.local');
+    await user.dblClick(screen.getByRole('button', { name: 'dc01.corp.local' }));
+    await flush();
+    expect(results).toEqual(['dc01.corp.local']);
+  });
+
+  it('refuses an invalid value and says why', async () => {
+    const user = setup(<PromptMachine />);
+    await user.click(screen.getByText('go-machine'));
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'srv 01{Enter}');
+    expect(results).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toBe('Nom invalide');
+    expect((screen.getByRole('button', { name: 'Valider' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
 function Choose({ initial }: { initial?: string }) {
   const ask = useAsk();
   const choices = [{ value: 'PSM-RDP', label: 'PSM-RDP', badge: 'default' }, { value: 'PSM-ADUC', label: 'PSM-ADUC' }, { value: 'PSM-DNS', label: 'PSM-DNS' }];

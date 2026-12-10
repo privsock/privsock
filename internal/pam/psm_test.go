@@ -64,6 +64,24 @@ func TestPSMConnect(t *testing.T) {
 		t.Fatalf("request: %s %v", f.route, f.sent)
 	}
 
+	if _, ok := f.sent["ConnectionParams"]; ok {
+		t.Fatal("connection parameters sent without a machine")
+	}
+
+	// A domain account on a chosen machine: PSMRemoteMachine.
+	f = &fakeVault{gateway: true}
+	if _, err := psmConnect(f, PSMRequest{AccountID: "31_6", ConnectionComponent: "PSM-RDP-LA", RemoteMachine: "dc01.cyberarklab.com"}); err != nil {
+		t.Fatal(err)
+	}
+	params, _ := f.sent["ConnectionParams"].(map[string]any)
+	machine, _ := params["PSMRemoteMachine"].(map[string]any)
+	if machine["value"] != "dc01.cyberarklab.com" || machine["ShouldSave"] != false {
+		t.Fatalf("remote machine: %v", f.sent)
+	}
+	if _, err := psmConnect(&fakeVault{gateway: true}, PSMRequest{AccountID: "31_6", RemoteMachine: "dc01 x"}); err == nil {
+		t.Fatal("invalid machine accepted")
+	}
+
 	// No gateway on the platform: the RDP file is not used (no direct PSM),
 	// a clear error instead; no reason sent when empty.
 	f = &fakeVault{}

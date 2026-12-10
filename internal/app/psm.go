@@ -55,11 +55,13 @@ type psmTicket struct {
 // justification asked when the asset requires one; component the connection
 // component chosen among Connection.PSMComponents ("" = the default).
 func (a *App) ConnectPSM(tabID, id, reason, component string) (ConnectResult, error) {
-	return a.ConnectPSMTicket(tabID, id, reason, component, "", "")
+	return a.ConnectPSMTicket(tabID, id, reason, component, "", "", "")
 }
 
-// ConnectPSMTicket is ConnectPSM with a ticket of one of the asset's
-// ticketing systems (Connection.TicketingSystems), when the platform asks for one.
+// ConnectPSMTicket is ConnectPSM with the machine a domain account logs on
+// to (ConnectionDetails.ChooseMachine; "" = its address) and a ticket of one
+// of the asset's ticketing systems (Connection.TicketingSystems), when the
+// platform asks for one.
 //
 // The gateway URL must be https, under the tenant's platform domain or the
 // vault host's domain. The session window then posts the request with the
@@ -67,7 +69,7 @@ func (a *App) ConnectPSM(tabID, id, reason, component string) (ConnectResult, er
 // session windows, it stays in memory for PSMOpenInBrowser (Window false).
 // Stages: credentials around PSMConnect, gateway once the gateway data is
 // checked, done once the window shows the gateway.
-func (a *App) ConnectPSMTicket(tabID, id, reason, component, ticketingSystem, ticketID string) (res ConnectResult, err error) {
+func (a *App) ConnectPSMTicket(tabID, id, reason, component, machine, ticketingSystem, ticketID string) (res ConnectResult, err error) {
 	c, err := a.findConnection(id)
 	if err != nil {
 		return ConnectResult{}, err
@@ -80,6 +82,9 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, ticketingSystem, ti
 	}
 	client, claims, err := a.session(c)
 	if err != nil {
+		return ConnectResult{}, err
+	}
+	if machine, err = a.checkMachine(c, machine); err != nil {
 		return ConnectResult{}, err
 	}
 	a.psmPending.Delete(tabID)
@@ -100,7 +105,7 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, ticketingSystem, ti
 	}
 	component = pickPSMComponent(strings.TrimSpace(component), c.Protocol, configured, enabled)
 	conn, err := src.PSMConnect(pam.PSMRequest{AccountID: accountID, ConnectionComponent: component, Reason: strings.TrimSpace(reason),
-		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID)})
+		TicketingSystem: strings.TrimSpace(ticketingSystem), TicketID: strings.TrimSpace(ticketID), RemoteMachine: machine})
 	if err != nil {
 		if strings.Contains(err.Error(), "EPVWA093E") {
 			list := strings.Join(enabled, ", ")
@@ -117,12 +122,16 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, ticketingSystem, ti
 	_ = a.store.Touch(id)
 	st.stage(stageGateway)
 	res = ConnectResult{Action: "psm-tab", URL: conn.GatewayURL, SessionID: tabID, Name: c.Name}
+	title := c.Name + " (PSM)"
+	if machine != "" {
+		title = machine + " (" + c.Name + ", PSM)"
+	}
 	if psmWindowSupported {
 		token, err := src.PlatformToken()
 		if err != nil {
 			return ConnectResult{}, err
 		}
-		if err := openPSMWindow(psmwindow.Session{ID: tabID, Title: c.Name + " (PSM)", URL: conn.GatewayURL,
+		if err := openPSMWindow(psmwindow.Session{ID: tabID, Title: title, URL: conn.GatewayURL,
 			Request: conn.GatewayRequest, Bearer: token, Cookies: portalCookies(claims, token)}); err != nil {
 			return ConnectResult{}, i18n.Errorf("pam.psm_failed", err)
 		}

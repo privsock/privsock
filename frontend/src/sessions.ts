@@ -17,6 +17,8 @@ export interface SessionTab {
   window?: boolean;
   /** psm: the connection component chosen ('' = the default), reused by Reload. */
   psmComponent?: string;
+  /** rdp, psm: the machine a domain account logs on to ('' = its address), reused by Reload. */
+  targetMachine?: string;
   detached?: boolean;
   tenant: string; // PAM tenant the session was opened through (closed with its sign-out)
 }

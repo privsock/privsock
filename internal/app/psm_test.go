@@ -160,7 +160,7 @@ func TestConnectPSMBrowser(t *testing.T) {
 	a, id := psmApp(t)
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-2"}}
 	opened, _ := usePSM(t, f, false)
-	res, err := a.ConnectPSMTicket("psm-2", id, "", "", "ServiceNow", " INC1 ")
+	res, err := a.ConnectPSMTicket("psm-2", id, "", "", "", "ServiceNow", " INC1 ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,5 +357,59 @@ func TestConnectionDetailsVaultComponents(t *testing.T) {
 	setAssets(a, "acme", pam.Asset{ID: "zsp-1", Name: "zsp", Protocol: "rdp", Address: "z", AccessMethod: "zsp"})
 	if _, err := a.ConnectionDetails(pamConnectionID("acme", "zsp-1")); err == nil {
 		t.Fatal("details of a ZSP target")
+	}
+}
+
+// A domain account logs on to the machine the user picks: PSMRemoteMachine
+// for PSM, one of its remote machines when it is restricted to them.
+func TestConnectDomainAccountMachine(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	setAssets(a, "acme",
+		pam.Asset{ID: "31_6", Name: "CORP.LOCAL", Protocol: "rdp", Address: "CORP.LOCAL", AccessMethod: "vaulted", PlatformID: "WinDomain",
+			ConnectionComponents: []string{"PSM-RDP"}},
+		pam.Asset{ID: "31_7", Name: "restricted", Protocol: "rdp", Address: "CORP.LOCAL", AccessMethod: "vaulted", PlatformID: "WinDomain",
+			ConnectionComponents: []string{"PSM-RDP"}},
+		pam.Asset{ID: "40_1", Name: "linux", Protocol: "ssh", Address: "lx.corp.local", AccessMethod: "vaulted", PlatformID: "Unix"},
+	)
+	old := accountDetails
+	accountDetails = func(_ *pam.Client, accountID string) (pam.AccountDetails, error) {
+		d := pam.AccountDetails{LogonDomain: "CORP", RemoteMachines: []string{"dc01.corp.local", "srv01.corp.local"}}
+		d.RemoteMachinesOnly = accountID == "31_7"
+		return d, nil
+	}
+	t.Cleanup(func() { accountDetails = old })
+
+	d, err := a.ConnectionDetails(pamConnectionID("acme", "31_6"))
+	if err != nil || !d.ChooseMachine || d.RemoteMachinesOnly || len(d.RemoteMachines) != 2 {
+		t.Fatalf("details %+v %v", d, err)
+	}
+
+	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok", VaultHost: "acme.privilegecloud.example.test"}}
+	usePSM(t, f, true)
+	if _, err := a.ConnectPSMTicket("psm-m1", pamConnectionID("acme", "31_6"), "", "", " app07.corp.local ", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reqs[len(f.reqs)-1].RemoteMachine; got != "app07.corp.local" {
+		t.Fatalf("remote machine %q", got)
+	}
+	if _, err := a.ConnectPSMTicket("psm-m2", pamConnectionID("acme", "31_7"), "", "", "SRV01.corp.local", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	n := len(f.reqs)
+	for _, c := range []struct{ asset, machine string }{{"31_7", "app07.corp.local"}, {"31_6", "srv01 /u admin"}} {
+		if _, err := a.ConnectPSMTicket("psm-m3", pamConnectionID("acme", c.asset), "", "", c.machine, "", ""); err == nil {
+			t.Errorf("%s on %q accepted", c.asset, c.machine)
+		}
+		if _, err := a.ConnectTo(pamConnectionID("acme", c.asset), c.machine, 0, 0, 100); err == nil {
+			t.Errorf("RDP %s on %q accepted", c.asset, c.machine)
+		}
+	}
+	if len(f.reqs) != n {
+		t.Fatal("refused machine sent to the vault")
+	}
+	// A machine only for remote desktop.
+	if _, err := a.ConnectTo(pamConnectionID("acme", "40_1"), "lx2.corp.local", 0, 0, 100); err == nil {
+		t.Fatal("machine accepted for SSH")
 	}
 }

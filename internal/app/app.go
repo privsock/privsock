@@ -983,9 +983,26 @@ func targetWithPort(address string, port, defaultPort int) string {
 // The stages of the RDP and external SSH paths are reported ("connect:stage",
 // for the connection: the tab of an embedded RDP session does not exist yet).
 func (a *App) Connect(id string, width, height, scale int) (res ConnectResult, err error) {
+	return a.ConnectTo(id, "", width, height, scale)
+}
+
+// ConnectTo is Connect with the machine a domain account logs on to
+// (ConnectionDetails.ChooseMachine): the RDP session's target instead of the
+// account's address (its domain). "" = the address.
+func (a *App) ConnectTo(id, machine string, width, height, scale int) (res ConnectResult, err error) {
 	c, client, claims, err := a.resolveTarget(id)
 	if err != nil {
 		return ConnectResult{}, err
+	}
+	if machine != "" {
+		if c.Protocol != protoRDP {
+			return ConnectResult{}, i18n.Error("app.machine_rdp_only")
+		}
+		if machine, err = a.checkMachine(c, machine); err != nil {
+			return ConnectResult{}, err
+		}
+		c.Address, c.Port = machine, 0
+		c.Name = machine + " (" + c.Name + ")"
 	}
 	_ = a.store.Touch(id)
 	s := a.store.Settings()

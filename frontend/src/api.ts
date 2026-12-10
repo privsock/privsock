@@ -45,7 +45,7 @@ export type PamNetwork = Narrow<Pam.Network, { pools: string[] }>;
 export const isVaultedAccount = (c: Connection) => c.source === 'pam' && c.accessMethod === 'vaulted' && /^[0-9]+_[0-9]+$/.test(c.assetId);
 
 /** What the vault says of a vaulted account: the components it offers the user (default first), what its approval is for. */
-export type ConnectionDetails = Narrow<M.ConnectionDetails, { psmComponents: Pam.PSMComponent[]; approvalScope: ApprovalScope }>;
+export type ConnectionDetails = Narrow<M.ConnectionDetails, { psmComponents: Pam.PSMComponent[]; approvalScope: ApprovalScope; remoteMachines: string[] }>;
 export type PSMComponent = Pam.PSMComponent;
 
 /**
@@ -217,16 +217,17 @@ export const api = {
   /** Remembers the view of the sidebar ("" = every target). */
   setCurrentView: (id: string) => Go.SetCurrentView(id),
 
-  connect: (id: string, width: number, height: number, scale: number) => Go.Connect(id, width, height, scale).then(asConnectResult),
+  /** machine: the machine a domain account logs on to (ConnectionDetails.chooseMachine), '' = its address. */
+  connect: (id: string, machine: string, width: number, height: number, scale: number) => Go.ConnectTo(id, machine, width, height, scale).then(asConnectResult),
   /**
    * Opens a vaulted account through PSM in the tab tabId: the HTML5 gateway
    * (reason: justification, when required; component: one of
    * Connection.psmComponents, '' = the default).
    */
   connectPSM: (tabId: string, id: string, reason: string, component: string) => Go.ConnectPSM(tabId, id, reason, component).then(asConnectResult),
-  /** PSM with a ticket of one of the connection's ticketing systems. */
-  connectPSMTicket: (tabId: string, id: string, reason: string, component: string, ticketingSystem: string, ticketId: string) =>
-    Go.ConnectPSMTicket(tabId, id, reason, component, ticketingSystem, ticketId).then(asConnectResult),
+  /** PSM on a chosen machine (a domain account, '' = its address) and/or with a ticket of one of the connection's ticketing systems. */
+  connectPSMTicket: (tabId: string, id: string, reason: string, component: string, machine: string, ticketingSystem: string, ticketId: string) =>
+    Go.ConnectPSMTicket(tabId, id, reason, component, machine, ticketingSystem, ticketId).then(asConnectResult),
   /** No session window: opens the PSM session of the tab in the browser (its request, once). */
   psmOpenInBrowser: (tabId: string) => Go.PSMOpenInBrowser(tabId),
   /** What the vault says of a vaulted account (cached a minute by the backend). */

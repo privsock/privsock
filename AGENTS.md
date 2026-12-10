@@ -541,6 +541,29 @@ server).
   the demo tenant): refused with `pam.psm_no_html5_gateway` ("ask your administrator"). The
   former `psmMode` setting (HTML5 / RDP file) is gone; old configurations keep the key,
   ignored when read.
+- **Domain accounts: the machine to log on to.** The address of a domain account is its
+  domain (`CYBERARKLAB.COM`): connecting to it lands on a domain controller. The account
+  details give `Details.OptionalProperties.LogonDomain` (domain accounts only),
+  `Details.AccessDomainList` (the account's remote machines, `;`-separated) and
+  `Details.LimitDomainAccess` (`DoNotRestrictToList` seen; anything else but "no" values =
+  restricted to the list) — `pam.AccountDetails.LogonDomain` / `RemoteMachines` /
+  `RemoteMachinesOnly`, `ChoosesMachine()` (a logon domain or remote machines),
+  `AllowsMachine(host)`. `ConnectionDetails` passes them on (`chooseMachine`,
+  `remoteMachines`, `remoteMachinesOnly`). The interface (`frontend/src/components/targetMachine.ts`)
+  asks the machine before an RDP session through the gateway and before a PSM session (not
+  for SSH components): among the remote machines when restricted (`ask.choose`), else free
+  text with the remote machines and the last ones used offered (`ask.prompt` suggestions,
+  validation); the last 5 per connection are remembered for the application session, the
+  tab keeps the choice (`SessionTab.targetMachine`) for Reload and shows it in its title.
+  PSM: `ConnectPSMTicket(…, component, machine, system, ticket)` sends the connection
+  parameter of the portal's "address" field, `ConnectionParams.PSMRemoteMachine
+  {value, ShouldSave:false}` (the name used by the vault's REST clients, e.g. psPAS
+  `ConvertTo-ConnectionParam`). RDP through the gateway: `ConnectTo(id, machine, …)`
+  (`Connect` = no machine) puts it in place of the address (`/a` of the connection string,
+  the .rdp file request), the vaulted account still given by `/v`. Both check it in
+  `App.checkMachine`: vaulted account, `pam.ValidMachine` (host name or IP address — it goes
+  into a connection string split on spaces), one of the remote machines when restricted
+  (`app.machine_not_allowed`; when the vault does not answer, the vault / gateway enforce it).
 - **Gateway URL check** (`pam.CheckGatewayURL`, in `ConnectPSMTicket`): https, no
   credentials, no IP address, host equal to or under the tenant's platform domain
   (`claims.PlatformDomain`) or under the vault host's parent domain (`PSMConnection.VaultHost`,

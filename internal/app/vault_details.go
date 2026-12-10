@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"time"
 
 	"privsock/internal/i18n"
@@ -77,41 +78,83 @@ type ConnectionDetails struct {
 	PSMComponents []pam.PSMComponent `json:"psmComponents"`
 	// ApprovalScope: what the approval is for ("none", "password", "connect").
 	ApprovalScope string `json:"approvalScope"`
+	// ChooseMachine: the user picks the machine to log on to (a domain
+	// account: its address is the domain), among RemoteMachines when
+	// RemoteMachinesOnly, else any (RemoteMachines then only suggested).
+	ChooseMachine      bool     `json:"chooseMachine"`
+	RemoteMachines     []string `json:"remoteMachines"`
+	RemoteMachinesOnly bool     `json:"remoteMachinesOnly"`
 }
 
 // ConnectionDetails reads from the vault (or the last minute's answer) the
-// connection components a vaulted account offers the user and what its
-// approval is for. The interface asks when it shows the account and before
-// a PSM connection; ListConnections then reflects them.
+// connection components a vaulted account offers the user, what its
+// approval is for and the machines it logs on to. The interface asks when it
+// shows the account and before connecting; ListConnections then reflects them.
 func (a *App) ConnectionDetails(id string) (ConnectionDetails, error) {
 	c, err := a.findTarget(id)
 	if err != nil {
 		return ConnectionDetails{}, err
 	}
+	d, err := a.vaultDetails(c)
+	if err != nil {
+		return ConnectionDetails{}, err
+	}
+	out := ConnectionDetails{PSMComponents: d.Components, ApprovalScope: d.Scope(),
+		ChooseMachine: d.ChoosesMachine(), RemoteMachines: d.RemoteMachines, RemoteMachinesOnly: d.RemoteMachinesOnly}
+	if out.PSMComponents == nil {
+		out.PSMComponents = []pam.PSMComponent{}
+	}
+	if out.RemoteMachines == nil {
+		out.RemoteMachines = []string{}
+	}
+	return out, nil
+}
+
+// vaultDetails is what the vault says of a connection's vaulted account: the
+// last minute's answer, or a new one.
+func (a *App) vaultDetails(c Connection) (pam.AccountDetails, error) {
 	accountID := vaultedAccountID(c)
 	if accountID == "" {
-		return ConnectionDetails{}, i18n.Error("pam.psm_vaulted_only")
+		return pam.AccountDetails{}, i18n.Error("pam.psm_vaulted_only")
 	}
 	t := a.tenantOf(c)
 	if t == nil {
-		return ConnectionDetails{}, i18n.Error("app.connection_not_found")
+		return pam.AccountDetails{}, i18n.Error("app.connection_not_found")
 	}
 	a.mu.Lock()
 	d, ok := t.details[c.AssetID]
 	a.mu.Unlock()
-	if !ok || time.Since(d.at) > accountDetailTTL {
-		fresh, err := accountDetails(t.client, accountID)
-		if err != nil {
-			return ConnectionDetails{}, err
-		}
-		a.mu.Lock()
-		t.setDetail(c.AssetID, fresh)
-		a.mu.Unlock()
-		d = accountDetail{d: fresh}
+	if ok && time.Since(d.at) <= accountDetailTTL {
+		return d.d, nil
 	}
-	out := ConnectionDetails{PSMComponents: d.d.Components, ApprovalScope: d.d.Scope()}
-	if out.PSMComponents == nil {
-		out.PSMComponents = []pam.PSMComponent{}
+	fresh, err := accountDetails(t.client, accountID)
+	if err != nil {
+		return pam.AccountDetails{}, err
 	}
-	return out, nil
+	a.mu.Lock()
+	t.setDetail(c.AssetID, fresh)
+	a.mu.Unlock()
+	return fresh, nil
+}
+
+// checkMachine checks the machine a vaulted account is to log on to
+// (ConnectTo, ConnectPSMTicket): a host name or address, one of the
+// account's remote machines when it is restricted to them. "" = the
+// account's own address. When the vault does not answer, the gateway and the
+// vault still enforce the restriction.
+func (a *App) checkMachine(c Connection, machine string) (string, error) {
+	machine = strings.TrimSpace(machine)
+	if machine == "" {
+		return "", nil
+	}
+	if vaultedAccountID(c) == "" {
+		return "", i18n.Error("app.machine_vaulted_only")
+	}
+	if !pam.ValidMachine(machine) {
+		return "", i18n.Error("pam.invalid_machine")
+	}
+	if d, err := a.vaultDetails(c); err == nil && !d.AllowsMachine(machine) {
+		return "", i18n.Errorf("app.machine_not_allowed", machine, strings.Join(d.RemoteMachines, ", "))
+	}
+	return machine, nil
 }

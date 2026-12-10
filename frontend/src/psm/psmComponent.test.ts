@@ -41,6 +41,9 @@ describe('choosePsmComponent', () => {
     const choose = vi.fn().mockResolvedValue('PSM-SQL-Win');
     const c = conn({ psmComponents: ['PSM-RDP', 'PSM-RDP-LA', 'PSM-WinSCP'] });
     const d = {
+      chooseMachine: false,
+      remoteMachines: [],
+      remoteMachinesOnly: false,
       approvalScope: 'password' as const,
       psmComponents: [
         { id: 'PSM-RDP-LA', name: 'PSM-RDP-LA' },

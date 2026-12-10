@@ -57,6 +57,7 @@ import { ViewsBar } from './app/views/ViewsBar';
 import { ViewList } from './app/views/ViewList';
 import { addToViewItem } from './app/views/menus';
 import { choosePsmComponent, connectionDetails } from './psm/psmComponent';
+import { chooseMachine, machineTitle } from './components/targetMachine';
 
 type Dialog =
   | { kind: 'settings' }
@@ -390,7 +391,9 @@ export default function App() {
   const askJustification = access.askJustification;
 
   // ------------------------------------------------------------ actions
-  const openPsmRef = useRef<(c: Connection, component: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => Promise<void>>(undefined);
+  const openPsmRef = useRef<
+    (c: Connection, component: string, machine: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => Promise<void>
+  >(undefined);
   const connect = useCallback(
     async (c: Connection, replaceTab?: string, via: 'pam' | 'psm' = 'pam') => {
       // A PSM-only account (website, application…) opens through PSM.
@@ -398,17 +401,28 @@ export default function App() {
       // PSM: the connection component among the account's (Reload: the tab's),
       // then the justification, when the platform requires one.
       let component = '';
+      const replaced = replaceTab ? tabsRef.current.find((x) => x.tabId === replaceTab) : undefined;
+      // What the vault says of a vaulted account (read when it was shown: immediate).
+      const vault = () => (isVaultedAccount(c) ? connectionDetails(c.id) : Promise.resolve(null));
       if (via === 'psm') {
-        const kept = replaceTab ? tabsRef.current.find((x) => x.tabId === replaceTab)?.psmComponent : undefined;
+        const kept = replaced?.psmComponent;
         let chosen = kept ?? null;
         if (kept === undefined) {
-          // The vault's components for the user (read when the account was shown: immediate).
-          const d = isVaultedAccount(c) ? await connectionDetails(c.id) : null;
+          const d = await vault();
           if (d) applyDetailsRef.current(c.id, d);
           chosen = await choosePsmComponent(ask, c, d);
         }
         if (chosen === null) return;
         component = chosen;
+      }
+      // A domain account: the machine to log on to (RDP through the gateway,
+      // or PSM except for SSH; Reload: the tab's).
+      let machine = '';
+      if (replaced?.targetMachine !== undefined) machine = replaced.targetMachine;
+      else if (via === 'psm' ? c.protocol !== 'ssh' && !/SSH/i.test(component) : c.protocol === 'rdp') {
+        const chosen = await chooseMachine(ask, c, await vault());
+        if (chosen === null) return;
+        machine = chosen;
       }
       let reason = '';
       let ticket = { system: '', id: '' };
@@ -423,7 +437,8 @@ export default function App() {
         if (r === null || !r.trim()) return;
         reason = r.trim();
       }
-      if (via === 'psm') return openPsmRef.current?.(c, component, reason, ticket, replaceTab);
+      if (via === 'psm') return openPsmRef.current?.(c, component, machine, reason, ticket, replaceTab);
+      const title = machine ? machineTitle(machine, c.name) : c.name;
       setConnecting((s) => new Set(s).add(c.id));
       setConnectErrors(({ [c.id]: _, ...rest }) => rest);
       connectStages.reset({ connectionId: c.id, tabId: replaceTab });
@@ -434,7 +449,10 @@ export default function App() {
           ? `pending-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
           : '';
       if (pending) {
-        setTabs((list) => [...list, { kind: 'rdp', tabId: pending, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', tenant: tenantOf(c) }]);
+        setTabs((list) => [
+          ...list,
+          { kind: 'rdp', tabId: pending, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), targetMachine: machine },
+        ]);
         setActiveTab(pending);
       }
       const dropPending = () => {
@@ -454,9 +472,11 @@ export default function App() {
         const dpr = logical ? 1 : window.devicePixelRatio || 1;
         const width = Math.floor((area?.width || 1280) * dpr) & ~1;
         const height = Math.floor(((area?.height || 800) - 36) * dpr) & ~1;
-        const r = await api.connect(c.id, width, height, Math.round(dpr * 100));
+        const r = await api.connect(c.id, machine, width, height, Math.round(dpr * 100));
         if (r.action === 'rdp-embedded' && pending) {
-          const tab: SessionTab = { kind: 'rdp', tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', url: r.url, tenant: tenantOf(c) };
+          const tab: SessionTab = {
+            kind: 'rdp', tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', url: r.url, tenant: tenantOf(c), targetMachine: machine,
+          };
           if (!tabsRef.current.some((x) => x.tabId === pending)) {
             // The tab was closed while connecting: so is the session.
             api.rdpClose(r.sessionId);
@@ -468,7 +488,8 @@ export default function App() {
           dropPending();
           const tab: SessionTab = {
             kind: r.action === 'rdp-embedded' ? 'rdp' : 'ssh',
-            tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title: c.name, status: 'connecting', url: r.url, tenant: tenantOf(c),
+            tabId: r.sessionId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', url: r.url, tenant: tenantOf(c),
+            targetMachine: r.action === 'rdp-embedded' ? machine : undefined,
           };
           // A reconnection takes the place of the tab it replaces (same tile).
           setTabs((list) => (replaceTab && list.some((x) => x.tabId === replaceTab) ? list.map((x) => (x.tabId === replaceTab ? tab : x)) : [...list, tab]));
@@ -480,7 +501,7 @@ export default function App() {
           setActiveTab(r.sessionId);
         } else if (r.action === 'rdp') {
           dropPending();
-          toast('success', t('app.rdp_session', { name: c.name }), t('app.freerdp_starts_with_pam'), { source: c.name });
+          toast('success', t('app.rdp_session', { name: title }), t('app.freerdp_starts_with_pam'), { source: c.name });
         } else {
           dropPending();
           toast('success', t('app.ssh_session', { name: c.name }), t('app.opening_external_terminal'), { source: c.name });
@@ -513,23 +534,30 @@ export default function App() {
    * replaceTab (Reload, Retry) asks a new one for the same tab (the gateway
    * request is one-time). The request never reaches the interface.
    */
-  const openPsm = async (c: Connection, component: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
+  const openPsm = async (c: Connection, component: string, machine: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
     const again = !!replaceTab && tabsRef.current.some((x) => x.tabId === replaceTab);
     const tabId = again ? replaceTab! : `psm-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     setConnecting((s) => new Set(s).add(c.id));
     setConnectErrors(({ [c.id]: _, ...rest }) => rest);
     connectStages.reset({ connectionId: c.id, tabId });
     if (again) {
-      setTabs((list) => list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, window: undefined, psmComponent: component } : x)));
+      setTabs((list) =>
+        list.map((x) => (x.tabId === tabId ? { ...x, status: 'connecting', url: undefined, window: undefined, psmComponent: component, targetMachine: machine } : x)),
+      );
     } else {
-      const title = component ? `${c.name} (${component})` : `${c.name} (PSM)`;
-      setTabs((list) => [...list, { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), psmComponent: component }]);
+      const via = component || 'PSM';
+      const title = machine ? machineTitle(machine, via) : `${c.name} (${via})`;
+      setTabs((list) => [
+        ...list,
+        { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), psmComponent: component, targetMachine: machine },
+      ]);
     }
     setActiveTab(tabId);
     try {
-      const r = ticket.id
-        ? await api.connectPSMTicket(tabId, c.id, reason, component, ticket.system, ticket.id)
-        : await api.connectPSM(tabId, c.id, reason, component);
+      const r =
+        ticket.id || machine
+          ? await api.connectPSMTicket(tabId, c.id, reason, component, machine, ticket.system, ticket.id)
+          : await api.connectPSM(tabId, c.id, reason, component);
       if (!tabsRef.current.some((x) => x.tabId === tabId)) {
         // Closed meanwhile: its window closes, its request is dropped.
         void api.psmClose(tabId).catch(() => {});

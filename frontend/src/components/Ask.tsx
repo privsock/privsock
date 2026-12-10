@@ -14,10 +14,18 @@ interface ConfirmOptions {
 
 interface PromptOptions {
   title: string;
+  /** Text above the field. */
+  message?: ReactNode;
   label: string;
   initial?: string;
   placeholder?: string;
   confirmLabel?: string;
+  /** Values offered under the field: a click fills it in, a double click submits. */
+  suggestions?: string[];
+  /** Heading of the suggestions. */
+  suggestionsLabel?: string;
+  /** Problem with a value ('' when valid), shown under the field once typed. */
+  validate?: (value: string) => string;
 }
 
 /** One choice of a list (radio buttons). */
@@ -142,16 +150,24 @@ function ConfirmBody({ o, onClose }: { o: ConfirmOptions & { checkbox?: string }
 
 function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | null) => void }) {
   const [value, setValue] = useState(o.initial || '');
+  const [touched, setTouched] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    // Select the name without its extension, like file managers do.
+    // Select the name without its extension, like file managers do (a value
+    // among suggestions, a host name, is selected whole).
     const el = input.current;
     if (!el) return;
     el.focus();
-    const dot = value.lastIndexOf('.');
+    const dot = o.suggestions ? -1 : value.lastIndexOf('.');
     el.setSelectionRange(0, dot > 0 ? dot : value.length);
   }, []);
-  const submit = () => value.trim() && onClose(value.trim());
+  const v = value.trim();
+  const problem = v && o.validate ? o.validate(v) : '';
+  const submit = (x = v) => {
+    setTouched(true);
+    if (x && !(o.validate && o.validate(x))) onClose(x);
+  };
+  const errorId = useRef(`ask-error-${nextId++}`).current;
   return (
     <Modal
       size="sm"
@@ -160,14 +176,52 @@ function PromptBody({ o, onClose }: { o: PromptOptions; onClose: (v: string | nu
       footer={
         <>
           <button className="btn" onClick={() => onClose(null)}>{t('common.cancel')}</button>
-          <button className="btn primary" disabled={!value.trim()} onClick={submit}>{o.confirmLabel || t('common.submit')}</button>
+          <button className="btn primary" disabled={!v || !!problem} onClick={() => submit()}>{o.confirmLabel || t('common.submit')}</button>
         </>
       }
     >
+      {o.message && <div className="ask-message ask-prompt-message">{o.message}</div>}
       <label className="field">
         <span>{o.label}</span>
-        <input ref={input} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={o.placeholder} spellCheck={false} />
+        <input
+          ref={input}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={() => setTouched(true)}
+          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          placeholder={o.placeholder}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          aria-invalid={!!problem && touched}
+          aria-describedby={problem && touched ? errorId : undefined}
+        />
       </label>
+      {problem && touched && (
+        <p className="hint db-hint-error" id={errorId} role="alert">
+          {problem}
+        </p>
+      )}
+      {!!o.suggestions?.length && (
+        <div className="ask-suggestions" role="group" aria-label={o.suggestionsLabel || o.label}>
+          {o.suggestionsLabel && <div className="ask-suggestions-label">{o.suggestionsLabel}</div>}
+          {o.suggestions.map((sug) => (
+            <button
+              key={sug}
+              type="button"
+              className={`ask-suggestion ${sug.toLowerCase() === v.toLowerCase() ? 'selected' : ''}`}
+              aria-pressed={sug.toLowerCase() === v.toLowerCase()}
+              onClick={() => {
+                setValue(sug);
+                input.current?.focus();
+              }}
+              onDoubleClick={() => submit(sug)}
+            >
+              {sug}
+            </button>
+          ))}
+        </div>
+      )}
     </Modal>
   );
 }

@@ -31,6 +31,10 @@ type PSMRequest struct {
 	Reason              string // justification, when the platform asks for one
 	TicketingSystem     string
 	TicketID            string
+	// RemoteMachine the session logs on to, for an account that can log on
+	// to several (a domain account): the connection parameter PSMRemoteMachine,
+	// the "address" field of the portal's connection dialog.
+	RemoteMachine string
 }
 
 // PSMConnection is what the vault returned: the HTML5 gateway data.
@@ -73,6 +77,12 @@ func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 	}
 	p.SetHeader("Accept", "* / *")
 	body := map[string]any{"ConnectionComponent": req.ConnectionComponent}
+	if req.RemoteMachine != "" {
+		if !ValidMachine(req.RemoteMachine) {
+			return nil, i18n.Error("pam.invalid_machine")
+		}
+		body["ConnectionParams"] = map[string]any{"PSMRemoteMachine": map[string]any{"value": req.RemoteMachine, "ShouldSave": false}}
+	}
 	if req.Reason != "" {
 		body["reason"] = req.Reason
 	}
