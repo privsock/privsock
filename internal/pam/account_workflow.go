@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 
@@ -74,7 +73,7 @@ func (c *Client) AccountDetails(accountID string) (AccountDetails, error) {
 		return AccountDetails{}, err
 	}
 	cl := vault.ISPClient()
-	resp, err := cl.Get(context.Background(), extendedAccountRoute+url.PathEscape(accountID), nil)
+	resp, err := cl.Get(context.Background(), extendedAccountRoute+accountID, nil)
 	if err != nil {
 		return AccountDetails{}, err
 	}

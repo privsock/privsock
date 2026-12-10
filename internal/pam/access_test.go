@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyberark/idsec-sdk-golang/pkg/common"
 )
 
 // fakeREST answers the platform REST calls from canned replies by "METHOD route".
@@ -406,5 +409,48 @@ func TestTicketingSystems(t *testing.T) {
 	}
 	if got := ticketingSystems("A, B"); strings.Join(got, ",") != "A,B" {
 		t.Fatalf("%v", got)
+	}
+}
+
+// A request ID with a space reaches the vault escaped once: the SDK's client
+// escapes the route's segments itself (it was escaped twice: 404).
+func TestCancelVaultEscapesOnce(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.EscapedPath()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	cl := common.NewSimpleIdsecClient(srv.URL)
+	a := &Access{vault: func() (restClient, error) { return cl, nil }}
+	if err := a.CancelVault("Windows Domain Admins_12"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "DELETE /PasswordVault/API/MyRequests/Windows%20Domain%20Admins_12"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// The vault's IDs come escaped already: not escaped a second time.
+	if err := a.CancelVault("Windows%20Domain%20Admins_112"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "DELETE /PasswordVault/API/MyRequests/Windows%20Domain%20Admins_112"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// An escaped "/" stays refused.
+	if err := a.CancelVault("a%2Fb_1"); err == nil {
+		t.Fatal("escaped slash accepted")
+	}
+}
+
+func TestBareStatusNamesTheRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	cl := common.NewSimpleIdsecClient(srv.URL)
+	a := &Access{vault: func() (restClient, error) { return cl, nil }}
+	err := a.CancelVault("Safe A_3")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404 (DELETE /PasswordVault/API/MyRequests/Safe%20A_3)") {
+		t.Fatalf("got %v", err)
 	}
 }

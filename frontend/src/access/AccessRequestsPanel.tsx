@@ -4,7 +4,7 @@ import type { AccessRequest, AccessRequestList, Connection } from '../api';
 import { useAsk } from '../components/Ask';
 import { Modal } from '../components/Modal';
 import { locale, t } from '../i18n';
-import { formatDate, formatPeriod, statusLabel, statusTone } from './access';
+import { formatDate, formatDetails, formatPeriod, statusLabel, statusTone } from './access';
 import './access.css';
 
 export function AccessBadge({ status, label }: { status: Parameters<typeof statusTone>[0]; label?: string }) {
@@ -15,7 +15,7 @@ export function AccessBadge({ status, label }: { status: Parameters<typeof statu
 const cancelable = (r: AccessRequest) => r.status === 'pending' || r.status === 'approved';
 
 function RequestRow({ r, conn, several, onCancel, onOpen }: { r: AccessRequest; conn?: Connection; several: boolean; onCancel: () => void; onOpen?: () => void }) {
-  const details = Object.entries(r.details);
+  const details = formatDetails(r.details);
   const raw = [r.state, r.result].filter((x) => x && x.toUpperCase() !== 'UNKNOWN').join(' · ');
   return (
     <li className="access-row">
@@ -67,7 +67,7 @@ function RequestRow({ r, conn, several, onCancel, onOpen }: { r: AccessRequest; 
         {raw && raw.toLowerCase() !== r.status && (
           <div className="kv-row">
             <dt>{t('access.platform_status')}</dt>
-            <dd className="mono">{raw}</dd>
+            <dd>{raw}</dd>
           </div>
         )}
       </dl>
@@ -75,10 +75,10 @@ function RequestRow({ r, conn, several, onCancel, onOpen }: { r: AccessRequest; 
         <details className="access-details">
           <summary>{t('access.details')}</summary>
           <dl className="kv access-kv">
-            {details.map(([k, v]) => (
-              <div key={k} className="kv-row">
-                <dt className="mono">{k}</dt>
-                <dd>{v}</dd>
+            {details.map((d) => (
+              <div key={d.key} className="kv-row">
+                <dt>{d.label}</dt>
+                <dd>{d.value}</dd>
               </div>
             ))}
           </dl>

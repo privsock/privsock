@@ -130,3 +130,76 @@ export function formatPeriod(r: Pick<AccessRequest, 'from' | 'to'>): string {
   if (r.to) return `→ ${formatDate(r.to)}`;
   return formatDate(r.from);
 }
+
+// ------------------------------------------------------------ request details
+
+/** Details left out: codes the other fields already say in words, empty reasons. */
+const HIDDEN_DETAILS = new Set(['operationtype', 'invalidrequestreason', 'requestid', 'id']);
+
+/** Labels of the details the platforms send (keys compared without case nor "_" / "-"). */
+function detailLabel(norm: string): string | null {
+  switch (norm) {
+    case 'accesstype':
+      return t('access.detail_access_type');
+    case 'confirmationsleft':
+      return t('access.detail_confirmations_left');
+    case 'currentconfirmationlevel':
+      return t('access.detail_confirmation_level');
+    case 'expirationdate':
+      return t('access.detail_expiration');
+    case 'operation':
+      return t('access.detail_operation');
+    case 'platformid':
+      return t('access.detail_platform');
+    case 'requestorusername':
+      return t('access.detail_requestor');
+    case 'safename':
+      return t('access.detail_safe');
+  }
+  const level = /^requiredconfirmerscountlevel(\d+)$/.exec(norm);
+  if (level) return t('access.detail_required_confirmers', { level: level[1] });
+  return null;
+}
+
+/** "CurrentConfirmationLevel", "request_details" → "Current confirmation level", "Request details". */
+export function humanizeKey(key: string): string {
+  const words = key
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .trim()
+    .split(/\s+/)
+    .map((w, i) => (i > 0 && !/^[A-Z0-9]{2,}$/.test(w) ? w.toLowerCase() : w));
+  const s = words.join(' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A date given as epoch seconds or milliseconds ('' when it is not one). */
+function epochDate(v: string): string {
+  if (!/^\d{10}(\d{3})?$/.test(v)) return '';
+  const n = Number(v);
+  const ms = v.length === 13 ? n : n * 1000;
+  return formatDate(new Date(ms).toISOString());
+}
+
+/**
+ * The details of a request as shown: known fields translated, the others'
+ * names made readable, dates formatted, codes and empty values left out.
+ */
+export function formatDetails(details: Record<string, string>): { key: string; label: string; value: string }[] {
+  const out: { key: string; label: string; value: string }[] = [];
+  for (const [key, raw] of Object.entries(details)) {
+    const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const value = (raw ?? '').trim();
+    if (!value || HIDDEN_DETAILS.has(norm)) continue;
+    let shown = value;
+    if (/date|time|expir/.test(norm)) shown = epochDate(value) || value;
+    else if (norm === 'accesstype') {
+      const v = value.toLowerCase();
+      if (v === 'onetime') shown = t('access.access_type_once');
+      else if (v.startsWith('multiple')) shown = t('access.access_type_multiple');
+    }
+    out.push({ key, label: detailLabel(norm) ?? humanizeKey(key), value: shown });
+  }
+  return out;
+}

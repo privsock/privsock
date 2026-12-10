@@ -79,7 +79,7 @@ func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 	if req.TicketID != "" {
 		body["TicketingSystemName"], body["TicketId"] = req.TicketingSystem, req.TicketID
 	}
-	resp, err := p.Post(context.Background(), fmt.Sprintf(psmConnectRoute, url.PathEscape(req.AccountID)), body)
+	resp, err := p.Post(context.Background(), fmt.Sprintf(psmConnectRoute, req.AccountID), body)
 	if err != nil {
 		return nil, i18n.Errorf("pam.psm_failed", err)
 	}

@@ -253,6 +253,7 @@ func (x *Access) CreateVault(in VaultAccessInput) (AccessRequest, error) {
 
 // CancelVault deletes one of the user's requests to vaulted accounts.
 func (x *Access) CancelVault(id string) error {
+	id = vaultRouteID(id)
 	if !validPathID(id) {
 		return i18n.Error("pam.access_request_not_found")
 	}
@@ -260,7 +261,7 @@ func (x *Access) CancelVault(id string) error {
 	if err != nil {
 		return i18n.Errorf("pam.access_cancel_failed", err)
 	}
-	resp, err := cl.Delete(context.Background(), vaultMyRequestsRoute+"/"+url.PathEscape(id), nil, nil)
+	resp, err := cl.Delete(context.Background(), vaultMyRequestsRoute+"/"+id, nil, nil)
 	if _, err := readResponse(resp, err); err != nil {
 		return i18n.Errorf("pam.access_cancel_failed", err)
 	}
@@ -353,7 +354,7 @@ func (x *Access) GetZSP(id string) (AccessRequest, error) {
 	if err != nil {
 		return AccessRequest{}, i18n.Errorf("pam.access_list_failed", err)
 	}
-	resp, err := cl.Get(context.Background(), arsRequestsRoute+"/"+url.PathEscape(id), nil)
+	resp, err := cl.Get(context.Background(), arsRequestsRoute+"/"+id, nil)
 	data, err := readResponse(resp, err)
 	if err != nil {
 		return AccessRequest{}, i18n.Errorf("pam.access_list_failed", err)
@@ -435,7 +436,7 @@ func (x *Access) CancelZSP(id, reason string) error {
 	if err != nil {
 		return i18n.Errorf("pam.access_cancel_failed", err)
 	}
-	resp, err := cl.Post(context.Background(), arsRequestsRoute+"/"+url.PathEscape(id)+"/cancel", map[string]any{"cancel_reason": reason})
+	resp, err := cl.Post(context.Background(), arsRequestsRoute+"/"+id+"/cancel", map[string]any{"cancel_reason": reason})
 	if _, err := readResponse(resp, err); err != nil {
 		return i18n.Errorf("pam.access_cancel_failed", err)
 	}
@@ -669,7 +670,13 @@ func readResponse(resp *http.Response, err error) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("%s", platformError(resp.StatusCode, data))
+		msg := platformError(resp.StatusCode, data)
+		// A bare status says nothing of what was asked: the request (path
+		// only, no query) tells a wrong route from a wrong ID.
+		if msg == i18n.Tf("pam.http_status", resp.StatusCode) && resp.Request != nil && resp.Request.URL != nil {
+			msg += " (" + resp.Request.Method + " " + resp.Request.URL.EscapedPath() + ")"
+		}
+		return nil, fmt.Errorf("%s", msg)
 	}
 	return data, nil
 }
@@ -726,8 +733,28 @@ func checkPeriod(from, to time.Time) error {
 }
 
 // validPathID tells whether an ID can go into a route.
+//
+// Routes carry IDs as they are: the SDK's client escapes each path segment
+// itself (IdsecClient.doRequest): escaping here too sent an ID with a space
+// or another reserved character escaped twice (" " → %2520), and the vault
+// answered 404 to the cancellation.
 func validPathID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/?#\\")
+}
+
+// vaultRouteID is a vault request ID as a route takes it. The vault sends its
+// IDs (safe name + "_" + number) already escaped for a URL: "Windows Domain
+// Admins_112" comes as "Windows%20Domain%20Admins_112", and the SDK's own
+// escaping then made a "%2520" the vault answered 404 to. A value that is not
+// a valid escape is kept as is.
+func vaultRouteID(id string) string {
+	if !strings.Contains(id, "%") {
+		return id
+	}
+	if u, err := url.PathUnescape(id); err == nil {
+		return u
+	}
+	return id
 }
 
 // afterPeriod turns an approval whose period is over into "expired".

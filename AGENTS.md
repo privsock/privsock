@@ -636,6 +636,10 @@ Open (Open stays in the "⋯" menu).
 - **Vaulted accounts**: the vault's `/PasswordVault/API/MyRequests` (GET list — checked with
   an end-user token —, POST create with `accountId`, `reason`, `multipleAccessRequired`,
   `fromDate` / `toDate` in epoch seconds, `additionalInfo`, ticket; DELETE `/{id}` cancel).
+  The request IDs (safe name + `_` + number) come already escaped (`Windows%20Domain%20Admins_112`)
+  and the SDK escapes each route segment itself: they are unescaped before going into a route
+  (`vaultRouteID`), never escaped by us (a `%2520` gets a bare 404). An error that is a bare HTTP
+  status names the request (method + path) to tell a wrong route from a wrong ID.
 - **ZSP machines** (RDP / SSH): the access requests service, host `uar` in production (`ars`
   does not resolve; list checked with an end-user token): `/api/workflows/requests`
   (+ `/{id}`, `/{id}/cancel`), form from

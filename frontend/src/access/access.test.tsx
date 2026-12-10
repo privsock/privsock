@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessForm, AccessRequest, AccessRequestList, Connection } from '../api';
 import { AskProvider } from '../components/Ask';
 import { t } from '../i18n';
-import { approvalState, defaultPeriod, needsAccessRequest, periodError, requestFor, toLocalInput } from './access';
+import { approvalState, defaultPeriod, formatDetails, humanizeKey, needsAccessRequest, periodError, requestFor, toLocalInput } from './access';
 import { accessGated, AccessNotices } from './AccessParts';
 import AccessRequestDialog from './AccessRequestDialog';
 import AccessRequestsPanel from './AccessRequestsPanel';
@@ -253,6 +253,29 @@ describe('detail panel', () => {
     render(<AccessNotices c={conn({ requireReason: true, accessMethod: 'zsp', assetId: 'z', protocol: 'ssh', approvalStatus: 'Approved' })} a={a} />);
     await userEvent.click(screen.getByRole('button', { name: new RegExp(t('access.request_access')) }));
     expect(a.request).toHaveBeenCalledOnce();
+  });
+});
+
+describe('request details', () => {
+  it('translates the known fields, makes the others readable, formats dates, leaves codes out', () => {
+    const d = formatDetails({
+      AccessType: 'OneTime', ConfirmationsLeft: '1', CurrentConfirmationLevel: '1', ExpirationDate: '1799421927', InvalidRequestReason: '0',
+      Operation: 'Retrieve password', OperationType: '4', RequiredConfirmersCountLevel2: '1', SafeName: 'Windows Domain Admins', CustomThing_ID: 'x', Empty: ' ',
+    });
+    const byKey = Object.fromEntries(d.map((x) => [x.key, x]));
+    expect(byKey.AccessType).toEqual({ key: 'AccessType', label: t('access.detail_access_type'), value: t('access.access_type_once') });
+    expect(byKey.ExpirationDate.label).toBe(t('access.detail_expiration'));
+    expect(byKey.ExpirationDate.value).not.toBe('1799421927');
+    expect(byKey.RequiredConfirmersCountLevel2.label).toBe(t('access.detail_required_confirmers', { level: '2' }));
+    expect(byKey.SafeName.value).toBe('Windows Domain Admins');
+    expect(byKey.CustomThing_ID.label).toBe('Custom thing ID');
+    for (const k of ['OperationType', 'InvalidRequestReason', 'Empty']) expect(byKey[k]).toBeUndefined();
+  });
+
+  it('humanizes keys', () => {
+    expect(humanizeKey('CurrentConfirmationLevel')).toBe('Current confirmation level');
+    expect(humanizeKey('request_details')).toBe('Request details');
+    expect(humanizeKey('PSMServerID')).toBe('PSM server ID');
   });
 });
 

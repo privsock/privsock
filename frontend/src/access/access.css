@@ -120,13 +120,20 @@
   white-space: nowrap;
   font-size: var(--fs-sm);
 }
+/* One grid per list: the labels' column fits the longest one (up to a
+   limit, then they wrap), the values never run under them. */
 .access-kv {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 4px 16px;
 }
 .access-kv .kv-row {
-  grid-template-columns: 120px 1fr;
-  gap: 12px;
-  padding: 2px 0;
+  display: contents;
+}
+.access-kv dt {
+  max-width: 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .access-details {
   margin-top: 4px;
