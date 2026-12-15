@@ -116,16 +116,22 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 	}
 	s := a.store.Settings()
 	st.stage(stageGateway)
+	gateway := launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)
+	port, err := sshGatewayPort(gateway)
+	if err != nil {
+		return SFTPInfo{}, err
+	}
 	sess, err := a.ssh.OpenSFTP(sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
-		Host:       launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
-		Port:       launch.SSHGatewayPort,
+		Host:       gateway,
+		Port:       port,
 		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
 		PrivateKey: []byte(key),
 		OnStage:    st.sshStage,
 	})
 	if err != nil {
+		forgetSSHGatewayPort(gateway)
 		return SFTPInfo{}, err
 	}
 	remoteHome, err := sess.Getwd()

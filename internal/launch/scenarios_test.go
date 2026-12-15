@@ -687,7 +687,7 @@ func TestLaunchExternalSSHCustomTerminal(t *testing.T) {
 	title := `srv "01"; rm -rf ~ $(id)`
 	connUser := "john@acme#acme@root@srv:2222#net"
 	tpl := "'" + script + "' --title '{title}' -- {ssh}"
-	if err := LaunchExternalSSH("/usr/bin/ssh", tpl, title, "PRIVATE-KEY", connUser, "acme.ssh.example.cloud"); err != nil {
+	if err := LaunchExternalSSH("/usr/bin/ssh", tpl, title, "PRIVATE-KEY", connUser, "acme.ssh.example.cloud", SSHGatewayPort); err != nil {
 		t.Fatal(err)
 	}
 	argv := strings.Split(strings.TrimSuffix(waitFile(t, out), "\n"), "\n")
@@ -716,7 +716,7 @@ func TestLaunchExternalSSHDefaultsAndErrors(t *testing.T) {
 	t.Parallel()
 	script, out := fakeTerminal(t)
 	// Empty ssh path: "ssh" is used.
-	if err := LaunchExternalSSH("", "'"+script+"' {ssh}", "t", "k", "u", "gw"); err != nil {
+	if err := LaunchExternalSSH("", "'"+script+"' {ssh}", "t", "k", "u", "gw", SSHGatewayPort); err != nil {
 		t.Fatal(err)
 	}
 	argv := strings.Split(strings.TrimSuffix(waitFile(t, out), "\n"), "\n")
@@ -725,10 +725,10 @@ func TestLaunchExternalSSHDefaultsAndErrors(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Remove(argv[2]) })
 
-	if err := LaunchExternalSSH("ssh", "   ", "t", "k", "u", "gw"); err == nil {
+	if err := LaunchExternalSSH("ssh", "   ", "t", "k", "u", "gw", SSHGatewayPort); err == nil {
 		t.Fatal("blank terminal command must be reported")
 	}
-	if err := LaunchExternalSSH("ssh", `"unterminated {ssh}`, "t", "k", "u", "gw"); err == nil {
+	if err := LaunchExternalSSH("ssh", `"unterminated {ssh}`, "t", "k", "u", "gw", SSHGatewayPort); err == nil {
 		t.Fatal("unterminated quote must be reported")
 	}
 }

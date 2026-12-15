@@ -801,7 +801,7 @@
   "proxy.mode_none": "No proxy",
   "proxy.mode_system": "System proxy",
   "proxy.none_hint": "Every connection goes directly, even if the system sets a proxy.",
-  "proxy.ports_hint": "The proxy serves every connection: PAM platform, RDP, SSH and SFTP, databases, PSM sessions and command-line clients. RDP and PSM use port 443; SSH (22), PostgreSQL (5432), MySQL (3306) and Oracle (2484) need the proxy to allow those ports.",
+  "proxy.ports_hint": "The proxy serves every connection: PAM platform, RDP, SSH and SFTP, databases, PSM sessions and command-line clients. RDP and PSM use port 443; SSH uses port 22, or 443 when 22 does not answer; PostgreSQL (5432), MySQL (3306) and Oracle (2484) need the proxy to allow those ports.",
   "proxy.route": "Route: {route} — {source}",
   "proxy.settings_tab": "Proxy",
   "proxy.source_bypass": "exception",

@@ -15,6 +15,10 @@ import (
 // SSHGatewayPort is the port of the PAM SSH proxy.
 const SSHGatewayPort = 22
 
+// SSHGatewayFallbackPort: the PAM SSH proxy also answers on 443, for networks
+// and proxies that only let HTTPS out (tried when 22 does not answer).
+const SSHGatewayFallbackPort = 443
+
 // SSHConnectionUser builds the PAM SSH connection user-part, following the
 // public gateway syntax (same as the SDK ssh service):
 //
@@ -44,8 +48,9 @@ const keyFileTTL = 2 * time.Minute
 
 // LaunchExternalSSH opens the system terminal running OpenSSH with the PAM
 // MFA caching key. terminalTpl is an optional custom command where "{ssh}"
-// expands to the ssh argv.
-func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway string) error {
+// expands to the ssh argv. port: the gateway's (SSHGatewayPort, or the
+// fallback found).
+func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway string, port int) error {
 	keyPath, err := WriteSecretFile("pam_ssh_key_*", key, keyFileTTL)
 	if err != nil {
 		return err
@@ -53,10 +58,10 @@ func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway strin
 	if sshPath == "" {
 		sshPath = "ssh"
 	}
-	sshArgv := []string{sshPath, "-i", keyPath, "-o", "IdentitiesOnly=yes", "-p", strconv.Itoa(SSHGatewayPort)}
+	sshArgv := []string{sshPath, "-i", keyPath, "-o", "IdentitiesOnly=yes", "-p", strconv.Itoa(port)}
 	// Through the network proxy when one applies (the application's relay:
 	// the terminal's session needs the application running).
-	if pc := netproxy.OpenSSHProxyCommand(gateway, SSHGatewayPort); pc != "" {
+	if pc := netproxy.OpenSSHProxyCommand(gateway, port); pc != "" {
 		sshArgv = append(sshArgv, "-o", "ProxyCommand="+pc)
 	}
 	sshArgv = append(sshArgv, connUser+"@"+gateway)

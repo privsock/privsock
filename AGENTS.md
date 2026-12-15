@@ -405,7 +405,8 @@ Network proxy, `ProxyDialog`: signing in already goes through it). `Settings.Pro
     `webkit_website_data_manager_set_network_proxy_settings` (custom, the relay), Windows
     WebView2 `--proxy-server=http://<relay>` (the browser process of the PSM profile is
     shared: the relay address is the same for the application's lifetime).
-- **Ports**: RDP and PSM use 443; SSH (22), PostgreSQL (5432), MySQL (3306) and Oracle
+- **Ports**: RDP and PSM use 443; SSH falls back to 443 when 22 does not answer (see
+  "SSH gateway port"); PostgreSQL (5432), MySQL (3306) and Oracle
   (2484) work only when the proxy allows `CONNECT` to them. Refusals are explicit:
   `netproxy.refused` (the proxy's status), `netproxy.no_answer` (no answer to CONNECT in
   time, as some proxies do for the ports they refuse), `netproxy.unreachable`,
@@ -975,6 +976,22 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
     exchanged.
 - Not supported yet in embedded mode: sound. Use the external client if needed.
 
+### SSH gateway port
+
+The PAM SSH gateway answers on port 22 and also on **443**, for networks and proxies that
+only let HTTPS out. Before an SSH session, an SFTP session or an external terminal
+(`sshGatewayPort` → `sshterm.GatewayPort(host, 22, 443)`, at the gateway stage), each port
+is tried in order: a TCP connection through `netproxy.Dial` and an SSH banner (`SSH-…`,
+possibly after other lines) within 6 s (`probeTimeout`), then the probe connection is
+closed. The first that answers is used, and remembered 30 minutes per gateway and route
+(`gatewayKey`: a proxy changed meanwhile may let other ports through), so a blocked port 22
+costs its timeout once; a session that fails to open forgets it
+(`ForgetGatewayPort`: the next attempt probes again). Neither answering:
+`ssh.gateway_unreachable` with each port's failure (`ssh.gateway_port_failed`,
+`ssh.gateway_no_banner`, `ssh.gateway_not_ssh`, or the proxy's refusal). The connection info
+shows the port in use (`KnownGatewayPort`, `ssh -p 443 …`). Host keys are pinned per port
+(`[host]:443` in `known_hosts`, accepted on first use).
+
 ### SFTP
 
 - Opening: right-click an SSH target → "File transfer (SFTP)", or the "⋯" menu of the
@@ -1239,6 +1256,7 @@ Functional tests, run by the CI `test` job on every push:
 | Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
 | Detached windows | `internal/sshterm/scrollback_test.go`, `internal/app/detach_test.go`, `frontend/src/terminal/*.test.*`, `frontend/src/db/DbTabDetach.test.tsx` | output ring buffer (bounded, concurrent writes, offsets), terminal / database detach and re-attach through the fake `shell`, database tab snapshot set / get / dropped on close, `DBInfo`, joining a terminal stream without gap nor duplicate, the detached routes with a mocked API (no reconnection, snapshot restored, Disconnect / Reattach, closed banner), connection MFA secrets per protocol, "Don't ask again" |
+| SSH gateway port | `internal/sshterm/gateway_test.go` | port 22 closed, silent or not SSH → 443; banner after other lines; main port answering → fallback never probed; choice remembered, shown, forgotten; neither answering → one error naming each port |
 | Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops; connection stages of both engines |
 | PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
 | Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |

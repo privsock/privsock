@@ -215,8 +215,9 @@ clients — goes through:
   TLS, with a list of exceptions (domains, addresses, networks) reached directly;
 - **no proxy**.
 
-Proxy authentication is not supported. RDP and PSM sessions use port 443; SSH (22),
-PostgreSQL (5432), MySQL (3306) and Oracle (2484) need the proxy to allow those ports. The
+Proxy authentication is not supported. RDP and PSM sessions use port 443; SSH uses port 22,
+or 443 when 22 does not answer (blocked by the network or the proxy); PostgreSQL (5432),
+MySQL (3306) and Oracle (2484) need the proxy to allow those ports. The
 **Test the connection** button checks the settings shown before you save them (add `:22`,
 `:5432`… to test another port). PSM session windows follow the manual proxy from macOS 14.
 

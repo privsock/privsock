@@ -1038,7 +1038,11 @@ func (a *App) ConnectTo(id, machine string, width, height, scale int) (res Conne
 			// The terminal connects to the gateway on its own.
 			st.stage(stageGateway)
 			gateway, user := sshEndpoint(claims, c)
-			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, gateway); err != nil {
+			port, err := sshGatewayPort(gateway)
+			if err != nil {
+				return ConnectResult{}, err
+			}
+			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, gateway, port); err != nil {
 				return ConnectResult{}, err
 			}
 			st.stage(stageDone)
@@ -1264,10 +1268,13 @@ func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) Connec
 // sshInfo is the ssh command line of an SSH target (MFA caching key).
 func sshInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	gateway, user := sshEndpoint(claims, c)
-	return ConnectionInfo{
-		Protocol: protoSSH, Host: gateway, Port: launch.SSHGatewayPort, Username: user,
-		Command: fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gateway),
+	// The port the sessions use lately (443 when 22 did not answer).
+	port := sshterm.KnownGatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
+	cmd := fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gateway)
+	if port != launch.SSHGatewayPort {
+		cmd = fmt.Sprintf("ssh -p %d %s@%s", port, launch.ShellQuote(user), gateway)
 	}
+	return ConnectionInfo{Protocol: protoSSH, Host: gateway, Port: port, Username: user, Command: cmd}
 }
 
 // postgresInfo is the psql command line of a PostgreSQL target, with the TLS
@@ -1405,21 +1412,37 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 	s := a.store.Settings()
 	gateway, user := sshEndpoint(claims, c)
 	st.stage(stageGateway)
+	port, err := sshGatewayPort(gateway)
+	if err != nil {
+		return err
+	}
 	err = a.ssh.Open(tabID, sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
 		Host:       gateway,
-		Port:       launch.SSHGatewayPort,
+		Port:       port,
 		User:       user,
 		PrivateKey: []byte(key),
 		Cols:       cols,
 		Rows:       rows,
 		OnStage:    st.sshStage,
 	})
-	if err == nil {
-		a.emit("sessions:changed")
+	if err != nil {
+		forgetSSHGatewayPort(gateway) // the next attempt tries the ports again
+		return err
 	}
-	return err
+	a.emit("sessions:changed")
+	return nil
+}
+
+// sshGatewayPort is the port of the PAM SSH gateway: 22, or 443 when 22
+// does not answer (blocked by the network or the proxy), remembered a while.
+func sshGatewayPort(gateway string) (int, error) {
+	return sshterm.GatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
+}
+
+func forgetSSHGatewayPort(gateway string) {
+	sshterm.ForgetGatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
 }
 
 // SSHWrite forwards keyboard input.
