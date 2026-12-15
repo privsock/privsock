@@ -132,7 +132,7 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, machine, ticketingS
 			return ConnectResult{}, err
 		}
 		if err := openPSMWindow(psmwindow.Session{ID: tabID, Title: title, URL: conn.GatewayURL,
-			Request: conn.GatewayRequest, Bearer: token, Cookies: portalCookies(claims, token)}); err != nil {
+			Request: conn.GatewayRequest, Bearer: token, Cookies: portalCookies(claims, token), Proxy: relayAddr()}); err != nil {
 			return ConnectResult{}, i18n.Errorf("pam.psm_failed", err)
 		}
 		st.stage(stageDone)

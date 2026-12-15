@@ -209,6 +209,7 @@ func TestMySQLCommand(t *testing.T) {
 		{"verify-full", MySQLOptions{SSLMode: "verify-full"}, "mysql --host=h --port=3306 --user=john#acme@db " + tail + " --ssl-mode=VERIFY_IDENTITY"},
 		{"require", MySQLOptions{SSLMode: "require"}, "mysql --host=h --port=3306 --user=john#acme@db " + tail + " --ssl-mode=REQUIRED"},
 		{"disable", MySQLOptions{SSLMode: "disable", Port: 33306, Database: "db"}, "mysql --host=h --port=33306 --user=john#acme@db --database=db"},
+		{"forwarded", MySQLOptions{Port: 40001, Forwarded: true}, "mysql --host=h --port=40001 --user=john#acme@db " + tail + " --ssl-mode=VERIFY_CA"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := strings.Join(MySQLCommand("mysql", "h", "john#acme@db", c.opts), " "); got != c.want {
@@ -224,5 +225,23 @@ func TestOracleConnect(t *testing.T) {
 	}
 	if got, want := OracleConnect("tcp", "127.0.0.1", 1521, "shop", "FREEPDB1"), `"shop"@tcp://127.0.0.1:1521/FREEPDB1`; got != want {
 		t.Fatalf("%s, want %s", got, want)
+	}
+}
+
+// Through a network proxy, FreeRDP gets the local relay (/proxy:).
+func TestBuildFreeRDPArgsProxy(t *testing.T) {
+	s := store.DefaultSettings()
+	args, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "acme.rdp.example", Username: "u", Password: "p", Proxy: "http://127.0.0.1:40000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(args, "/proxy:http://127.0.0.1:40000") {
+		t.Fatalf("no /proxy in %v", args)
+	}
+	args, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "acme.rdp.example", Username: "u", Password: "p"})
+	for _, a := range args {
+		if strings.HasPrefix(a, "/proxy") {
+			t.Fatalf("unexpected %s", a)
+		}
 	}
 }

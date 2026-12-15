@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
 	"privsock/internal/mysql"
+	"privsock/internal/netproxy"
 	"privsock/internal/oracle"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
@@ -70,6 +72,7 @@ type App struct {
 	viewers   map[string]ViewerInfo // detached RDP windows by session
 
 	rdpConns sync.Map // embedded RDP session ID → connection ID, while it connects (stages)
+	rdpVia   sync.Map // embedded RDP session ID → rdpProxied, while it goes through the relay
 
 	psmPending sync.Map // PSM tab ID → psmTicket kept for "Open in browser" (gateway that refuses frames)
 
@@ -227,10 +230,12 @@ func NewApp(st *store.Store, dataDir string) *App {
 	)
 	a.ssh = sshterm.NewManager(dataDir, sshEvents{a})
 	a.rdp = rdpembed.NewManager(func(e rdpembed.StateEvent) {
+		e = a.withProxyFailure(e)
 		a.emit("rdp:state", e)
 		a.rdpStage(e)
 	})
 	a.applyDiagnostics(st.Settings())
+	applyProxy(st.Settings())
 	a.viewers = map[string]ViewerInfo{}
 	a.stopCtx, a.stop = context.WithCancel(context.Background())
 	a.pg = pg.NewManager()
@@ -535,11 +540,15 @@ func (a *App) SaveSettings(s store.Settings) error {
 	if err := checkDefaultNetworks(&s); err != nil {
 		return err
 	}
+	if err := checkProxySettings(&s); err != nil {
+		return err
+	}
 	if err := a.store.SaveSettings(s); err != nil {
 		return err
 	}
 	i18n.Set(i18n.Resolve(s.Language))
 	a.applyDiagnostics(s)
+	applyProxy(s)
 	return nil
 }
 
@@ -1068,11 +1077,33 @@ func (a *App) rdpResult(c Connection, sessionID string, embedded bool) (ConnectR
 	return ConnectResult{Action: "rdp-embedded", SessionID: sessionID, URL: url, Name: c.Name}, nil
 }
 
-// rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
-func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connection) (string, string) {
-	gateway := launch.Expand(s.RDPGatewayHost, map[string]string{
+// rdpGatewayHost is the PAM RDP gateway host of a tenant (settings template).
+func (a *App) rdpGatewayHost(claims *pam.Claims, s store.Settings) string {
+	return launch.Expand(s.RDPGatewayHost, map[string]string{
 		"subdomain": claims.Subdomain, "platformDomain": claims.PlatformDomain,
 	})
+}
+
+// rdpProxy is the proxy FreeRDP goes through to reach the gateway: the local
+// relay when the network proxy applies to it ("" = direct).
+func rdpProxy(gateway string) string {
+	host := gateway
+	if h, _, err := net.SplitHostPort(gateway); err == nil {
+		host = h
+	}
+	if netproxy.RouteFor(host, 443).Direct() {
+		return ""
+	}
+	r, err := netproxy.LocalRelay()
+	if err != nil {
+		return ""
+	}
+	return r.URL()
+}
+
+// rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
+func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connection) (string, string) {
+	gateway := a.rdpGatewayHost(claims, s)
 	accountID := vaultedAccountID(c)
 	user := launch.RDPConnectionString(launch.RDPConnectionParams{
 		Identity:   claims.UniqueName,
@@ -1095,12 +1126,16 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Settings, c Connection, embedWidth, embedHeight, scale int, st *stageReporter) (string, error) {
 	sessionID := newID("rdp-")
 	st.stage(stageCredentials)
-	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale}
+	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale,
+		Proxy: rdpProxy(a.rdpGatewayHost(claims, s))}
 	if s.RDPDropFolder {
 		// Redirected as \\tsclient\Transferts (only existing folders are shared).
 		_ = os.MkdirAll(s.DropDir(), 0o755)
 	}
 
+	if target.Proxy != "" && embedWidth > 0 && embedHeight > 0 {
+		a.rdpVia.Store(sessionID, rdpProxied{host: a.rdpGatewayHost(claims, s), at: time.Now()})
+	}
 	if s.RDPMode == "rdpfile" {
 		path, err := client.RDPFile(pam.RDPFileRequest{
 			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
@@ -1171,6 +1206,7 @@ func (a *App) startRDP(sessionID string, c Connection, s store.Settings, target 
 	}
 	if err != nil {
 		a.rdpConns.Delete(sessionID)
+		a.rdpVia.Delete(sessionID)
 		return "", err
 	}
 	if embedded {
@@ -1274,7 +1310,7 @@ func (a *App) oracleInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	if service == "" {
 		service = "<service>"
 	}
-	descriptor := launch.OracleDescriptor(host, launch.OracleProxyPort, launch.OracleService(launch.OracleTarget(c.TargetUser, c.Address), service))
+	descriptor := launch.OracleDescriptor(host, launch.OracleProxyPort, launch.OracleService(launch.OracleTarget(c.TargetUser, c.Address), service), "")
 	return ConnectionInfo{
 		Protocol: protoOracle, Host: host, Port: launch.OracleProxyPort, Username: "/",
 		Command: "sqlplus " + launch.ShellQuote("/@"+descriptor),

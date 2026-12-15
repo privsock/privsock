@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 	"privsock/internal/sqldb"
 )
 
@@ -329,6 +331,7 @@ func kvQuote(v string) string {
 // cancels the running statement on the server instead of breaking the
 // connection.
 func configureConn(cfg *pgx.ConnConfig) {
+	throughNetworkProxy(&cfg.Config)
 	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 	cfg.RuntimeParams["client_encoding"] = "UTF8"
 	cfg.RuntimeParams["application_name"] = appName
@@ -340,4 +343,25 @@ func configureConn(cfg *pgx.ConnConfig) {
 // metaCtx is the context of the introspection queries.
 func metaCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), metaTimeout)
+}
+
+// throughNetworkProxy routes the connections with the network proxy
+// configuration (netproxy): through a proxy, the name is not resolved here
+// (the proxy does it; the local DNS may not know it) and the tunnel is opened
+// to it; addresses resolved for a direct route are dialled directly.
+func throughNetworkProxy(cfg *pgconn.Config) {
+	port := int(cfg.Port)
+	cfg.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+		if !netproxy.RouteFor(host, port).Direct() {
+			return []string{host}, nil
+		}
+		return net.DefaultResolver.LookupHost(ctx, host)
+	}
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if h, _, err := net.SplitHostPort(addr); err == nil && net.ParseIP(h) != nil {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		}
+		return netproxy.Dial(ctx, network, addr)
+	}
 }

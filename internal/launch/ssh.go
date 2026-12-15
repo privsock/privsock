@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 )
 
 // SSHGatewayPort is the port of the PAM SSH proxy.
@@ -52,7 +53,13 @@ func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway strin
 	if sshPath == "" {
 		sshPath = "ssh"
 	}
-	sshArgv := []string{sshPath, "-i", keyPath, "-o", "IdentitiesOnly=yes", "-p", strconv.Itoa(SSHGatewayPort), connUser + "@" + gateway}
+	sshArgv := []string{sshPath, "-i", keyPath, "-o", "IdentitiesOnly=yes", "-p", strconv.Itoa(SSHGatewayPort)}
+	// Through the network proxy when one applies (the application's relay:
+	// the terminal's session needs the application running).
+	if pc := netproxy.OpenSSHProxyCommand(gateway, SSHGatewayPort); pc != "" {
+		sshArgv = append(sshArgv, "-o", "ProxyCommand="+pc)
+	}
+	sshArgv = append(sshArgv, connUser+"@"+gateway)
 
 	if terminalTpl != "" {
 		parts, err := SplitArgs(terminalTpl)

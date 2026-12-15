@@ -42,7 +42,7 @@ func OpenSSHSFTPArgs(keyPath, knownHosts, user, host string, port int) []string 
 	// No BatchMode: the gateway completes the MFA caching key authentication
 	// with a keyboard-interactive round (without questions), which BatchMode
 	// disables.
-	return append(commonOpenSSHArgs(keyPath, knownHosts, port),
+	return append(commonOpenSSHArgs(keyPath, knownHosts, host, port),
 		"-o", "PreferredAuthentications=publickey,keyboard-interactive",
 		"-o", "NumberOfPasswordPrompts=1",
 		"-s", user+"@"+host, "sftp")

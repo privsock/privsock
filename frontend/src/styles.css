@@ -532,6 +532,47 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
 }
 
+/* Settings → Proxy: test target and its button on one line; result. */
+.proxy-test {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.proxy-test .field {
+  flex: 1;
+  margin-bottom: 0;
+}
+.proxy-test + .hint {
+  margin-top: 6px;
+}
+.proxy-result-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.proxy-result-title svg {
+  flex: none;
+  margin-top: 2px;
+}
+.alert .muted {
+  margin-top: 2px;
+  color: var(--text-dim);
+}
+/* Login page: proxy summary and its link. */
+.proxy-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.proxy-summary .muted {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Inline banner (inventory failure, connection failure) with its action. */
 .inline-banner {
   display: flex;

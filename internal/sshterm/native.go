@@ -1,6 +1,7 @@
 package sshterm
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 )
 
 type nativeSession struct {
@@ -105,7 +107,7 @@ func (m *Manager) dialNative(p Params) (*ssh.Client, error) {
 		Timeout:         20 * time.Second,
 	}
 	addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
-	client, err := ssh.Dial("tcp", addr, cfg)
+	client, err := dialSSH(addr, cfg)
 	if err != nil {
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			return nil, i18n.Errorf("ssh.connection_to_refused_key", addr, signer.PublicKey().Type(), err)
@@ -199,4 +201,23 @@ func (m *Manager) pump(s *session, r io.Reader) {
 			return
 		}
 	}
+}
+
+// dialSSH is ssh.Dial through the network proxy when one applies.
+func dialSSH(addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
+	conn, err := netproxy.Dial(ctx, "tcp", addr)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	// The handshake has the same time limit as ssh.Dial's.
+	_ = conn.SetDeadline(time.Now().Add(cfg.Timeout))
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
 }

@@ -2,6 +2,7 @@ package launch
 
 import (
 	"fmt"
+	"net"
 	"strings"
 )
 
@@ -47,11 +48,17 @@ func OracleService(target, service string) string {
 
 // OracleDescriptor is the connect descriptor of the proxy (TCPS) for a
 // service name (from OracleService), as in the platform's tnsnames.ora. The
-// user is authenticated by the MFA caching wallet: "/@<descriptor>".
-func OracleDescriptor(host string, port int, service string) string {
+// user is authenticated by the MFA caching wallet: "/@<descriptor>". proxy
+// ("host:port", "" = none) is an HTTP proxy the client tunnels TCPS through
+// (HTTPS_PROXY / HTTPS_PROXY_PORT of the address, Oracle clients 18c and later).
+func OracleDescriptor(host string, port int, service, proxy string) string {
 	clean := strings.NewReplacer("(", "", ")", "", "=", "", " ", "").Replace
-	return fmt.Sprintf("(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=%s)(PORT=%d))(CONNECT_DATA=(SERVER=DEDICATED)(SERVICE_NAME=%s)))",
-		clean(host), port, clean(service))
+	via := ""
+	if h, p, err := net.SplitHostPort(proxy); err == nil {
+		via = fmt.Sprintf("(HTTPS_PROXY=%s)(HTTPS_PROXY_PORT=%s)", clean(h), clean(p))
+	}
+	return fmt.Sprintf("(DESCRIPTION=(ADDRESS=%s(PROTOCOL=TCPS)(HOST=%s)(PORT=%d))(CONNECT_DATA=(SERVER=DEDICATED)(SERVICE_NAME=%s)))",
+		via, clean(host), port, clean(service))
 }
 
 // OracleConnect is the EZConnect string of a server and a service, with the
@@ -72,6 +79,9 @@ type MySQLOptions struct {
 	Port     int    // 0 = MySQLProxyPort
 	SSLMode  string // "verify-full" ("" too), "require" (no verification) or "disable" (development)
 	Database string // "" = none
+	// Forwarded: host is a local forwarder to the proxy (network proxy), so
+	// the certificate cannot match it: verified against the authorities only.
+	Forwarded bool
 }
 
 // MySQLCommand is the mysql client command line to the proxy (the token is
@@ -90,7 +100,11 @@ func MySQLCommand(client, host, user string, o MySQLOptions) []string {
 	case "require":
 		args = append(args, "--enable-cleartext-plugin", "--ssl-mode=REQUIRED")
 	default:
-		args = append(args, "--enable-cleartext-plugin", "--ssl-mode=VERIFY_IDENTITY")
+		mode := "VERIFY_IDENTITY"
+		if o.Forwarded {
+			mode = "VERIFY_CA"
+		}
+		args = append(args, "--enable-cleartext-plugin", "--ssl-mode="+mode)
 	}
 	if o.Database != "" {
 		args = append(args, "--database="+o.Database)

@@ -82,8 +82,14 @@ export type Settings = Narrow<
     theme: 'dark' | 'light';
     groupBy: 'domain' | 'platform' | 'access' | 'network' | 'none';
     terminalThemes: CustomTheme[] | null;
+    proxyMode: ProxyMode;
   }
 >;
+
+/** Network proxy: the system's (default), a manual one, or none. */
+export type ProxyMode = 'system' | 'manual' | 'none';
+/** Result of a proxy test (CheckProxy). */
+export type ProxyCheck = Narrow<M.ProxyCheck, { source: 'manual' | 'system' | 'pac' | 'environment' | 'bypass' | 'none' | 'local' }>;
 
 export type TenantInfo = M.TenantInfo;
 
@@ -191,6 +197,9 @@ export const api = {
   defaultSettings: () => Go.GetDefaultSettings().then(asSettings),
   saveSettings: (s: Settings) => Go.SaveSettings(s satisfies Store.Settings),
   detectFreeRDP: (path: string) => Go.DetectFreeRDP(path),
+  checkProxy: (mode: ProxyMode, url: string, bypass: string, target: string) =>
+    Go.CheckProxy(mode, url, bypass, target) as Promise<ProxyCheck>,
+  proxyTarget: () => Go.ProxyTarget(),
   browseFile: (title: string) => Go.BrowseFile(title),
 
   authStart: (user: string, password: string, subdomain: string, identityUrl: string) => Go.AuthStart(user, password, subdomain, identityUrl).then(asAuthStep),

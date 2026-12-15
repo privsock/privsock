@@ -151,6 +151,13 @@ func open(s Session, host, page string) error {
 	}
 	w := &sessionWindow{id: s.ID, hwnd: hwnd, chromium: edge.NewChromium()}
 	w.chromium.DataPath = profileDir()
+	if s.Proxy != "" {
+		// Every connection of the window through the relay, which routes it
+		// like the application's (the same address for the application's
+		// lifetime: the windows of this profile share their browser process,
+		// which needs the same arguments).
+		w.chromium.AdditionalBrowserArgs = []string{"--proxy-server=http://" + s.Proxy}
+	}
 	byHWND[hwnd], byID[s.ID] = w, w
 	w32.ShowWindow(hwnd, w32.SW_SHOW)
 	w.chromium.Embed(uintptr(hwnd))

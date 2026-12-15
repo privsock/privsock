@@ -7,8 +7,10 @@ import (
 	"embed"
 	"io/fs"
 	"log"
+	"os"
 
 	"privsock/internal/app"
+	"privsock/internal/netproxy"
 )
 
 var (
@@ -23,6 +25,10 @@ var (
 )
 
 func main() {
+	// OpenSSH's ProxyCommand through the network proxy: a tunnel, not the application.
+	if len(os.Args) > 1 && os.Args[1] == netproxy.ConnectFlag {
+		os.Exit(netproxy.RunConnect(os.Args[2:]))
+	}
 	dist, err := fs.Sub(frontend, "frontend/dist")
 	if err != nil {
 		log.Fatal(err)

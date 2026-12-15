@@ -14,6 +14,7 @@ import (
 	"github.com/aymanbagabas/go-pty"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 )
 
 type opensshSession struct {
@@ -97,9 +98,10 @@ func prepareOpenSSH(p Params) (resolved, keyPath string, cleanup func(), err err
 	return resolved, keyPath, func() { _ = os.Remove(keyPath) }, nil
 }
 
-// commonOpenSSHArgs are the options shared by terminal and SFTP sessions.
-func commonOpenSSHArgs(keyPath, knownHosts string, port int) []string {
-	return []string{
+// commonOpenSSHArgs are the options shared by terminal and SFTP sessions
+// to host:port (through the network proxy when one applies: ProxyCommand).
+func commonOpenSSHArgs(keyPath, knownHosts, host string, port int) []string {
+	args := []string{
 		"-i", keyPath,
 		"-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none",
@@ -109,11 +111,15 @@ func commonOpenSSHArgs(keyPath, knownHosts string, port int) []string {
 		"-o", "ServerAliveInterval=30",
 		"-p", strconv.Itoa(port),
 	}
+	if pc := netproxy.OpenSSHProxyCommand(host, port); pc != "" {
+		args = append(args, "-o", "ProxyCommand="+pc)
+	}
+	return args
 }
 
 // OpenSSHArgs builds the ssh command line used for embedded sessions.
 func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
-	return append(commonOpenSSHArgs(keyPath, knownHosts, port), "-t", user+"@"+host)
+	return append(commonOpenSSHArgs(keyPath, knownHosts, host, port), "-t", user+"@"+host)
 }
 
 // openCommand runs p.Command in a pseudo-terminal (e.g. the psql client).

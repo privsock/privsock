@@ -24,6 +24,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 	"privsock/internal/sqldb"
 )
 
@@ -100,6 +101,12 @@ func config(p ConnParams, db string) (*mysql.Config, error) {
 	cfg.Addr = net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
 	cfg.DBName = db
 	cfg.Timeout = connectTimeout
+	// Through the network proxy when one applies (the proxy resolves the name).
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+		return netproxy.Dial(ctx, network, addr)
+	}
 	cfg.Collation = "utf8mb4_general_ci"
 	// UPDATE reports the matched rows (the data editor checks that each
 	// change hits exactly one row, even when the values do not change).

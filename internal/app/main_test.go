@@ -20,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
@@ -32,6 +33,8 @@ var realHome string
 
 func TestMain(m *testing.M) {
 	realHome, _ = os.UserHomeDir()
+	testProxy = &netproxy.Config{Mode: netproxy.ModeNone}
+	_ = netproxy.Configure(*testProxy)
 	// The SDK must never phone home from the tests.
 	os.Setenv("IDSEC_DISABLE_TELEMETRY_COLLECTION", "true")
 	// A process-wide HOME as a safety net: nothing may touch the real

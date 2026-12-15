@@ -4,11 +4,11 @@ package psmwindow
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework Network
 #include <stdlib.h>
 
 // psmwindow_darwin.m
-int psmOpen(const char* sid, const char* title, const char* url, const char* body, const char* bearer, const char* cookies, int inspect);
+int psmOpen(const char* sid, const char* title, const char* url, const char* body, const char* bearer, const char* cookies, const char* proxy, int inspect);
 int psmFocus(const char* sid);
 void psmClose(const char* sid);
 */
@@ -30,13 +30,13 @@ func psmWindowClosed(id *C.char) { closed(C.GoString(id)) }
 // posts the request. Not from the UI thread (it waits for it).
 func Open(s Session) error {
 	body := url.Values{"PSMGWRequest": {s.Request}}.Encode()
-	cs := []*C.char{C.CString(s.ID), C.CString(s.Title), C.CString(s.URL), C.CString(body), C.CString(s.Bearer), C.CString(cookieList(s.Cookies))}
+	cs := []*C.char{C.CString(s.ID), C.CString(s.Title), C.CString(s.URL), C.CString(body), C.CString(s.Bearer), C.CString(cookieList(s.Cookies)), C.CString(s.Proxy)}
 	defer func() {
 		for _, p := range cs {
 			C.free(unsafe.Pointer(p))
 		}
 	}()
-	switch C.psmOpen(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5], C.int(inspectable)) {
+	switch C.psmOpen(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5], cs[6], C.int(inspectable)) {
 	case 0:
 		return nil
 	case 1:

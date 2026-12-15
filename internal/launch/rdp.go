@@ -104,6 +104,9 @@ type RDPTarget struct {
 	Username string // PAM connection string ("secureaccess /i ... /m")
 	Password string // MFA caching token
 	RDPFile  string // when set, the other fields are ignored
+	// Proxy: the HTTP proxy FreeRDP connects through ("http://127.0.0.1:port",
+	// the application's relay, which applies the network proxy settings); "" = direct.
+	Proxy string
 	// Embedded engine: size of the application tab in physical pixels (no
 	// window options) and Windows scaling in percent (200 on HiDPI screens).
 	EmbedWidth, EmbedHeight int
@@ -228,6 +231,9 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		if !s.RDPNla {
 			args = append(args, "/sec:tls")
 		}
+	}
+	if t.Proxy != "" {
+		args = append(args, "/proxy:"+t.Proxy)
 	}
 	embedded := t.EmbedWidth > 0 && t.EmbedHeight > 0
 	switch {

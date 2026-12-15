@@ -27,6 +27,7 @@ func Run(res Resources) error {
 	if err != nil {
 		return err
 	}
+	startNetwork()
 	core := NewApp(st, dataDir)
 	about := i18n.Tf("app.rdp_ssh_connections_through", Version) + "\n\n" + Copyright + "\n" + i18n.T("app.license_notice")
 	return runDesktop(core, about)

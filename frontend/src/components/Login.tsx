@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Browser } from '@wailsio/runtime';
 import { api, AuthStep, errorMessage, Settings } from '../api';
+import { ProxyDialog, proxySummary } from './settings/ProxySettings';
 import { t } from '../i18n';
 import logo from '../assets/logo.png';
 import { ModalFrame } from './Modal';
@@ -48,6 +49,8 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
   const [subdomain, setSubdomain] = useState('');
   const [identityUrl, setIdentityUrl] = useState('');
   const [advanced, setAdvanced] = useState(false);
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const [proxy, setProxy] = useState<Pick<Settings, 'proxyMode' | 'proxyUrl'> | null>(null);
   const [step, setStep] = useState<AuthStep | null>(null);
   const [answer, setAnswer] = useState('');
   const [confirmAnswer, setConfirmAnswer] = useState('');
@@ -57,6 +60,7 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
 
   useEffect(() => {
     // Another tenant: usually another account, on another subdomain.
+    if (settings) setProxy({ proxyMode: settings.proxyMode, proxyUrl: settings.proxyUrl });
     if (!settings || dialog) return;
     setUsername(settings.lastUsername || '');
     setSubdomain(settings.tenantSubdomain || '');
@@ -188,6 +192,15 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
                 <span>{t("common.identity_service_url_optional")}</span>
                 <input value={identityUrl} onChange={(e) => setIdentityUrl(e.target.value)} placeholder={t('common.identity_url_placeholder')} spellCheck={false} />
               </label>
+              <div className="field">
+                <span>{t('proxy.title')}</span>
+                <div className="proxy-summary">
+                  <span className="muted">{proxySummary(proxy ?? { proxyMode: 'system', proxyUrl: '' })}</span>
+                  <button type="button" className="link-btn" onClick={() => setProxyOpen(true)}>
+                    {t('proxy.change')}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -331,6 +344,10 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
     </div>
   );
 
+  const proxyDialog = proxyOpen && (
+    <ProxyDialog onClose={() => setProxyOpen(false)} onSaved={(n) => setProxy({ proxyMode: n.proxyMode, proxyUrl: n.proxyUrl })} />
+  );
+
   if (dialog) {
     // No closing on a click outside: it would lose the input, or cancel a
     // pending authentication (push). Escape goes back from a step, and closes
@@ -340,9 +357,12 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
       else if (!busy) close();
     };
     return (
-      <ModalFrame onClose={escape} className="sm login-modal" label={t('login.add_tenant')}>
-        {card}
-      </ModalFrame>
+      <>
+        <ModalFrame onClose={escape} className="sm login-modal" label={t('login.add_tenant')}>
+          {card}
+        </ModalFrame>
+        {proxyDialog}
+      </>
     );
   }
 
@@ -357,6 +377,7 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
         <div className="login-box">{card}</div>
         {version && <div className="login-footer muted">{version}</div>}
       </div>
+      {proxyDialog}
     </div>
   );
 }

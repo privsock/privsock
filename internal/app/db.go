@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"privsock/internal/i18n"
 	"privsock/internal/launch"
+	"privsock/internal/netproxy"
 	"privsock/internal/oracle"
 	"privsock/internal/pam"
 	"privsock/internal/sqldb"
@@ -526,8 +528,23 @@ func (a *App) dbCLICommand(connectionID, db string) (*sshterm.Command, error) {
 			return nil, err
 		}
 		p := t.params
-		args := launch.MySQLCommand(client, p.Host, p.User, launch.MySQLOptions{Port: p.Port, SSLMode: p.SSLMode, Database: p.Database})
-		return &sshterm.Command{Path: client, Args: args[1:], Env: []string{"MYSQL_PWD=" + password}}, nil
+		if p.Port == 0 {
+			p.Port = launch.MySQLProxyPort
+		}
+		o := launch.MySQLOptions{Port: p.Port, SSLMode: p.SSLMode, Database: p.Database}
+		host := p.Host
+		fwd, err := cliForwarder(p.Host, p.Port)
+		if err != nil {
+			return nil, err
+		}
+		if fwd != nil {
+			// The client cannot go through a proxy: to a local forwarder,
+			// whose address cannot match the proxy's certificate (verified
+			// against the authorities only).
+			host, o.Port, o.Forwarded = "127.0.0.1", fwd.Port(), true
+		}
+		args := launch.MySQLCommand(client, host, p.User, o)
+		return &sshterm.Command{Path: client, Args: args[1:], Env: []string{"MYSQL_PWD=" + password}, Cleanup: fwd.cleanup()}, nil
 	}
 	psql := s.PsqlPath
 	if psql == "" {
@@ -542,9 +559,48 @@ func (a *App) dbCLICommand(connectionID, db string) (*sshterm.Command, error) {
 		p.Port = launch.DBProxyPort
 	}
 	sslmode, env := psqlTLS(p.SSLMode)
-	conninfo := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
-		p.Host, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
-	return &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: append([]string{"PGPASSWORD=" + password}, env...)}, nil
+	hostaddr := ""
+	fwd, err := cliForwarder(p.Host, p.Port)
+	if err != nil {
+		return nil, err
+	}
+	if fwd != nil {
+		// psql cannot go through a proxy: to a local forwarder (hostaddr),
+		// the certificate still checked against the proxy's name (host).
+		hostaddr, p.Port = " hostaddr=127.0.0.1", fwd.Port()
+	}
+	conninfo := fmt.Sprintf("host=%s%s port=%s user=%s dbname=%s sslmode=%s application_name=privsock",
+		p.Host, hostaddr, strconv.Itoa(p.Port), pgQuote(p.User), pgQuote(p.Database), sslmode)
+	return &sshterm.Command{Path: psql, Args: []string{conninfo}, Env: append([]string{"PGPASSWORD=" + password}, env...),
+		Cleanup: fwd.cleanup()}, nil
+}
+
+// cliForward is the local forwarder of a command-line client to a proxied
+// target, for its session.
+type cliForward struct{ f *netproxy.Forwarder }
+
+// cliForwarder starts a local forwarder to host:port when the connection
+// goes through a network proxy (nil when it goes directly).
+func cliForwarder(host string, port int) (*cliForward, error) {
+	if netproxy.RouteFor(host, port).Direct() {
+		return nil, nil
+	}
+	f, err := netproxy.Forward(net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	return &cliForward{f}, nil
+}
+
+// Port is the forwarder's local port.
+func (c *cliForward) Port() int { return c.f.Port() }
+
+// cleanup stops the forwarder when the session ends (nil without one).
+func (c *cliForward) cleanup() func() {
+	if c == nil {
+		return nil
+	}
+	return c.f.Close
 }
 
 // psqlTLS returns the psql sslmode of a TLS setting ("" = verify-full) and
@@ -589,7 +645,7 @@ func oracleCLICommand(client string, t dbTarget) (*sshterm.Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	descriptor := launch.OracleDescriptor(p.Host, p.Port, launch.OracleService(p.Target, p.Database))
+	descriptor := launch.OracleDescriptor(p.Host, p.Port, launch.OracleService(p.Target, p.Database), oracleProxy(p.Host, p.Port))
 	dir, err := writeOracleWallet(files, descriptor, p.SSLMode != "require")
 	if err != nil {
 		return nil, err
@@ -597,6 +653,17 @@ func oracleCLICommand(client string, t dbTarget) (*sshterm.Command, error) {
 	var once sync.Once
 	return &sshterm.Command{Path: client, Args: login("/@" + oracleAlias), Env: []string{"TNS_ADMIN=" + dir},
 		Cleanup: func() { once.Do(func() { _ = os.RemoveAll(dir) }) }}, nil
+}
+
+// oracleProxy is the HTTP proxy of an Oracle client's connection to the
+// proxy (the local relay, which routes it; "" when it goes directly): the
+// Oracle clients tunnel TCPS through an HTTP proxy themselves (HTTPS_PROXY of
+// the descriptor's address).
+func oracleProxy(host string, port int) string {
+	if netproxy.RouteFor(host, port).Direct() {
+		return ""
+	}
+	return relayAddr()
 }
 
 // oracleAlias is the tnsnames.ora alias of the proxy for the Oracle clients.

@@ -86,8 +86,9 @@ static void psmCloseNow(const char* sid) {
 }
 
 // Opens the window of a session: cookies = "name\tvalue\n" lines for host,
-// html = the page that posts the request. 0 done.
-int psmOpen(const char* sid, const char* title, const char* host, const char* cookies, const char* html, int inspect) {
+// html = the page that posts the request, proxy = the local relay
+// ("host:port", "" = none). 0 done.
+int psmOpen(const char* sid, const char* title, const char* host, const char* cookies, const char* html, const char* proxy, int inspect) {
 	if (psmWindows == NULL)
 		psmWindows = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	psmCloseNow(sid); // a new connection in the same tab
@@ -100,6 +101,17 @@ int psmOpen(const char* sid, const char* title, const char* host, const char* co
 	gtk_window_set_position(GTK_WINDOW(p->window), GTK_WIN_POS_CENTER);
 
 	WebKitWebContext* ctx = webkit_web_context_new_ephemeral();
+	if (proxy[0] != 0) {
+		// Every connection of the window through the relay, which routes it
+		// like the application's (the proxy variables of the environment are
+		// removed at start).
+		char* uri = g_strdup_printf("http://%s", proxy);
+		WebKitNetworkProxySettings* ps = webkit_network_proxy_settings_new(uri, NULL);
+		webkit_website_data_manager_set_network_proxy_settings(webkit_web_context_get_website_data_manager(ctx),
+			WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
+		webkit_network_proxy_settings_free(ps);
+		g_free(uri);
+	}
 	WebKitWebView* view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(ctx));
 	if (inspect)
 		webkit_settings_set_enable_developer_extras(webkit_web_view_get_settings(view), TRUE);

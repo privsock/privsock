@@ -202,6 +202,24 @@ or copies the platform's temporary secret for that protocol (RDP password, datab
 or exports the temporary SSH key, so that other tools (RDP, SSH or database clients) can be
 used without authenticating again. Secrets are fetched only when you ask for them.
 
+## Network proxy
+
+**Settings → Proxy** (also on the sign-in page, under Advanced options): every connection of
+the application — PAM platform, RDP, SSH and SFTP, databases, PSM sessions and command-line
+clients — goes through:
+
+- **the system proxy** (default): macOS and Windows network settings, automatic
+  configuration script included; on Linux the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`
+  variables;
+- **a manual proxy**: `http://host:port`, or `https://host:port` to reach the proxy over
+  TLS, with a list of exceptions (domains, addresses, networks) reached directly;
+- **no proxy**.
+
+Proxy authentication is not supported. RDP and PSM sessions use port 443; SSH (22),
+PostgreSQL (5432), MySQL (3306) and Oracle (2484) need the proxy to allow those ports. The
+**Test the connection** button checks the settings shown before you save them (add `:22`,
+`:5432`… to test another port). PSM session windows follow the manual proxy from macOS 14.
+
 ## Useful settings
 
 - **Language**: Settings → General → Language (the system language by default).

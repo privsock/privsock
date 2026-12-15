@@ -9,8 +9,9 @@ import GeneralSettings from './GeneralSettings';
 import RdpSettings, { KeyboardLayouts } from './RdpSettings';
 import SshSettings from './SshSettings';
 import PamSettings from './PamSettings';
+import ProxySettings from './ProxySettings';
 
-type Tab = 'general' | 'rdp' | 'ssh' | 'db' | 'pam' | 'about';
+type Tab = 'general' | 'rdp' | 'ssh' | 'db' | 'pam' | 'proxy' | 'about';
 
 export default function SettingsDialog({
   settings,
@@ -64,8 +65,18 @@ export default function SettingsDialog({
 
   const reset = async () => {
     const d = await api.defaultSettings();
-    // Custom terminal themes and default networks are user content: kept (only the theme selection is reset).
-    setS((cur) => ({ ...d, lastUsername: cur.lastUsername, tenantSubdomain: cur.tenantSubdomain, identityUrl: cur.identityUrl, terminalThemes: cur.terminalThemes, defaultNetworks: cur.defaultNetworks }));
+    // Custom terminal themes and default networks are user content, the proxy is what the network needs: kept (only the theme selection is reset).
+    setS((cur) => ({
+      ...d,
+      lastUsername: cur.lastUsername,
+      tenantSubdomain: cur.tenantSubdomain,
+      identityUrl: cur.identityUrl,
+      terminalThemes: cur.terminalThemes,
+      defaultNetworks: cur.defaultNetworks,
+      proxyMode: cur.proxyMode,
+      proxyUrl: cur.proxyUrl,
+      proxyBypass: cur.proxyBypass,
+    }));
   };
 
   const tabs: [Tab, string][] = [
@@ -74,6 +85,7 @@ export default function SettingsDialog({
     ['ssh', t('dialogs.ssh_terminal')],
     ['db', t('common.databases')],
     ['pam', t('network.settings_tab')],
+    ['proxy', t('proxy.settings_tab')],
     ['about', t('dialogs.about')],
   ];
   const props = { s, set, setS };
@@ -105,6 +117,7 @@ export default function SettingsDialog({
           {tab === 'rdp' && <RdpSettings {...props} rdpEmbedded={rdpEmbedded} detect={detect} runDetect={runDetect} kbd={kbd} />}
           {tab === 'db' && <DbSettings {...props} />}
           {tab === 'pam' && <PamSettings {...props} />}
+          {tab === 'proxy' && <ProxySettings {...props} />}
           {tab === 'ssh' && <SshSettings {...props} />}
           {tab === 'about' && <AboutSettings version={version} />}
         </div>

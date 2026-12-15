@@ -74,6 +74,13 @@ type Settings struct {
 	PSMComponentRDP string `json:"psmComponentRdp"`
 	PSMComponentSSH string `json:"psmComponentSsh"`
 
+	// Network proxy of every connection (internal/netproxy): "system" ("" too:
+	// the system's settings, then the environment variables), "manual"
+	// (ProxyURL, http:// or https://, except the hosts of ProxyBypass) or "none".
+	ProxyMode   string `json:"proxyMode"`
+	ProxyURL    string `json:"proxyUrl"`
+	ProxyBypass string `json:"proxyBypass"`
+
 	// Diagnostic logs (RDP trace, SFTP starts), off by default.
 	Diagnostics bool `json:"diagnostics"`
 
@@ -214,6 +221,7 @@ func DefaultSettings() Settings {
 		GroupBy:              "domain",
 		CloseToTray:          true,
 		ConfirmCloseSession:  true,
+		ProxyMode:            "system",
 	}
 }
 

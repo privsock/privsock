@@ -36,6 +36,10 @@ type Session struct {
 	// Cookies: the portal's session cookies (made of the platform token), as
 	// in a browser signed in to it; the gateway takes the request with them.
 	Cookies []Cookie
+	// Proxy: the local relay ("127.0.0.1:port", "" = the engine's default),
+	// which routes the window's connections like the application's
+	// (internal/netproxy). macOS 14 or later (earlier: the system's proxy).
+	Proxy string
 }
 
 var (

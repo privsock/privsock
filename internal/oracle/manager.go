@@ -32,6 +32,7 @@ import (
 	"github.com/sijms/go-ora/v2/network"
 
 	"privsock/internal/i18n"
+	"privsock/internal/netproxy"
 	"privsock/internal/sqldb"
 )
 
@@ -261,7 +262,9 @@ func (d proxyDialer) reached() {
 
 func (d proxyDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	start := time.Now()
-	conn, err := (&net.Dialer{Timeout: connectTimeout}).DialContext(ctx, network, addr)
+	dctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	conn, err := netproxy.Dial(dctx, network, addr) // through the network proxy when one applies
+	cancel()
 	if err != nil {
 		tracef("oracle %s TCP failed after %s: %v", addr, time.Since(start).Round(time.Millisecond), err)
 		return nil, err

@@ -119,7 +119,7 @@ func TestConnectPSMWindow(t *testing.T) {
 		t.Fatalf("request %+v", r)
 	}
 	want := []psmwindow.Session{{ID: "psm-1", Title: "srv01 (PSM)", URL: "https://gw.example.test/guac/", Request: "tok-1", Bearer: "plat-tok",
-		Cookies: []psmwindow.Cookie{{Name: "idToken-T1", Value: "plat-tok"}, {Name: "loggedIn-T1", Value: "true"}, {Name: "tenantSubdomain", Value: "acme"}}}}
+		Cookies: []psmwindow.Cookie{{Name: "idToken-T1", Value: "plat-tok"}, {Name: "loggedIn-T1", Value: "true"}, {Name: "tenantSubdomain", Value: "acme"}}, Proxy: relayAddr()}}
 	if !reflect.DeepEqual(w.opened, want) {
 		t.Fatalf("windows %+v", w.opened)
 	}

@@ -7,7 +7,7 @@ package psmwindow
 #include <stdlib.h>
 
 // psmwindow_linux.c (GTK main thread only)
-int psmOpen(const char* sid, const char* title, const char* host, const char* cookies, const char* html, int inspect);
+int psmOpen(const char* sid, const char* title, const char* host, const char* cookies, const char* html, const char* proxy, int inspect);
 int psmFocus(const char* sid);
 void psmClose(const char* sid);
 */
@@ -39,13 +39,13 @@ func Open(s Session) error {
 	if err != nil {
 		return err
 	}
-	cs := []*C.char{C.CString(s.ID), C.CString(s.Title), C.CString(u.Hostname()), C.CString(cookieList(s.Cookies)), C.CString(page)}
+	cs := []*C.char{C.CString(s.ID), C.CString(s.Title), C.CString(u.Hostname()), C.CString(cookieList(s.Cookies)), C.CString(page), C.CString(s.Proxy)}
 	defer func() {
 		for _, p := range cs {
 			C.free(unsafe.Pointer(p))
 		}
 	}()
-	application.InvokeSync(func() { C.psmOpen(cs[0], cs[1], cs[2], cs[3], cs[4], C.int(inspectable)) })
+	application.InvokeSync(func() { C.psmOpen(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5], C.int(inspectable)) })
 	return nil
 }
 
