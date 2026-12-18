@@ -378,7 +378,7 @@ export function menuFor(a: ExplorerActions, n: TreeNode): MenuItem[] {
       return [{ label: my || ora ? t('db.new_account') : t('db.new_role_2'), icon: <Plus size={I} />, onClick: () => p.onOpenRole(null) }, sep, refresh];
     case 'role':
       return [
-        { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: '↵', onClick: () => p.onOpenRole(roleKey(n.data)) },
+        { label: t('common.edit_2'), icon: <UserCog size={I} />, shortcut: shortcutLabel('Enter'), onClick: () => p.onOpenRole(roleKey(n.data)) },
         ...renameItem,
         ddl,
         sep,

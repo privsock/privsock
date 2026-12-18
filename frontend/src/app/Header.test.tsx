@@ -18,7 +18,7 @@ const state = (tenants: TenantInfo[]) => ({ username: 'jane@corp', tenants, vers
 
 function header(tenants: TenantInfo[], extra: Partial<React.ComponentProps<typeof Header>> = {}) {
   const props = {
-    state: state(tenants), isMac: false, loading: false, mod: 'Ctrl+',
+    state: state(tenants), isMac: false, loading: false,
     onNew: vi.fn(), onRefresh: vi.fn(), onSettings: vi.fn(), onAddTenant: vi.fn(), onSignOut: vi.fn(), onSignOutTenant: vi.fn(),
     ...extra,
   };

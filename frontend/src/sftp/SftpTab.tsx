@@ -32,7 +32,7 @@ import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { locale, t } from '../i18n';
-import { deleteShortcut } from '../shortcuts';
+import { deleteShortcut, shortcutLabel } from '../shortcuts';
 
 /** In-page drag of pane entries. */
 const DRAG_TYPE = 'application/x-pam-files';
@@ -269,7 +269,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     const toLabel = side === 'local' ? t('sftp.upload_to_server') : t('sftp.download_here');
     const items: MenuItem[] = [];
     if (entry) {
-      if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={14} />, onClick: () => load(side, entry.path), shortcut: '↵' });
+      if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={14} />, onClick: () => load(side, entry.path), shortcut: shortcutLabel('Enter') });
       items.push({
         label: paths.length > 1 ? `${toLabel} (${paths.length})` : toLabel,
         icon: side === 'local' ? <ArrowRight size={14} /> : <ArrowLeft size={14} />,

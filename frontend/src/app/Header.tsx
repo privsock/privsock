@@ -8,13 +8,12 @@ import { IconButton } from '../components/IconButton';
 import { t } from '../i18n';
 import logo from '../assets/logo.png';
 import { tokenState, tokenText } from './tokens';
+import { shortcutLabel } from '../shortcuts';
 
 export interface HeaderProps {
   state: AppState;
   isMac: boolean;
   loading: boolean;
-  /** Modifier key as shown in shortcuts (⌘ or Ctrl+). */
-  mod: string;
   onNew: () => void;
   onRefresh: () => void;
   onSettings: () => void;
@@ -92,7 +91,7 @@ export default function Header(p: HeaderProps) {
         <span>Privilege Socket</span>
       </div>
       <span className="spacer" />
-      <button type="button" className="btn small ghost" onClick={p.onNew} title={`${t('app.new_entry')} (${p.mod}N)`}>
+      <button type="button" className="btn small ghost" onClick={p.onNew} title={`${t('app.new_entry')} (${shortcutLabel('Mod+N')})`}>
         <Plus size={14} /> {t('app.new_entry')}
       </button>
       <IconButton icon={<RefreshCw size={16} className={p.loading ? 'spin' : ''} />} label={t('common.refresh')} shortcut="F5" onClick={p.onRefresh} />

@@ -171,7 +171,9 @@ status colours only for status, one `:focus-visible` ring.
 - **Shortcut labels** (`frontend/src/shortcuts.ts`, platform set from `AppState.os` in
   `main.tsx`): `shortcutLabel('Mod+Enter')` is "⌘↵" on macOS, "Ctrl+Enter" elsewhere;
   `deleteShortcut()` "⌘⌫" / "Del" (the handlers accept ⌘/Ctrl and Delete / Mod+Backspace).
-  Never write "⌘" in a label by hand.
+  Never write a key symbol ("⌘", "⌥", "⇧", "↵"…) nor a modifier name in a label by hand,
+  nor in a translated text: texts take a `{key}` placeholder filled with `shortcutLabel`
+  (`shortcuts.test.ts` refuses macOS symbols in the catalogs).
 - **Long lists** (`components/useVirtualRows.ts`): the navigation tree (`NavTree`) and a
   folder's connections (dashboard `FolderRows`) render only the rows in view plus a margin
   (10), between two spacers keeping the full height: row heights are fixed (tree row 28 px,

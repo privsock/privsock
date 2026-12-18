@@ -605,7 +605,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
           </div>
         }
       >
-        <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5')} disabled={!connected || detached} onClick={() => explorer.current?.refreshAll()} />
+        <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5', { key: shortcutLabel('Shift+F5') })} disabled={!connected || detached} onClick={() => explorer.current?.refreshAll()} />
         <IconButton icon={<Plus size={16} />} label={t('db.new_sql_console_in', { db: currentDb })} disabled={!connected || detached} onClick={() => openConsole(currentDb)} />
         <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })} disabled={!connected || detached} onClick={() => onOpenPsql(currentDb)} />
         {inWindow || detached ? (

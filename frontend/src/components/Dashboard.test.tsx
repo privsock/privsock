@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '../api';
 import { t } from '../i18n';
 import Dashboard from './Dashboard';
+import { shortcutLabel } from '../shortcuts';
 
 afterEach(cleanup);
 
@@ -12,7 +13,7 @@ const conn = (id: string, extra: Partial<Connection> = {}): Connection =>
 
 function dashboard(extra: Partial<React.ComponentProps<typeof Dashboard>> = {}) {
   const props = {
-    connections: [], selectedConn: null, selectedFolder: null, sessions: [], tabs: [], connecting: new Set<string>(), errors: {}, mod: '⌘',
+    connections: [], selectedConn: null, selectedFolder: null, sessions: [], tabs: [], connecting: new Set<string>(), errors: {},
     onConnect: vi.fn(), menuFor: vi.fn(() => [{ label: 'SFTP', onClick: vi.fn() }]), onRowMenu: vi.fn(), onSelect: vi.fn(), onDismissError: vi.fn(),
     onKill: vi.fn(), onFocusTab: vi.fn(), onCloseTab: vi.fn(), onNewEntry: vi.fn(), onFocusSearch: vi.fn(),
     ...extra,
@@ -28,7 +29,7 @@ describe('Dashboard home', () => {
     await userEvent.click(screen.getByRole('button', { name: new RegExp(t('app.new_entry')) }));
     expect(p.onFocusSearch).toHaveBeenCalledOnce();
     expect(p.onNewEntry).toHaveBeenCalledOnce();
-    expect(screen.getByText('⌘F')).toBeTruthy();
+    expect(screen.getByText(shortcutLabel('Mod+F'))).toBeTruthy();
   });
 
   it('lists favourites and recent connections; a click opens one', async () => {

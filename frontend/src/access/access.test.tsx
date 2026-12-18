@@ -293,7 +293,7 @@ describe('Dashboard with access requests', () => {
     const c = conn({ accessMethod: 'zsp', assetId: 'z' });
     render(
       <Dashboard
-        connections={[c]} selectedConn={c} selectedFolder={null} sessions={[]} tabs={[]} connecting={new Set()} errors={{}} mod="⌘"
+        connections={[c]} selectedConn={c} selectedFolder={null} sessions={[]} tabs={[]} connecting={new Set()} errors={{}}
         onConnect={onConnect} menuFor={() => []} onRowMenu={() => {}} onSelect={() => {}} onDismissError={() => {}} onKill={() => {}}
         onFocusTab={() => {}} onCloseTab={() => {}} onNewEntry={() => {}} onFocusSearch={() => {}} access={a}
       />,
@@ -340,7 +340,7 @@ describe('Dashboard with a vaulted account requiring an approval', () => {
     const onConnect = vi.fn();
     const c = conn();
     const props = {
-      connections: [c], selectedConn: c, selectedFolder: null, sessions: [], tabs: [], connecting: new Set<string>(), mod: '⌘',
+      connections: [c], selectedConn: c, selectedFolder: null, sessions: [], tabs: [], connecting: new Set<string>(),
       onConnect, menuFor: () => [], onRowMenu: () => {}, onSelect: () => {}, onDismissError: () => {}, onKill: () => {},
       onFocusTab: () => {}, onCloseTab: () => {}, onNewEntry: () => {}, onFocusSearch: () => {}, access: a,
     };

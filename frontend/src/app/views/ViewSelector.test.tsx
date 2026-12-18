@@ -145,7 +145,6 @@ describe('ViewList', () => {
         selectedId={selected}
         activeSessions={new Set(['c'])}
         connecting={new Set(['b'])}
-        alt="Alt+"
         onSelect={setSelected}
         onOpen={onOpen}
         onChange={onChange}

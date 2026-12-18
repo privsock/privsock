@@ -4,6 +4,7 @@ import type { Connection, CustomView, ViewSection } from '../../api';
 import type { MenuItem } from '../../components/ContextMenu';
 import { t } from '../../i18n';
 import { canMoveItem, findItem } from './viewModel';
+import { shortcutLabel } from '../../shortcuts';
 
 const sep: MenuItem = { separator: true, label: '' };
 
@@ -30,8 +31,6 @@ export function addToViewItem(c: Connection, views: CustomView[], a: { add: (vie
 }
 
 export interface ItemMenuActions {
-  /** Alt key as shown in the shortcuts: "⌥" (macOS) or "Alt+". */
-  alt: string;
   move: (id: string, delta: -1 | 1) => void;
   remove: (id: string) => void;
 }
@@ -41,14 +40,13 @@ export function viewItemMenu(v: CustomView, id: string, base: MenuItem[], a: Ite
   return [
     ...base,
     ...(base.length ? [sep] : []),
-    { label: t('views.move_up'), icon: <ArrowUp size={14} />, shortcut: `${a.alt}↑`, disabled: !canMoveItem(v, id, -1), onClick: () => a.move(id, -1) },
-    { label: t('views.move_down'), icon: <ArrowDown size={14} />, shortcut: `${a.alt}↓`, disabled: !canMoveItem(v, id, 1), onClick: () => a.move(id, 1) },
+    { label: t('views.move_up'), icon: <ArrowUp size={14} />, shortcut: shortcutLabel('Alt+↑'), disabled: !canMoveItem(v, id, -1), onClick: () => a.move(id, -1) },
+    { label: t('views.move_down'), icon: <ArrowDown size={14} />, shortcut: shortcutLabel('Alt+↓'), disabled: !canMoveItem(v, id, 1), onClick: () => a.move(id, 1) },
     { label: t('views.remove_from_view'), icon: <ListMinus size={14} />, onClick: () => a.remove(id) },
   ];
 }
 
 export interface SectionMenuActions {
-  alt: string;
   toggle: (s: ViewSection) => void;
   rename: (s: ViewSection) => void;
   add: (after: ViewSection) => void;
@@ -64,8 +62,8 @@ export function sectionMenu(v: CustomView, s: ViewSection, a: SectionMenuActions
     { label: t('views.rename_section'), icon: <Pencil size={14} />, onClick: () => a.rename(s) },
     { label: t('views.add_section'), icon: <Plus size={14} />, onClick: () => a.add(s) },
     sep,
-    { label: t('views.move_section_up'), icon: <ArrowUp size={14} />, shortcut: `${a.alt}⇧↑`, disabled: i <= 0, onClick: () => a.move(s, -1) },
-    { label: t('views.move_section_down'), icon: <ArrowDown size={14} />, shortcut: `${a.alt}⇧↓`, disabled: i >= v.sections.length - 1, onClick: () => a.move(s, 1) },
+    { label: t('views.move_section_up'), icon: <ArrowUp size={14} />, shortcut: shortcutLabel('Alt+Shift+↑'), disabled: i <= 0, onClick: () => a.move(s, -1) },
+    { label: t('views.move_section_down'), icon: <ArrowDown size={14} />, shortcut: shortcutLabel('Alt+Shift+↓'), disabled: i >= v.sections.length - 1, onClick: () => a.move(s, 1) },
     sep,
     { label: t('views.remove_section'), icon: <Trash2 size={14} />, danger: true, disabled: v.sections.length < 2, title: t('views.remove_section_hint'), onClick: () => a.remove(s) },
   ];

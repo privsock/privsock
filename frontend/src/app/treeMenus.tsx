@@ -6,6 +6,7 @@ import { canSetNetwork } from '../components/NetworkDialog';
 import { needsAccessRequest } from '../access/access';
 import { t } from '../i18n';
 import { ROOT_LOCAL } from '../tree';
+import { shortcutLabel } from '../shortcuts';
 
 const sep: MenuItem = { separator: true, label: '' };
 
@@ -49,7 +50,7 @@ export interface ConnectionMenuActions {
  */
 export function connectionMenu(c: Connection, a: ConnectionMenuActions, withOpen = true): MenuItem[] {
   return [
-    ...(withOpen ? [{ label: t('common.open_session'), icon: <Play size={14} />, onClick: () => a.connect(c, 'pam'), shortcut: '↵' }] : []),
+    ...(withOpen ? [{ label: t('common.open_session'), icon: <Play size={14} />, onClick: () => a.connect(c, 'pam'), shortcut: shortcutLabel('Enter') }] : []),
     // A PSM-only account opens through PSM anyway ("Open session").
     ...(canUsePSM(c) && c.protocol !== 'psm' ? [{ label: t('app.open_through_psm'), icon: <MonitorPlay size={14} />, onClick: () => a.connect(c, 'psm') }] : []),
     ...(a.requestAccess && needsAccessRequest(c) ? [{ label: t('access.request_access'), icon: <ShieldCheck size={14} />, onClick: () => a.requestAccess?.(c) }] : []),

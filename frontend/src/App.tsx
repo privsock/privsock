@@ -828,7 +828,6 @@ export default function App() {
   const isMac = state.os === 'darwin';
   const activeCount = activeSessionCount(tabs, sessions);
 
-  const mod = isMac ? '⌘' : 'Ctrl+';
   const newEntry = () => setDialog({ kind: 'entry', entry: emptyEntry(newEntryFolder()) });
   const focusSearch = () => {
     searchRef.current?.focus();
@@ -848,7 +847,6 @@ export default function App() {
             tabs={ordered}
             connecting={connecting}
             errors={connectErrors}
-            mod={mod}
             onConnect={(c) => connect(c)}
             menuFor={(c) => connectionMenu(c, connActions, false)}
             onRowMenu={(e, c) => openMenu(e, { kind: 'conn', id: c.id, conn: c }, false)}
@@ -997,7 +995,6 @@ export default function App() {
         state={state}
         isMac={isMac}
         loading={loading}
-        mod={mod}
         onNew={newEntry}
         onRefresh={() => loadConnections(true)}
         onSettings={() => setDialog({ kind: 'settings' })}
@@ -1025,7 +1022,6 @@ export default function App() {
               selectedId={selectedId}
               activeSessions={activeSessions}
               connecting={connecting}
-              alt={isMac ? '⌥' : 'Alt+'}
               onSelect={(id) => {
                 setSelectedId(id);
                 tiles.showHome();

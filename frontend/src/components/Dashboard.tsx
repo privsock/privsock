@@ -16,6 +16,7 @@ import { componentName } from '../psm/psmComponent';
 import { rowOffsets, useVirtualRows } from './useVirtualRows';
 import type { SessionTab } from '../sessions';
 import { locale, t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 
 interface Props {
   connections: Connection[];
@@ -26,8 +27,6 @@ interface Props {
   connecting: Set<string>;
   /** Last connection failure, by connection ID (shown until dismissed or retried). */
   errors: Record<string, string>;
-  /** Modifier key as shown in shortcuts (⌘ or Ctrl+). */
-  mod: string;
   onConnect: (c: Connection) => void;
   /** Items of the "⋯" menu of a connection (everything but Open). */
   menuFor: (c: Connection) => MenuItem[];
@@ -349,11 +348,11 @@ function FolderRows({ list, p }: { list: Connection[]; p: Props }) {
 
 function EmptyHome({ p }: { p: Props }) {
   const shortcuts: [string, string][] = [
-    [`${p.mod}F`, t('dashboard.search_machines')],
-    ['↵', t('common.open_session')],
-    [`${p.mod}N`, t('app.new_entry')],
+    [shortcutLabel('Mod+F'), t('dashboard.search_machines')],
+    [shortcutLabel('Enter'), t('common.open_session')],
+    [shortcutLabel('Mod+N'), t('app.new_entry')],
     ['F5', t('common.refresh')],
-    [`${p.mod === '⌘' ? '⌘⇧' : 'Ctrl+Shift+'}W`, t('dashboard.close_tab')],
+    [shortcutLabel('Mod+Shift+W'), t('dashboard.close_tab')],
   ];
   return (
     <div className="empty-home">

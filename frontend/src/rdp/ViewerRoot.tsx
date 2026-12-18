@@ -9,6 +9,7 @@ import RdpView, { RdpViewHandle } from './RdpView';
 import type { KeyboardMode } from './keyboard';
 import { resolutionMode } from './resolution';
 import { RdpToolbar, useDropToSession, useServerLayout } from './RdpTab';
+import { shortcutLabel } from '../shortcuts';
 
 /** Root of a detached RDP window (a window of the application on the same session). */
 export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: boolean }) {
@@ -67,7 +68,7 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
       <IconButton
         icon={fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         label={fullscreen ? t('rdp.exit_full_screen') : t('common.full_screen')}
-        shortcut="Ctrl+Alt+↵"
+        shortcut={shortcutLabel('Ctrl+Alt+Enter')}
         onClick={toggleFullscreen}
       />
     </RdpToolbar>

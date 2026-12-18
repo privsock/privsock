@@ -49,8 +49,6 @@ export interface ViewListProps {
   selectedId: string | null;
   activeSessions: Set<string>;
   connecting: Set<string>;
-  /** Alt key in the shortcuts shown: "⌥" or "Alt+". */
-  alt: string;
   onSelect: (id: string) => void;
   onOpen: (c: Connection) => void;
   /** A change of the view (order, sections), to save. */
@@ -69,7 +67,7 @@ type Drop = { row: string; side: 'before' | 'after' | 'into' };
  * drag and drop.
  */
 export function ViewList(props: ViewListProps) {
-  const { view, connections, loading, query, selectedId, activeSessions, connecting, alt, onSelect, onOpen, connectionMenu, openMenu } = props;
+  const { view, connections, loading, query, selectedId, activeSessions, connecting, onSelect, onOpen, connectionMenu, openMenu } = props;
   // Only real changes are saved (an impossible move returns the same view).
   const onChange = (next: CustomView) => next !== view && props.onChange(next);
   const ask = useAsk();
@@ -89,7 +87,6 @@ export function ViewList(props: ViewListProps) {
 
   // ---------------------------------------------------------------- menus
   const sectionActions = {
-    alt,
     toggle: (s: { id: string }) => onChange(toggleSection(view, s.id)),
     rename: async (s: { id: string; name: string }) => {
       const name = await askSectionName(ask, t('views.rename_section_title'), s.name);
@@ -100,7 +97,6 @@ export function ViewList(props: ViewListProps) {
     remove: (s: { id: string }) => onChange(removeSection(view, s.id)),
   };
   const itemActions = {
-    alt,
     move: (id: string, delta: -1 | 1) => onChange(moveItem(view, id, delta)),
     remove: (id: string) => onChange(removeItem(view, id)),
   };
