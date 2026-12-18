@@ -1,7 +1,8 @@
 # Privilege Socket — GitLab CI.
 #
 #  - every push / merge request: Go tests and frontend type check (Linux);
-#  - tag "v*" (e.g. v1.0.6): builds for Linux, macOS and Windows, uploads them to
+#  - tag "v*" (e.g. v1.0.6): no tests (the commit was tested on its branch);
+#    builds for Linux, macOS and Windows, uploads them to
 #    the project's generic package registry and creates the GitLab release;
 #  - website (GitLab Pages, website/): deployed after each release, and when
 #    website/ changes on the default branch;
@@ -55,7 +56,8 @@ test:
   stage: test
   image: golang:1.26-trixie
   rules:
-    - if: $CI_COMMIT_TAG || $CI_COMMIT_BRANCH || $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Not on tags: the tagged commit was already tested on its branch.
+    - if: $CI_COMMIT_BRANCH || $CI_PIPELINE_SOURCE == "merge_request_event"
   cache:
     key: npm-$CI_JOB_NAME
     paths: [frontend/node_modules]
@@ -93,7 +95,7 @@ build:linux:
   stage: build
   image: golang:1.26-trixie
   extends: [.build-rules, .freerdp-cache]
-  needs: [test]
+  needs: [{job: test, optional: true}] # absent from tag pipelines
   before_script:
     - apt-get update -qq
     - >
@@ -116,7 +118,7 @@ build:macos:
   stage: build
   tags: [macos]
   extends: [.build-rules, .freerdp-cache]
-  needs: [test]
+  needs: [{job: test, optional: true}] # absent from tag pipelines
   variables:
     HOMEBREW_NO_AUTO_UPDATE: "1"
     HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -143,7 +145,7 @@ build:windows:
   stage: build
   image: golang:1.26-trixie
   extends: [.build-rules]
-  needs: [test]
+  needs: [{job: test, optional: true}] # absent from tag pipelines
   cache:
     key:
       prefix: freerdp-$CI_JOB_NAME

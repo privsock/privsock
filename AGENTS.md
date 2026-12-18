@@ -1157,7 +1157,7 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 | Event | Jobs |
 |---|---|
 | Push, merge request | `test`: translation check, TypeScript types, `go vet` (also for Windows), Go tests (Linux) |
-| `v*` tag (`git tag v1.0.6 && git push origin v1.0.6`) | Linux, macOS, Windows builds, then release |
+| `v*` tag (`git tag v1.0.6 && git push origin v1.0.6`) | Linux, macOS, Windows builds, then release (no `test`: the tagged commit was tested on its branch) |
 | *Run pipeline* (Build → Pipelines) | Linux / macOS / Windows builds, website, no release |
 | `website/` changed on the default branch | website (GitLab Pages) |
 
