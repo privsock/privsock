@@ -234,7 +234,7 @@
   "rdp.benchmark_title": "Benchmark",
   "rdp.certificate_changed_refused": "The certificate of %s:%d has changed since the last connection: connection refused",
   "rdp.certificate_refused": "Certificate refused for %s:%d (fingerprint %s)",
-  "rdp.dynamic_resolution_unavailable": "Dynamic resolution unavailable: the server did not open the display channel",
+  "rdp.dynamic_resolution_unavailable": "The remote desktop keeps its size: the server does not allow changing it during the session (the display channel is not open). Reconnect to fit it to the window.",
   "rdp.embedded_rdp_engine_not": "embedded RDP engine not available in this version",
   "rdp.embedded_rdp_engine_not_compiled": "embedded RDP engine not compiled (option -tags freerdp)",
   "rdp.invalid_freerdp_settings_code": "invalid FreeRDP settings (code %d)",

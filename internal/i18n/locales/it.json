@@ -234,7 +234,7 @@
   "rdp.benchmark_title": "Banco di prova",
   "rdp.certificate_changed_refused": "Il certificato di %s:%d è cambiato dall'ultima connessione: connessione rifiutata",
   "rdp.certificate_refused": "Certificato rifiutato per %s:%d (impronta %s)",
-  "rdp.dynamic_resolution_unavailable": "Risoluzione dinamica non disponibile: il server non ha aperto il canale di visualizzazione",
+  "rdp.dynamic_resolution_unavailable": "Il desktop remoto mantiene le sue dimensioni: il server non consente di cambiarle durante la sessione (il canale di visualizzazione non è aperto). Riconnettersi per adattarlo alla finestra.",
   "rdp.embedded_rdp_engine_not": "motore RDP integrato non disponibile in questa versione",
   "rdp.embedded_rdp_engine_not_compiled": "motore RDP integrato non compilato (opzione -tags freerdp)",
   "rdp.invalid_freerdp_settings_code": "parametri FreeRDP non validi (codice %d)",

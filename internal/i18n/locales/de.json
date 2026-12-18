@@ -234,7 +234,7 @@
   "rdp.benchmark_title": "Leistungstest",
   "rdp.certificate_changed_refused": "Das Zertifikat von %s:%d hat sich seit der letzten Verbindung geändert: Verbindung abgelehnt",
   "rdp.certificate_refused": "Zertifikat für %s:%d abgelehnt (Fingerabdruck %s)",
-  "rdp.dynamic_resolution_unavailable": "Dynamische Auflösung nicht verfügbar: Der Server hat den Anzeigekanal nicht geöffnet",
+  "rdp.dynamic_resolution_unavailable": "Der Remote-Desktop behält seine Größe: Der Server erlaubt keine Änderung während der Sitzung (der Anzeigekanal ist nicht geöffnet). Verbinden Sie sich erneut, um ihn an das Fenster anzupassen.",
   "rdp.embedded_rdp_engine_not": "Integrierte RDP-Engine in dieser Version nicht verfügbar",
   "rdp.embedded_rdp_engine_not_compiled": "Integrierte RDP-Engine nicht kompiliert (Option -tags freerdp)",
   "rdp.invalid_freerdp_settings_code": "Ungültige FreeRDP-Parameter (Code %d)",
