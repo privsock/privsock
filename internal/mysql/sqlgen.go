@@ -38,6 +38,7 @@ import (
 //   - comment: Target (table, column, function, procedure), Schema, Name (the
 //     table for a column), Column, Comment.
 func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
+	nb := m.noBackslash(tabID)
 	switch op.Kind {
 	case "alter_column", "alter_role", "comment":
 		pool, err := m.poolOf(tabID, "")
@@ -48,20 +49,21 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 		defer cancel()
 		switch {
 		case op.Kind == "alter_column":
-			return alterColumnSQL(ctx, pool, op)
+			return alterColumnSQL(ctx, pool, op, nb)
 		case op.Kind == "alter_role":
-			return alterRoleSQL(ctx, pool, op)
+			return alterRoleSQL(ctx, pool, op, nb)
 		case op.Target == "column":
-			return commentColumnSQL(ctx, pool, op)
+			return commentColumnSQL(ctx, pool, op, nb)
 		}
 	}
-	return buildSQL(op)
+	return buildSQL(op, nb)
 }
 
 func unsupported(kind string) error { return i18n.Errorf("mysql.operation_not_supported", kind) }
 
-// buildSQL generates the operations that do not need the server.
-func buildSQL(op Operation) (string, error) {
+// buildSQL generates the operations that do not need the server
+// (noBackslash: sql_mode of the server, for the string literals).
+func buildSQL(op Operation, noBackslash bool) (string, error) {
 	name := QuoteIdent(op.Name)
 	qname := qualify(op.Schema, op.Name)
 	switch op.Kind {
@@ -90,7 +92,7 @@ func buildSQL(op Operation) (string, error) {
 		return "DROP DATABASE " + name + ";\n", nil
 
 	case "create_table":
-		return createTableSQL(op)
+		return createTableSQL(op, noBackslash)
 	case "drop_table", "drop_view":
 		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
@@ -128,7 +130,7 @@ func buildSQL(op Operation) (string, error) {
 		if len(op.Columns) == 0 {
 			return "", i18n.Error("pg.missing_column_definition")
 		}
-		def, err := columnSQL(op.Columns[0], true, "", "")
+		def, err := columnSQL(op.Columns[0], true, "", "", noBackslash)
 		if err != nil {
 			return "", err
 		}
@@ -186,12 +188,12 @@ func buildSQL(op Operation) (string, error) {
 		return "DROP INDEX " + name + " ON " + qualify(op.Schema, op.Table) + ";\n", nil
 
 	case "create_role":
-		return createRoleSQL(op)
+		return createRoleSQL(op, noBackslash)
 	case "drop_role":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
-		return "DROP USER " + accountOf(op.Name) + ";\n", nil
+		return "DROP USER " + accountOf(op.Name, noBackslash) + ";\n", nil
 	case "rename_role":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.NewName, i18n.T("db.field_new_name")); err != nil {
 			return "", err
@@ -201,17 +203,17 @@ func buildSQL(op Operation) (string, error) {
 		if !strings.Contains(newName, "@") {
 			newName += "@" + host
 		}
-		return fmt.Sprintf("RENAME USER %s TO %s;\n", accountOf(op.Name), accountOf(newName)), nil
+		return fmt.Sprintf("RENAME USER %s TO %s;\n", accountOf(op.Name, noBackslash), accountOf(newName, noBackslash)), nil
 	case "grant_role":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.Target, i18n.T("db.field_granted_role")); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("GRANT %s TO %s;\n", accountOf(op.Target), accountOf(op.Name)), nil
+		return fmt.Sprintf("GRANT %s TO %s;\n", accountOf(op.Target, noBackslash), accountOf(op.Name, noBackslash)), nil
 	case "revoke_role":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name"), op.Target, i18n.T("db.field_revoked_role")); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("REVOKE %s FROM %s;\n", accountOf(op.Target), accountOf(op.Name)), nil
+		return fmt.Sprintf("REVOKE %s FROM %s;\n", accountOf(op.Target, noBackslash), accountOf(op.Name, noBackslash)), nil
 
 	case "comment":
 		switch op.Target {
@@ -219,7 +221,7 @@ func buildSQL(op Operation) (string, error) {
 			if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("ALTER TABLE %s COMMENT = %s;\n", qname, quoteString(op.Comment)), nil
+			return fmt.Sprintf("ALTER TABLE %s COMMENT = %s;\n", qname, quoteString(op.Comment, noBackslash)), nil
 		case "function", "procedure":
 			if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
 				return "", err
@@ -228,7 +230,7 @@ func buildSQL(op Operation) (string, error) {
 			if i := strings.IndexByte(fname, '('); i > 0 {
 				fname = fname[:i]
 			}
-			return fmt.Sprintf("ALTER %s %s COMMENT %s;\n", strings.ToUpper(op.Target), qualify(op.Schema, fname), quoteString(op.Comment)), nil
+			return fmt.Sprintf("ALTER %s %s COMMENT %s;\n", strings.ToUpper(op.Target), qualify(op.Schema, fname), quoteString(op.Comment, noBackslash)), nil
 		}
 		return "", unsupported("comment " + op.Target)
 
@@ -254,9 +256,9 @@ func identPart(s string) string {
 }
 
 // accountOf quotes "user@host" as 'user'@'host'.
-func accountOf(name string) string {
+func accountOf(name string, noBackslash bool) string {
 	user, host := splitAccount(name)
-	return account(user, host)
+	return account(user, host, noBackslash)
 }
 
 // indexColumn quotes a column name of an index; expressions and "col DESC"
@@ -276,7 +278,7 @@ var reCharsetName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // charset follows the type (CHARACTER SET … COLLATE … of the current column),
 // extra the default (ON UPDATE, AUTO_INCREMENT, INVISIBLE of the current
 // column).
-func columnSQL(c ColumnDef, inlinePK bool, charset, extra string) (string, error) {
+func columnSQL(c ColumnDef, inlinePK bool, charset, extra string, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(c.Name, i18n.T("db.field_column_name"), c.Type, i18n.T("db.field_column_type")); err != nil {
 		return "", err
 	}
@@ -301,12 +303,12 @@ func columnSQL(c ColumnDef, inlinePK bool, charset, extra string) (string, error
 		s += " UNIQUE"
 	}
 	if c.Comment != "" {
-		s += " COMMENT " + quoteString(c.Comment)
+		s += " COMMENT " + quoteString(c.Comment, noBackslash)
 	}
 	return s, nil
 }
 
-func createTableSQL(op Operation) (string, error) {
+func createTableSQL(op Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
@@ -325,7 +327,7 @@ func createTableSQL(op Operation) (string, error) {
 		if c.PrimaryKey {
 			c.Nullable = false // key columns cannot be NULL
 		}
-		def, err := columnSQL(c, inline, "", "")
+		def, err := columnSQL(c, inline, "", "", noBackslash)
 		if err != nil {
 			return "", err
 		}
@@ -336,7 +338,7 @@ func createTableSQL(op Operation) (string, error) {
 	}
 	s := "CREATE TABLE " + qualify(op.Schema, op.Name) + " (\n" + strings.Join(lines, ",\n") + "\n)"
 	if op.Comment != "" {
-		s += " COMMENT = " + quoteString(op.Comment)
+		s += " COMMENT = " + quoteString(op.Comment, noBackslash)
 	}
 	return s + ";\n", nil
 }
@@ -351,8 +353,8 @@ type columnAttrs struct {
 
 // currentColumn reads a column of a table, with the attributes MODIFY
 // COLUMN must repeat.
-func currentColumn(ctx context.Context, pool *sql.DB, schema, table, column string) (Column, columnAttrs, error) {
-	d, err := tableDetails(ctx, pool, schema, table)
+func currentColumn(ctx context.Context, pool *sql.DB, schema, table, column string, noBackslash bool) (Column, columnAttrs, error) {
+	d, err := tableDetails(ctx, pool, schema, table, noBackslash)
 	if err != nil {
 		return Column{}, columnAttrs{}, err
 	}
@@ -430,14 +432,14 @@ func charsetClause(typ string, a columnAttrs) string {
 // definition, the attributes of the current column kept (character set and
 // collation, ON UPDATE, AUTO_INCREMENT, INVISIBLE); no statement when nothing
 // changes.
-func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation) (string, error) {
+func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 		return "", err
 	}
 	if len(op.Columns) == 0 {
 		return "", i18n.Error("pg.missing_column_definition")
 	}
-	cur, attrs, err := currentColumn(ctx, pool, op.Schema, op.Name, op.Column)
+	cur, attrs, err := currentColumn(ctx, pool, op.Schema, op.Name, op.Column, noBackslash)
 	if err != nil {
 		return "", err
 	}
@@ -454,7 +456,7 @@ func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation) (string, er
 	if err != nil {
 		return "", err
 	}
-	def, err := columnSQL(next, false, charsetClause(next.Type, attrs), extra)
+	def, err := columnSQL(next, false, charsetClause(next.Type, attrs), extra, noBackslash)
 	if err != nil {
 		return "", err
 	}
@@ -466,25 +468,32 @@ func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation) (string, er
 
 // commentColumnSQL changes the comment of a column: MODIFY COLUMN with its
 // current definition.
-func commentColumnSQL(ctx context.Context, pool *sql.DB, op Operation) (string, error) {
+func commentColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 		return "", err
 	}
-	cur, _, err := currentColumn(ctx, pool, op.Schema, op.Name, op.Column)
+	cur, _, err := currentColumn(ctx, pool, op.Schema, op.Name, op.Column, noBackslash)
 	if err != nil {
 		return "", err
 	}
 	return alterColumnSQL(ctx, pool, Operation{Schema: op.Schema, Name: op.Name, Column: op.Column, Columns: []ColumnDef{{
 		Name: cur.Name, Type: cur.Type, Nullable: cur.Nullable, Default: cur.Default, Comment: op.Comment,
-	}}})
+	}}}, noBackslash)
 }
 
-// privilegesOf lists the global privileges a role definition asks for.
-func privilegesOf(r RoleDef) []string {
+// privilegesOf lists the global privileges a role definition asks for; a
+// name that is not a privilege name is refused (it goes into the GRANT as is).
+func privilegesOf(r RoleDef) ([]string, error) {
 	var p []string
 	for _, x := range r.Privileges {
-		x = strings.ToUpper(strings.TrimSpace(x))
-		if x != "" && x != "USAGE" && !slices.Contains(p, x) {
+		if strings.TrimSpace(x) == "" {
+			continue
+		}
+		x, err := sqldb.Privilege(x)
+		if err != nil {
+			return nil, err
+		}
+		if x != "USAGE" && !slices.Contains(p, x) {
 			p = append(p, x)
 		}
 	}
@@ -495,10 +504,10 @@ func privilegesOf(r RoleDef) []string {
 		p = append(p, "CREATE USER")
 	}
 	slices.Sort(p)
-	return p
+	return p, nil
 }
 
-func createRoleSQL(op Operation) (string, error) {
+func createRoleSQL(op Operation, noBackslash bool) (string, error) {
 	if op.Role == nil {
 		return "", i18n.Error("pg.missing_role_definition")
 	}
@@ -506,10 +515,14 @@ func createRoleSQL(op Operation) (string, error) {
 	if err := sqldb.RequireAll(r.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
-	acct := account(r.Name, r.Host)
+	privileges, err := privilegesOf(r)
+	if err != nil {
+		return "", err
+	}
+	acct := account(r.Name, r.Host, noBackslash)
 	s := "CREATE USER " + acct
 	if r.Password != "" {
-		s += " IDENTIFIED BY " + quoteString(r.Password)
+		s += " IDENTIFIED BY " + quoteString(r.Password, noBackslash)
 	}
 	if !r.Login {
 		s += " ACCOUNT LOCK"
@@ -517,18 +530,18 @@ func createRoleSQL(op Operation) (string, error) {
 	s += ";\n"
 	if r.Superuser {
 		s += "GRANT ALL PRIVILEGES ON *.* TO " + acct + " WITH GRANT OPTION;\n"
-	} else if p := privilegesOf(r); len(p) > 0 {
-		s += "GRANT " + strings.Join(p, ", ") + " ON *.* TO " + acct + ";\n"
+	} else if len(privileges) > 0 {
+		s += "GRANT " + strings.Join(privileges, ", ") + " ON *.* TO " + acct + ";\n"
 	}
 	for _, role := range r.MemberOf {
-		s += "GRANT " + accountOf(role) + " TO " + acct + ";\n"
+		s += "GRANT " + accountOf(role, noBackslash) + " TO " + acct + ";\n"
 	}
 	return s, nil
 }
 
 // alterRoleSQL compares the new state of an account with the server: password,
 // lock, global privileges, granted roles.
-func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation) (string, error) {
+func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
 	if op.Role == nil {
 		return "", i18n.Error("pg.missing_role_definition")
 	}
@@ -544,6 +557,10 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation) (string, erro
 	if host == "" {
 		host = "%"
 	}
+	want, err := privilegesOf(r)
+	if err != nil {
+		return "", err
+	}
 	roles, err := rolesOf(ctx, pool)
 	if err != nil {
 		return "", err
@@ -557,10 +574,10 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation) (string, erro
 	if cur == nil {
 		return "", i18n.Errorf("mysql.object_not_found", name+"@"+host)
 	}
-	acct := account(name, host)
+	acct := account(name, host, noBackslash)
 	var out []string
 	if r.Password != "" {
-		out = append(out, "ALTER USER "+acct+" IDENTIFIED BY "+quoteString(r.Password)+";")
+		out = append(out, "ALTER USER "+acct+" IDENTIFIED BY "+quoteString(r.Password, noBackslash)+";")
 	}
 	if r.Login != cur.Login {
 		lock := "ACCOUNT LOCK"
@@ -574,11 +591,10 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation) (string, erro
 		out = append(out, "GRANT ALL PRIVILEGES ON *.* TO "+acct+" WITH GRANT OPTION;")
 	case !r.Superuser && cur.Superuser:
 		out = append(out, "REVOKE ALL PRIVILEGES, GRANT OPTION FROM "+acct+";")
-		if p := privilegesOf(r); len(p) > 0 {
-			out = append(out, "GRANT "+strings.Join(p, ", ")+" ON *.* TO "+acct+";")
+		if len(want) > 0 {
+			out = append(out, "GRANT "+strings.Join(want, ", ")+" ON *.* TO "+acct+";")
 		}
 	case !r.Superuser:
-		want := privilegesOf(r)
 		var grant, revoke []string
 		for _, p := range want {
 			if !slices.Contains(cur.Privileges, p) {
@@ -599,12 +615,12 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation) (string, erro
 	}
 	for _, role := range r.MemberOf {
 		if !slices.Contains(cur.MemberOf, role) {
-			out = append(out, "GRANT "+accountOf(role)+" TO "+acct+";")
+			out = append(out, "GRANT "+accountOf(role, noBackslash)+" TO "+acct+";")
 		}
 	}
 	for _, role := range cur.MemberOf {
 		if !slices.Contains(r.MemberOf, role) {
-			out = append(out, "REVOKE "+accountOf(role)+" FROM "+acct+";")
+			out = append(out, "REVOKE "+accountOf(role, noBackslash)+" FROM "+acct+";")
 		}
 	}
 	if len(out) == 0 {

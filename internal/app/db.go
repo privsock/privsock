@@ -141,7 +141,6 @@ type dbCredentialSource interface {
 	MFACachingDBPassword() (string, error)
 	MFACachingOracleWallet() (*pam.OracleWallet, error)
 	MFACachingOracleWalletFiles() (map[string][]byte, error)
-	OracleTNSAssets() (map[string]string, error)
 }
 
 // dbCredentials returns the credential source of a tenant's client.
@@ -245,7 +244,7 @@ func (a *App) dbParams(connectionID, db string) (string, sqldb.ConnParams, error
 		}
 		p.ClientCert, p.ExtraCAs = &wallet.Certificate, wallet.CAs
 		if oracle.Tracing() {
-			a.traceOracleAssets(t.creds, wallet)
+			a.traceOracleWallet(wallet)
 		}
 		return t.dialect, p, nil
 	}
@@ -255,24 +254,14 @@ func (a *App) dbParams(connectionID, db string) (string, sqldb.ConnParams, error
 	return t.dialect, p, nil
 }
 
-// traceOracleAssets writes to the diagnostic log what the platform says about
-// the Oracle proxy: the client configuration it generates (tnsnames.ora,
-// sqlnet.ora: host, port, certificate checks) and the wallet certificates
-// (subjects only).
-func (a *App) traceOracleAssets(client dbCredentialSource, w *pam.OracleWallet) {
+// traceOracleWallet writes the wallet certificates to the diagnostic log
+// (subjects, issuers and expiry only).
+func (a *App) traceOracleWallet(w *pam.OracleWallet) {
 	if leaf := w.Certificate.Leaf; leaf != nil {
 		a.dbTrace("oracle wallet: client %q issued by %q, valid until %s", leaf.Subject.String(), leaf.Issuer.String(), leaf.NotAfter.Format(time.RFC3339))
 	}
 	for _, c := range w.CAs {
 		a.dbTrace("oracle wallet: certificate %q issued by %q", c.Subject.String(), c.Issuer.String())
-	}
-	files, err := client.OracleTNSAssets()
-	if err != nil {
-		a.dbTrace("oracle TNS assets: %v", err)
-		return
-	}
-	for name, text := range files {
-		a.dbTrace("oracle TNS assets %s:\n%s", name, text)
 	}
 }
 
@@ -321,6 +310,8 @@ func (a *App) SetDBService(connectionID, service string) error {
 func (a *App) DBOpen(tabID, connectionID string) (info sqldb.ServerInfo, err error) {
 	st := a.stages(tabID, connectionID)
 	defer func() { st.fail(err) }()
+	op := a.beginOpen(tabID)
+	defer a.endOpen(op)
 	st.stage(stageCredentials)
 	dialect, p, err := a.dbParams(connectionID, "")
 	if err != nil {
@@ -335,21 +326,33 @@ func (a *App) DBOpen(tabID, connectionID string) (info sqldb.ServerInfo, err err
 	case sqldb.DialectOracle:
 		e = a.ora
 	}
+	if a.openClosed(op) {
+		return sqldb.ServerInfo{}, errTabClosed()
+	}
 	info, err = e.Open(tabID, p)
 	if err != nil {
 		return info, err
 	}
-	a.dbs.mu.Lock()
-	a.dbs.tabs[tabID] = e
-	a.dbs.infos[tabID] = info
-	a.dbs.mu.Unlock()
+	kept := a.keepOpened(op, func() {
+		a.dbs.mu.Lock()
+		a.dbs.tabs[tabID] = e
+		a.dbs.infos[tabID] = info
+		a.dbs.mu.Unlock()
+	})
+	if !kept {
+		// Closed while connecting: DBClose did not know the engine yet.
+		e.Close(tabID)
+		return sqldb.ServerInfo{}, errTabClosed()
+	}
 	st.stage(stageDone)
 	return info, nil
 }
 
 // DBClose disconnects a database tab (its consoles included), closes its
-// detached window and forgets its interface snapshot.
+// detached window and forgets its interface snapshot. A tab still
+// connecting is disconnected once connected (DBOpen).
 func (a *App) DBClose(tabID string) {
+	a.markClosed(tabID)
 	a.attach(tabID)
 	a.db(tabID).Close(tabID)
 	a.dbs.mu.Lock()
@@ -494,17 +497,32 @@ func (a *App) DBExec(tabID, db, sql string) (sqldb.QueryResult, error) {
 // MYSQL_PWD), never on the command line; Oracle uses the auto-login wallet.
 // Output and input use the terminal API (SSHWrite, SSHResize, SSHClose).
 func (a *App) DBPsqlStart(tabID, connectionID, db string, cols, rows int) error {
+	op := a.beginOpen(tabID)
+	defer a.endOpen(op)
 	cmd, err := a.dbCLICommand(connectionID, db)
 	if err != nil {
 		return err
 	}
-	err = a.ssh.Open(tabID, sshterm.Params{Cols: cols, Rows: rows, Command: cmd})
-	if err == nil {
-		a.emit("sessions:changed")
-	} else if cmd.Cleanup != nil {
-		cmd.Cleanup()
+	if a.openClosed(op) {
+		// The tab closed while the credentials came.
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return errTabClosed()
 	}
-	return err
+	err = a.ssh.Open(tabID, sshterm.Params{Cols: cols, Rows: rows, Command: cmd})
+	if err != nil {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return err
+	}
+	if a.openClosed(op) {
+		a.ssh.Close(tabID) // runs cmd.Cleanup
+		return errTabClosed()
+	}
+	a.emit("sessions:changed")
+	return nil
 }
 
 // dbCLICommand builds the command-line client of a database target, asking

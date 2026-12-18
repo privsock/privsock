@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,4 +101,30 @@ func IsConnError(err error) bool {
 	var ne net.Error
 	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.As(err, &ne)
+}
+
+// privilegeWord is a word of a privilege name (SELECT, CREATE, REPLICATION,
+// READ_ONLY, BACKUP_ADMIN…).
+var privilegeWord = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// Privilege normalizes the name of a system / global privilege written into
+// a GRANT or REVOKE (upper case, single spaces) and checks it: words of
+// letters, digits and underscores only, at most 5, none of the keywords that
+// would change the statement (TO, FROM, WITH, IDENTIFIED, BY). Anything else
+// (quotes, commas, semicolons…) is refused (db.invalid_privilege).
+func Privilege(p string) (string, error) {
+	words := strings.Fields(strings.ToUpper(p))
+	ok := len(words) > 0 && len(words) <= 5
+	for _, w := range words {
+		switch {
+		case !privilegeWord.MatchString(w):
+			ok = false
+		case w == "TO", w == "FROM", w == "WITH", w == "IDENTIFIED", w == "BY":
+			ok = false
+		}
+	}
+	if !ok {
+		return "", i18n.Errorf("db.invalid_privilege", p)
+	}
+	return strings.Join(words, " "), nil
 }

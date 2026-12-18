@@ -22,9 +22,9 @@ export interface ExplorerKeysContext {
   refreshNode: (id: string) => void;
   rename: (n: TreeNode) => (() => void) | null;
   drop: (n: TreeNode) => (() => void) | null;
-  qualified: (schema: string, name: string) => string;
-  serverDb: () => string;
-  selectSql: (schema: string, table: string) => string;
+  /** Same console and copied text as the node's menu items. */
+  consoleFor: (n: TreeNode) => { db: string; sql?: string };
+  copyTextFor: (n: TreeNode) => string;
   props: Pick<ExplorerProps, 'onOpenConsole' | 'onOpenData'>;
 }
 
@@ -50,8 +50,8 @@ export function useExplorerKeys(c: ExplorerKeysContext) {
         case 'Enter':
           if (!n) break;
           if (mod) {
-            if (n.kind === 'relation' && hasData(n.data.kind)) c.props.onOpenConsole(n.db, c.selectSql(n.schema, n.data.name));
-            else c.props.onOpenConsole('db' in n ? n.db : c.serverDb());
+            const con = c.consoleFor(n);
+            c.props.onOpenConsole(con.db, con.sql);
           } else c.defaultAction(n);
           break;
         case 'F4':
@@ -73,7 +73,7 @@ export function useExplorerKeys(c: ExplorerKeysContext) {
         case 'c':
         case 'C':
           if (!mod || !n) return;
-          api.copy(n.kind === 'relation' ? c.qualified(n.schema, n.data.name) : n.kind === 'type' ? c.qualified(n.schema, n.name) : n.label);
+          api.copy(c.copyTextFor(n));
           break;
         case 'f':
           if (!mod) return;

@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"regexp"
 	"strconv"
@@ -29,8 +30,17 @@ type console struct {
 	closed bool
 
 	cancelMu sync.Mutex
-	cancel   context.CancelFunc
+	cancel   context.CancelFunc // of the running call (Query, endTx), nil = none
 	running  bool
+	run      uint64 // number of the running call (0 = none), from runs
+	runs     uint64
+	stopped  bool // Cancel asked: the running call starts no further statement
+	onServer bool // a statement of the running call is on the server
+
+	// killMu is held while KILL QUERY is sent, and to start or end a
+	// statement: KILL QUERY reaches the statement Cancel was asked for, never
+	// a later one (the next statement, or the next call, waits for it).
+	killMu sync.Mutex
 }
 
 func (t *tab) console(id string) (*console, error) {
@@ -60,7 +70,47 @@ func (c *console) setCancel(f context.CancelFunc) {
 	c.cancelMu.Lock()
 	c.cancel = f
 	c.running = f != nil
+	c.stopped, c.onServer = false, false
+	c.run = 0
+	if f != nil {
+		c.runs++
+		c.run = c.runs
+	}
 	c.cancelMu.Unlock()
+}
+
+// beginStatement records that a statement of the running call goes to the
+// server; false when Cancel stopped the call.
+func (c *console) beginStatement() bool {
+	c.killMu.Lock()
+	defer c.killMu.Unlock()
+	c.cancelMu.Lock()
+	defer c.cancelMu.Unlock()
+	if c.stopped {
+		return false
+	}
+	c.onServer = true
+	return true
+}
+
+// endStatement records the end of the statement (after a KILL QUERY being
+// sent for it, if any).
+func (c *console) endStatement() {
+	c.killMu.Lock()
+	c.cancelMu.Lock()
+	c.onServer = false
+	c.cancelMu.Unlock()
+	c.killMu.Unlock()
+}
+
+// runStatementOf runs a statement of the call that holds c.mu, unless Cancel
+// stopped the call (a canceled QueryError then).
+func (c *console) runStatementOf(ctx context.Context, stmt string, maxRows int) ([]ResultSet, []string, *QueryError, error) {
+	if !c.beginStatement() {
+		return nil, nil, &QueryError{Message: i18n.T("mysql.query_canceled")}, nil
+	}
+	defer c.endStatement()
+	return statementRunner(ctx, c.conn, stmt, maxRows)
 }
 
 // close closes the connection (the server rolls back an open transaction).
@@ -167,7 +217,7 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 	}
 	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}}
 	for _, st := range splitStatements(script) {
-		sets, notices, qerr, err := statementRunner(ctx, c.conn, st.SQL, maxRows)
+		sets, notices, qerr, err := c.runStatementOf(ctx, st.SQL, maxRows)
 		if ctx.Err() != nil {
 			if q := c.canceled(); q != nil {
 				res.Sets = append(res.Sets, sets...)
@@ -259,7 +309,8 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		return nil, nil, nil, err
 	}
 	var sets []ResultSet
-	for {
+	var scanErr error // a row that cannot be read: the result is not complete
+	for scanErr == nil {
 		cols, err := rows.ColumnTypes()
 		if err != nil {
 			break
@@ -278,7 +329,7 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 				set.Truncated = true
 				continue
 			}
-			if err := rows.Scan(ptrs...); err != nil {
+			if scanErr = rows.Scan(ptrs...); scanErr != nil {
 				break
 			}
 			row := make([]*string, len(vals))
@@ -296,12 +347,15 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		set.DurationMs = float64(now.Sub(start).Microseconds()) / 1000
 		start = now
 		sets = append(sets, set)
-		if !rows.NextResultSet() {
+		if scanErr != nil || !rows.NextResultSet() {
 			break
 		}
 	}
 	err = rows.Err()
 	rows.Close()
+	if err == nil {
+		err = scanErr
+	}
 	if err != nil {
 		if qerr := toQueryError(err); qerr != nil {
 			return sets, warnings(conn), qerr, nil
@@ -406,7 +460,7 @@ func stripLeadingComments(s string) string {
 				return ""
 			}
 			s = s[end+2:]
-		case strings.HasPrefix(s, "#") || strings.HasPrefix(s, "-- "):
+		case strings.HasPrefix(s, "#") || dashComment(s, 0):
 			nl := strings.IndexByte(s, '\n')
 			if nl < 0 {
 				return ""
@@ -485,9 +539,19 @@ func resultColumns(cols []*sql.ColumnType) []ResultColumn {
 	return out
 }
 
-// Cancel cancels the statement running in a console: KILL QUERY from another
-// connection (the console stays connected); when that is not possible (other
-// account, no privilege), the console's connection is dropped after a while.
+// killGrace is how long a statement may still run after KILL QUERY before
+// the console's connection is dropped (a variable for the tests).
+var killGrace = 5 * time.Second
+
+// beforeKill runs before KILL QUERY is sent (nil; a hook for the tests).
+var beforeKill func()
+
+// Cancel cancels the call running in a console: no further statement of its
+// script starts, and the statement on the server gets KILL QUERY from
+// another connection (the console stays connected); when that is not
+// possible (other account, no privilege) or not enough, the console's
+// connection is dropped. KILL QUERY is sent only while that statement runs:
+// once it has ended, the next one (or the next call) waits until it is sent.
 func (m *Manager) Cancel(tabID, consoleID string) {
 	t, err := m.tab(tabID)
 	if err != nil {
@@ -500,28 +564,46 @@ func (m *Manager) Cancel(tabID, consoleID string) {
 		return
 	}
 	c.cancelMu.Lock()
-	running, cancel, id, db := c.running, c.cancel, c.connID, c.dbName
+	running, cancel, id, db, run, onServer := c.running, c.cancel, c.connID, c.dbName, c.run, c.onServer
+	if running {
+		c.stopped = true
+	}
 	c.cancelMu.Unlock()
 	if !running {
 		return
 	}
+	if !onServer || id <= 0 {
+		cancel() // connecting, or between two statements
+		return
+	}
+	// still reports whether the statement Cancel was asked for still runs
+	// (the call does not start another one once stopped).
+	still := func() bool {
+		c.cancelMu.Lock()
+		defer c.cancelMu.Unlock()
+		return c.run == run && c.onServer
+	}
 	go func() {
+		if beforeKill != nil {
+			beforeKill()
+		}
 		killed := false
-		if id > 0 {
-			if pool, err := t.pool(db); err == nil {
-				ctx, done := context.WithTimeout(context.Background(), 15*time.Second)
-				_, err := pool.ExecContext(ctx, "KILL QUERY "+strconv.FormatInt(id, 10))
-				done()
-				killed = err == nil
+		if pool, err := t.pool(db); err == nil {
+			c.killMu.Lock()
+			if !still() {
+				c.killMu.Unlock()
+				return // ended meanwhile: nothing to kill
 			}
+			ctx, done := context.WithTimeout(context.Background(), 15*time.Second)
+			_, err := pool.ExecContext(ctx, "KILL QUERY "+strconv.FormatInt(id, 10))
+			done()
+			killed = err == nil
+			c.killMu.Unlock()
 		}
 		if killed {
-			time.Sleep(5 * time.Second)
+			time.Sleep(killGrace)
 		}
-		c.cancelMu.Lock()
-		still := c.running && c.cancel != nil
-		c.cancelMu.Unlock()
-		if still && cancel != nil {
+		if still() {
 			cancel()
 		}
 	}()
@@ -586,7 +668,7 @@ func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
 		c.setCancel(nil)
 		cancel()
 	}()
-	sets, notices, qerr, err := statementRunner(ctx, c.conn, cmd, 0)
+	sets, notices, qerr, err := c.runStatementOf(ctx, cmd, 0)
 	if ctx.Err() != nil {
 		if q := c.canceled(); q != nil {
 			res.Error = q
@@ -627,7 +709,8 @@ var (
 	execTimeout     = 30 * time.Minute
 )
 
-// Exec runs administration SQL in auto-commit, statement by statement.
+// Exec runs administration SQL in auto-commit, statement by statement, on a
+// connection of the pool that is closed afterwards.
 func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
@@ -641,15 +724,15 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 	if err != nil {
 		return QueryResult{}, connectError(err)
 	}
-	defer conn.Close()
-	// Session setting of a pooled connection: reset before it goes back.
-	if _, err := conn.ExecContext(ctx, "SET SESSION lock_wait_timeout = "+strconv.Itoa(max(int(execLockTimeout/time.Second), 1))); err == nil {
-		defer func() {
-			rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = conn.ExecContext(rctx, "SET SESSION lock_wait_timeout = DEFAULT")
-			rcancel()
-		}()
-	}
+	// The script may leave session state (USE, SET ROLE, variables, an open
+	// transaction…) that the explorer and the data editors must not inherit:
+	// the connection is closed instead of going back to the pool (the
+	// driver cannot reset a session; closing rolls back).
+	defer func() {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+	}()
+	_, _ = conn.ExecContext(ctx, "SET SESSION lock_wait_timeout = "+strconv.Itoa(max(int(execLockTimeout/time.Second), 1)))
 	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	for _, st := range splitStatements(script) {
 		sets, notices, qerr, err := runStatement(ctx, conn, st.SQL, defaultPageSize)
@@ -667,10 +750,5 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 			break
 		}
 	}
-	// A script that left a transaction open does not leak it to the pool
-	// (own context: the script's may be over).
-	rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_, _ = conn.ExecContext(rctx, "ROLLBACK")
-	rcancel()
 	return res, nil
 }

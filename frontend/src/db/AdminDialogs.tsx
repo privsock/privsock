@@ -19,12 +19,14 @@ const noop = () => {};
 /** Names of the roles of the server (owner selects, memberships). */
 export function useRoleNames(tabId: string, includeSystem = false): string[] {
   const [names, setNames] = useState<string[]>([]);
+  const toast = useToast();
   useEffect(() => {
     let cancelled = false;
     dbapi
       .roles(tabId)
       .then((r) => !cancelled && setNames(list(r).filter((x) => includeSystem || !x.system).map((x) => x.name).sort()))
-      .catch(() => {});
+      // The selects still work with the current values: said, not blocking.
+      .catch((e) => !cancelled && toast('error', t('db.unable_to_load_roles'), errorMessage(e)));
     return () => {
       cancelled = true;
     };

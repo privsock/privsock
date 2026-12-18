@@ -22,6 +22,7 @@ import { useAsk } from '../components/Ask';
 import { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
 import { locale, t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 import { Cell, dbapi, RelationKind, TableData } from './dbapi';
 import { qualifiedFor, rowIdName, useDialect } from './dialect';
 import { buildChanges, changeCount, NewCell, newRow, noChanges, Pending, view } from './grid-changes';
@@ -228,8 +229,17 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     requestAnimationFrame(() => grid.current?.selectCell(0, 0));
   };
 
+  /** New rows removed from the top: the selection stays on the same rows. */
+  const keepSelection = (removed: number[]) => {
+    const f = grid.current?.selection().focus;
+    if (!removed.length || !f) return;
+    const above = removed.filter((r) => r < f.row).length;
+    grid.current?.selectCell(Math.max(0, f.row - above), f.col);
+  };
+
   const toggleDelete = (sel: number[]) => {
     if (!editable || !sel.length) return;
+    keepSelection(sel.filter((r) => r < nIns));
     setPending((p) => {
       const insIdx = new Set(sel.filter((r) => r < p.inserts.length));
       const orig = sel.filter((r) => r >= p.inserts.length).map((r) => r - p.inserts.length);
@@ -241,6 +251,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   };
 
   const revertRows = (sel: number[]) => {
+    keepSelection(sel.filter((r) => r < nIns));
     setPending((p) => {
       const insIdx = new Set(sel.filter((r) => r < p.inserts.length));
       const edits = new Map(p.edits);
@@ -334,7 +345,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     const rs = selectedRows(sel);
     const f = sel.focus;
     return [
-      { label: t('common.edit'), icon: <Pencil size={14} />, shortcut: 'F2', disabled: !f, onClick: () => f && startEdit(f.row, f.col) },
+      { label: t('common.edit'), icon: <Pencil size={14} />, shortcut: shortcutLabel('F2'), disabled: !f, onClick: () => f && startEdit(f.row, f.col) },
       { label: t('db.set_null'), icon: <Eraser size={14} />, disabled: !rs.length, onClick: () => setNull(sel) },
       { label: t('db.add_row'), icon: <Plus size={14} />, onClick: addRow },
       { label: t('db.duplicate_row'), icon: <CopyPlus size={14} />, disabled: !rs.length, onClick: () => duplicate(rs) },
@@ -392,7 +403,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             ))}
           </select>
         </div>
-        <button className="icon-btn small" title={t('common.refresh_f5')} aria-label={t('common.refresh_f5')} disabled={loading} onClick={refresh}>
+        <button className="icon-btn small" title={t('common.refresh_key', { key: shortcutLabel('F5') })} aria-label={t('common.refresh_key', { key: shortcutLabel('F5') })} disabled={loading} onClick={refresh}>
           <RefreshCw size={14} className={loading ? 'spin' : ''} />
         </button>
         <span className="dbc-sep" />

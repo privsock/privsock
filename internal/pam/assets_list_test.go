@@ -88,18 +88,68 @@ func TestListAllAssetsLarge(t *testing.T) {
 	}
 }
 
-// A portal that keeps returning the same token does not loop forever.
-type stuckPortal struct{ calls int }
-
-func (s *stuckPortal) Get(context.Context, string, interface{}) (*http.Response, error) {
-	s.calls++
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"assets":[{"assetId":"x"}],"nextToken":"same"}`))}, nil
+// tokenPortal answers the pages of a chain of tokens: pages[token] is the
+// next token of that page ("" = last page), fail the token whose page fails.
+type tokenPortal struct {
+	pages map[string]string
+	fail  string
+	calls []string
 }
 
-func TestListAllAssetsStuckToken(t *testing.T) {
-	s := &stuckPortal{}
-	if _, err := listAllAssets(s, nil); err != nil || s.calls != 2 {
-		t.Fatalf("calls %d, err %v", s.calls, err)
+func (p *tokenPortal) Get(_ context.Context, _ string, params interface{}) (*http.Response, error) {
+	tok := params.(map[string]string)["token"]
+	p.calls = append(p.calls, tok)
+	if tok == p.fail {
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("down"))}, nil
+	}
+	body := fmt.Sprintf(`{"assets":[{"assetId":"page-%s"}],"nextToken":%q}`, tok, p.pages[tok])
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+// A portal that gives a token again (the same, or A → B → A) is looping:
+// an error, instead of a list silently cut short or with pages twice.
+func TestListAllAssetsTokenCycle(t *testing.T) {
+	for name, pages := range map[string]map[string]string{
+		"same":  {"": "same", "same": "same"},
+		"cycle": {"": "A", "A": "B", "B": "A"},
+	} {
+		p := &tokenPortal{pages: pages}
+		list, err := listAllAssets(p, nil)
+		if err == nil || list != nil {
+			t.Fatalf("%s: %d assets, err %v", name, len(list), err)
+		}
+		if len(p.calls) > len(pages) {
+			t.Fatalf("%s: a page read twice: %v", name, p.calls)
+		}
+	}
+}
+
+// The page guard ends a portal giving ever new tokens with an error.
+func TestListAllAssetsPageGuard(t *testing.T) {
+	defer func(n int) { assetsMaxPages = n }(assetsMaxPages)
+	assetsMaxPages = 3
+	f := &fakePortal{total: 1000}
+	if list, err := listAllAssets(f, nil); err == nil || list != nil || len(f.calls) != 3 {
+		t.Fatalf("%d assets, %d calls, err %v", len(list), len(f.calls), err)
+	}
+	// Exactly the guard: complete.
+	f = &fakePortal{total: 150}
+	if list, err := listAllAssets(f, nil); err != nil || len(list) != 150 {
+		t.Fatalf("%d assets, err %v", len(list), err)
+	}
+}
+
+// A page that fails ends the list with that error, after the progress of the
+// pages read before it (the caller keeps what it had, internal/app).
+func TestListAllAssetsLaterPageFails(t *testing.T) {
+	p := &tokenPortal{pages: map[string]string{"": "A", "A": "B", "B": "C"}, fail: "B"}
+	var reads []int
+	list, err := listAllAssets(p, func(all []*assetsmodels.IdsecAccessAssetsAsset) { reads = append(reads, len(all)) })
+	if err == nil || !strings.Contains(err.Error(), "503") || list != nil {
+		t.Fatalf("%d assets, err %v", len(list), err)
+	}
+	if len(reads) != 2 || reads[1] != 2 {
+		t.Fatalf("progress %v", reads)
 	}
 }
 

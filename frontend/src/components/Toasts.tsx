@@ -13,7 +13,7 @@ interface Toast {
 }
 
 /** source: the connection or tab the toast is about, kept in the history. */
-type Push = (kind: Kind, title: string, message?: string, opts?: { source?: string }) => void;
+export type Push = (kind: Kind, title: string, message?: string, opts?: { source?: string }) => void;
 
 const ToastContext = createContext<Push>(() => {});
 

@@ -11,8 +11,10 @@ const catalogs: Record<string, Record<string, string>> = { fr, en, de, es, it: i
 afterEach(() => setLanguage('fr'));
 
 describe('t', () => {
-  it('translates a key into French by default', () => {
-    expect(language()).toBe('fr');
+  it('falls back to English until the backend gives the language', () => {
+    expect(language()).toBe('en');
+    expect(t('common.refresh')).toBe('Refresh');
+    setLanguage('fr');
     expect(t('common.refresh')).toBe('Actualiser');
   });
 

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,6 +65,19 @@ describe('ProxySettings', () => {
     render(<Harness initial={{}} />);
     await user.click(screen.getByRole('button', { name: t('proxy.test_button') }));
     expect((await screen.findByRole('status')).textContent).toContain('refused: 403 Forbidden');
+  });
+
+  it('ignores a test still running when the values change', async () => {
+    const user = userEvent.setup();
+    let answer!: (v: unknown) => void;
+    mocks.checkProxy.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    render(<Harness initial={{ proxyMode: 'manual', proxyUrl: 'http://old.proxy:3128' }} />);
+    await user.click(screen.getByRole('button', { name: t('proxy.test_button') }));
+    await user.type(screen.getByPlaceholderText('http://proxy.example:3128'), '9');
+    await act(async () => answer({ target: 'acme.example.cloud:443', proxy: 'http://old.proxy:3128', source: 'manual', ok: true, error: '', millis: 5 }));
+    expect(screen.queryByRole('status')).toBeNull();
+    // The button is free again, for a test of the new values.
+    expect((screen.getByRole('button', { name: t('proxy.test_button') }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('summarizes the settings for the login page', () => {

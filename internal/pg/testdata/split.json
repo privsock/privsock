@@ -1,0 +1,136 @@
+[
+  {
+    "name": "simple",
+    "script": "SELECT 1; SELECT 2",
+    "statements": [
+      "SELECT 1",
+      "SELECT 2"
+    ]
+  },
+  {
+    "name": "unicode escape string (U&): backslash is not an escape",
+    "script": "SELECT U&'d\\0061t;a\\'; SELECT 2",
+    "statements": [
+      "SELECT U&'d\\0061t;a\\'",
+      "SELECT 2"
+    ]
+  },
+  {
+    "name": "escape string (E): backslash escapes the quote",
+    "script": "SELECT E'it\\'s;here', e'x\\';y'; SELECT 2",
+    "statements": [
+      "SELECT E'it\\'s;here', e'x\\';y'",
+      "SELECT 2"
+    ]
+  },
+  {
+    "name": "identifier ending in e is not an E string",
+    "script": "SELECT type'x\\';SELECT 2",
+    "statements": [
+      "SELECT type'x\\'",
+      "SELECT 2"
+    ]
+  },
+  {
+    "name": "doubled quotes",
+    "script": "SELECT 'it''s;', \"a;\"\"b\"; SELECT 3",
+    "statements": [
+      "SELECT 'it''s;', \"a;\"\"b\"",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "dollar quotes",
+    "script": "DO $$ BEGIN PERFORM 1; END $$; SELECT $f$ a; $$ b; $f$; SELECT 7",
+    "statements": [
+      "DO $$ BEGIN PERFORM 1; END $$",
+      "SELECT $f$ a; $$ b; $f$",
+      "SELECT 7"
+    ]
+  },
+  {
+    "name": "parameters and identifiers with $ are not dollar quotes",
+    "script": "SELECT $1, $2; SELECT a$b$ FROM t; SELECT 3",
+    "statements": [
+      "SELECT $1, $2",
+      "SELECT a$b$ FROM t",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "nested block comments",
+    "script": "SELECT /* a; /* b; */ c; */ 1; SELECT 2",
+    "statements": [
+      "SELECT /* a; /* b; */ c; */ 1",
+      "SELECT 2"
+    ]
+  },
+  {
+    "name": "CREATE RULE actions in parentheses",
+    "script": "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2)); SELECT 1",
+    "statements": [
+      "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2))",
+      "SELECT 1"
+    ]
+  },
+  {
+    "name": "unbalanced parentheses",
+    "script": "SELECT 1);SELECT 2;SELECT (3;\nSELECT 4",
+    "statements": [
+      "SELECT 1)",
+      "SELECT 2",
+      "SELECT (3;\nSELECT 4"
+    ]
+  },
+  {
+    "name": "BEGIN ATOMIC body",
+    "script": "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 2 END; END; SELECT 14",
+    "statements": [
+      "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 2 END; END",
+      "SELECT 14"
+    ]
+  },
+  {
+    "name": "transaction BEGIN is a statement",
+    "script": "BEGIN; SELECT 15; COMMIT",
+    "statements": [
+      "BEGIN",
+      "SELECT 15",
+      "COMMIT"
+    ]
+  },
+  {
+    "name": "comment-only statements dropped",
+    "script": ";; -- only a comment\n; /* x */ ; SELECT 12;",
+    "statements": [
+      "SELECT 12"
+    ]
+  },
+  {
+    "name": "unterminated quote runs to the end",
+    "script": "SELECT 'abc; SELECT 16",
+    "statements": [
+      "SELECT 'abc; SELECT 16"
+    ]
+  },
+  {
+    "name": "leading and trailing comments (kept by the server side)",
+    "script": "-- head\nSELECT 13 -- tail\n; SELECT 14",
+    "statements": [
+      "SELECT 13",
+      "SELECT 14"
+    ],
+    "go": [
+      "-- head\nSELECT 13 -- tail",
+      "SELECT 14"
+    ]
+  },
+  {
+    "name": "non-ASCII",
+    "script": "SELECT prénom FROM élèves; SELECT 'été;'",
+    "statements": [
+      "SELECT prénom FROM élèves",
+      "SELECT 'été;'"
+    ]
+  }
+]

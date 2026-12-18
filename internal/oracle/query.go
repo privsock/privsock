@@ -305,8 +305,10 @@ func querySet(ctx context.Context, q querier, query string, maxRows int) (Result
 	set := ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
+	withTZ := make([]bool, len(cols))
 	for i := range vals {
 		ptrs[i] = &vals[i]
+		withTZ[i] = timeZoneTypes[strings.ToUpper(cols[i].DatabaseTypeName())]
 	}
 	for rows.Next() {
 		if maxRows > 0 && len(set.Rows) >= maxRows {
@@ -318,7 +320,7 @@ func querySet(ctx context.Context, q querier, query string, maxRows int) (Result
 		}
 		row := make([]*string, len(vals))
 		for i, v := range vals {
-			row[i] = textValue(v)
+			row[i] = columnText(v, withTZ[i])
 		}
 		set.Rows = append(set.Rows, row)
 	}

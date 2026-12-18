@@ -43,6 +43,8 @@ export function useAccessRequests({ loggedIn, connections, selected, onPortalCha
   const [panel, setPanel] = useState(false);
   const [requestConn, setRequestConn] = useState<Connection | null>(null);
   const [justify, setJustify] = useState<{ conn: Connection; resolve: (v: Justification | null) => void } | null>(null);
+  const justifyRef = useRef(justify);
+  justifyRef.current = justify;
 
   // Statuses of the previous read, to notice approvals; null before the first one.
   const previous = useRef<Map<string, AccessStatus> | null>(null);
@@ -58,8 +60,15 @@ export function useAccessRequests({ loggedIn, connections, selected, onPortalCha
 
   const nameOf = (r: AccessRequest) => connectionsRef.current.find((c) => c.id === r.connectionId)?.name || r.target || r.id;
 
+  // Asked while a read is in flight (a cancel, a manual refresh): read again
+  // once it is done, the answer in flight may predate the change.
+  const again = useRef(false);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
   const refresh = useCallback(async () => {
-    if (inflight.current) return;
+    if (inflight.current) {
+      again.current = true;
+      return;
+    }
     inflight.current = true;
     const gen = generation.current;
     setLoading(true);
@@ -83,8 +92,13 @@ export function useAccessRequests({ loggedIn, connections, selected, onPortalCha
     } finally {
       inflight.current = false;
       setLoading(false);
+      if (again.current) {
+        again.current = false;
+        if (gen === generation.current) void refreshRef.current();
+      }
     }
   }, [toast]);
+  refreshRef.current = refresh;
 
   // Signed out: everything is forgotten.
   useEffect(() => {
@@ -96,6 +110,9 @@ export function useAccessRequests({ loggedIn, connections, selected, onPortalCha
     setUpdatedAt(null);
     setPanel(false);
     setRequestConn(null);
+    // A connection waiting for its justification goes no further.
+    justifyRef.current?.resolve(null);
+    setJustify(null);
   }, [loggedIn]);
 
   // While the panel is open: read now, then every 30 s.

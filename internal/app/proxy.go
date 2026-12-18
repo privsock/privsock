@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,22 +107,19 @@ func (a *App) CheckProxy(mode, proxyURL, bypass, target string) (ProxyCheck, err
 	if err != nil {
 		return ProxyCheck{}, err
 	}
-	host, port := proxyTestTarget(target), "443"
-	if host == "" {
-		host = a.defaultProxyTarget()
+	hostPort := proxyTestTarget(target)
+	if hostPort == "" {
+		hostPort = a.defaultProxyTarget()
 	}
-	if host == "" {
+	if hostPort == "" {
 		return ProxyCheck{}, i18n.Error("app.proxy_target_required")
 	}
-	if h, p, err := net.SplitHostPort(host); err == nil {
-		host, port = h, p
-	}
-	portNum := 443
-	if n, err := net.LookupPort("tcp", port); err == nil {
-		portNum = n
+	host, portNum, err := splitProxyTarget(hostPort)
+	if err != nil {
+		return ProxyCheck{}, err
 	}
 	r := netproxy.RouteWith(cfg, host, portNum)
-	out := ProxyCheck{Target: net.JoinHostPort(host, port), Proxy: r.String(), Source: r.Source}
+	out := ProxyCheck{Target: net.JoinHostPort(host, strconv.Itoa(portNum)), Proxy: r.String(), Source: r.Source}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -149,6 +147,23 @@ func proxyTestTarget(s string) string {
 		}
 	}
 	return strings.TrimSuffix(s, "/")
+}
+
+// splitProxyTarget splits a test target into its host and port (443 when
+// it has none): "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6
+// address. A port that is not a number from 1 to 65535 (or a service name)
+// is refused.
+func splitProxyTarget(s string) (string, int, error) {
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		// No port: a host name, a bracketed or a bare IPv6 address.
+		return strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), 443, nil
+	}
+	n, err := net.LookupPort("tcp", port)
+	if err != nil || n == 0 || host == "" {
+		return "", 0, i18n.Errorf("app.proxy_target_invalid", s)
+	}
+	return host, n, nil
 }
 
 // defaultProxyTarget is the platform host of the first signed-in tenant,

@@ -27,7 +27,8 @@ export const LANGUAGES: { code: Language; label: string }[] = [
 const catalogs: Record<string, Record<string, string>> = { fr, en, de, es, it };
 const locales: Record<Language, string> = { fr: 'fr-FR', en: 'en-GB', de: 'de-DE', es: 'es-ES', it: 'it-IT' };
 
-let current: Language = 'fr';
+// English until the backend gives the language (its fallback too, see AGENTS.md).
+let current: Language = 'en';
 
 /** Selects the language (resolved by the Go side from the settings or the system). */
 export function setLanguage(lang: string) {

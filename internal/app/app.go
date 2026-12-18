@@ -69,12 +69,17 @@ type App struct {
 	onEmit func(name string, data ...interface{})
 
 	viewersMu sync.Mutex
-	viewers   map[string]ViewerInfo // detached RDP windows by session
+	viewers   map[string]*viewer // detached windows by session
 
 	rdpConns sync.Map // embedded RDP session ID → connection ID, while it connects (stages)
 	rdpVia   sync.Map // embedded RDP session ID → rdpProxied, while it goes through the relay
 
 	psmPending sync.Map // PSM tab ID → psmTicket kept for "Open in browser" (gateway that refuses frames)
+	psmOpen    sync.Map // PSM tab ID → struct{}: its session window is open
+
+	opens openings // tabs whose session is being opened (closed meanwhile: see stages.go)
+
+	sshGateways sync.Map // embedded SSH tab ID → gateway host of its session (SSHStart)
 
 	ui      shell           // nil until the interface is up, and in tests
 	stopCtx context.Context // canceled at shutdown
@@ -236,7 +241,7 @@ func NewApp(st *store.Store, dataDir string) *App {
 	})
 	a.applyDiagnostics(st.Settings())
 	applyProxy(st.Settings())
-	a.viewers = map[string]ViewerInfo{}
+	a.viewers = map[string]*viewer{}
 	a.stopCtx, a.stop = context.WithCancel(context.Background())
 	a.pg = pg.NewManager()
 	a.my = mysql.NewManager()
@@ -370,14 +375,14 @@ type systemClipboard struct{ ui shell }
 // The native clipboard is used where available (macOS: rich text copied
 // without a plain text flavour is converted), the toolkit's otherwise.
 func (c systemClipboard) Text() (string, error) {
-	if text, err := clipboard.Text(); err != clipboard.ErrUnsupported {
+	if text, err := clipboard.Text(); !errors.Is(err, clipboard.ErrUnsupported) {
 		return text, err
 	}
 	return c.ui.ClipboardText()
 }
 
 func (c systemClipboard) SetText(text string) error {
-	if err := clipboard.SetText(text); err != clipboard.ErrUnsupported {
+	if err := clipboard.SetText(text); !errors.Is(err, clipboard.ErrUnsupported) {
 		return err
 	}
 	return c.ui.SetClipboardText(text)
@@ -389,17 +394,26 @@ func (c systemClipboard) ChangeCount() (uint64, bool) { return clipboard.ChangeC
 // BenchReport prints display statistics sent by the viewer (benchmark mode).
 func (a *App) BenchReport(report string) { fmt.Println("BENCH display:", report) }
 
-// shutdown closes every session when the application quits, external
-// FreeRDP clients included.
+// shutdown closes every session when the application quits.
 func (a *App) shutdown() {
 	a.stop()
 	a.AuthCancel()
+	a.closeAllSessions()
+	launch.CleanupTempFiles()
+}
+
+// closeAllSessions closes every session (sign-out, quit): embedded SSH,
+// RDP, SFTP and database tabs, external FreeRDP clients, PSM session windows
+// and the gateway requests kept for the browser; the sessions still opening
+// close theirs once open.
+func (a *App) closeAllSessions() {
+	a.markClosed("")
 	a.procs.KillAll()
 	a.ssh.CloseAll()
 	a.closeAllRDP()
 	a.closeAllSFTP()
 	a.closeAllDB()
-	launch.CleanupTempFiles()
+	a.closeAllPSM()
 }
 
 func (a *App) emit(name string, data ...interface{}) {
@@ -422,6 +436,12 @@ func (e sshEvents) Data(id string, data []byte, end int64) {
 }
 
 func (e sshEvents) Closed(id, reason string) {
+	// OpenSSH reports a failed connection (exit status 255: the gateway's
+	// port refused or dropped, the authentication refused…) as the end of
+	// the session once it started: the next session probes the ports again.
+	if gateway, ok := e.a.sshGateways.LoadAndDelete(id); ok && reason == i18n.T("ssh.ssh_connection_failed_code") {
+		forgetSSHGatewayPort(gateway.(string))
+	}
 	e.a.emit("ssh:closed", id, reason)
 	e.a.emit("sessions:changed")
 }
@@ -549,6 +569,7 @@ func (a *App) SaveSettings(s store.Settings) error {
 	i18n.Set(i18n.Resolve(s.Language))
 	a.applyDiagnostics(s)
 	applyProxy(s)
+	a.emit("settings:changed") // the other windows (detached terminals…) reload them
 	return nil
 }
 
@@ -731,13 +752,10 @@ func (a *App) AuthCancel() {
 	}
 }
 
-// Logout forgets every PAM session and closes the embedded sessions.
+// Logout forgets every PAM session and closes every session.
 func (a *App) Logout() {
 	a.AuthCancel()
-	a.ssh.CloseAll()
-	a.closeAllRDP()
-	a.closeAllSFTP()
-	a.closeAllDB()
+	a.closeAllSessions()
 	a.mu.Lock()
 	a.tenants = nil
 	a.mu.Unlock()
@@ -1013,7 +1031,12 @@ func (a *App) ConnectTo(id, machine string, width, height, scale int) (res Conne
 		c.Address, c.Port = machine, 0
 		c.Name = machine + " (" + c.Name + ")"
 	}
-	_ = a.store.Touch(id)
+	// A recent connection is one that opened (as the interface shows it).
+	defer func() {
+		if err == nil {
+			_ = a.store.Touch(id)
+		}
+	}()
 	s := a.store.Settings()
 
 	switch c.Protocol {
@@ -1106,10 +1129,11 @@ func rdpProxy(gateway string) string {
 }
 
 // rdpGatewayAndUser returns the PAM RDP gateway and the connection string (username).
-func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connection) (string, string) {
+// Values the gateway would split (blanks, a leading "/") are refused.
+func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connection) (string, string, error) {
 	gateway := a.rdpGatewayHost(claims, s)
 	accountID := vaultedAccountID(c)
-	user := launch.RDPConnectionString(launch.RDPConnectionParams{
+	p := launch.RDPConnectionParams{
 		Identity:   claims.UniqueName,
 		Subdomain:  claims.Subdomain,
 		Address:    c.Address,
@@ -1120,14 +1144,17 @@ func (a *App) rdpGatewayAndUser(claims *pam.Claims, s store.Settings, c Connecti
 		AccountID:  accountID,
 		Elevate:    s.RDPElevated,
 		MFACaching: true,
-	})
-	return gateway, user
+	}
+	if err := p.Validate(); err != nil {
+		return "", "", err
+	}
+	return gateway, launch.RDPConnectionString(p), nil
 }
 
 // connectRDP opens an RDP session through the PAM gateway, with the MFA
 // caching password or the .rdp file generated by the platform (setting).
 // embedWidth/embedHeight come from rdpEmbedding.
-func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Settings, c Connection, embedWidth, embedHeight, scale int, st *stageReporter) (string, error) {
+func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Settings, c Connection, embedWidth, embedHeight, scale int, st *stageReporter) (_ string, err error) {
 	sessionID := newID("rdp-")
 	st.stage(stageCredentials)
 	target := launch.RDPTarget{Title: c.Name + " (PAM)", EmbedWidth: embedWidth, EmbedHeight: embedHeight, EmbedScale: scale,
@@ -1139,6 +1166,11 @@ func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Setting
 
 	if target.Proxy != "" && embedWidth > 0 && embedHeight > 0 {
 		a.rdpVia.Store(sessionID, rdpProxied{host: a.rdpGatewayHost(claims, s), at: time.Now()})
+		defer func() {
+			if err != nil {
+				a.rdpVia.Delete(sessionID) // no session: no state event will
+			}
+		}()
 	}
 	if s.RDPMode == "rdpfile" {
 		path, err := client.RDPFile(pam.RDPFileRequest{
@@ -1154,11 +1186,15 @@ func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Setting
 		return a.startRDP(sessionID, c, s, target, func() { os.RemoveAll(dir) }, st)
 	}
 
+	gateway, user, err := a.rdpGatewayAndUser(claims, s, c)
+	if err != nil {
+		return "", err
+	}
 	password, err := pamSecrets(client).MFACachingPassword()
 	if err != nil {
 		return "", i18n.Errorf("app.mfa_caching_password_unavailable", err)
 	}
-	target.Gateway, target.Username = a.rdpGatewayAndUser(claims, s, c)
+	target.Gateway, target.Username = gateway, user
 	target.Password = password
 	return a.startRDP(sessionID, c, s, target, nil, st)
 }
@@ -1243,7 +1279,7 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 	s := a.store.Settings()
 	switch c.Protocol {
 	case protoRDP:
-		return a.rdpInfo(claims, s, c), nil
+		return a.rdpInfo(claims, s, c)
 	case protoSSH:
 		return sshInfo(claims, c), nil
 	case protoPostgres:
@@ -1258,11 +1294,14 @@ func (a *App) GetConnectionInfo(id string) (ConnectionInfo, error) {
 
 // rdpInfo is the FreeRDP command line of an RDP target (the MFA caching
 // token left to fill in).
-func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) ConnectionInfo {
-	gateway, user := a.rdpGatewayAndUser(claims, s, c)
+func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) (ConnectionInfo, error) {
+	gateway, user, err := a.rdpGatewayAndUser(claims, s, c)
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
 	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:%s %s",
 		gateway, launch.ShellQuote(user), i18n.T("app.mfa_caching_token"), launch.GatewayOption(gateway))
-	return ConnectionInfo{Protocol: protoRDP, Host: gateway, Gateway: gateway, Username: user, Command: cmd}
+	return ConnectionInfo{Protocol: protoRDP, Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
 }
 
 // sshInfo is the ssh command line of an SSH target (MFA caching key).
@@ -1400,6 +1439,8 @@ func (a *App) SaveConnectionMFASSHKey(connectionID string) (string, error) {
 func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 	st := a.stages(tabID, connectionID)
 	defer func() { st.fail(err) }()
+	op := a.beginOpen(tabID)
+	defer a.endOpen(op)
 	c, client, claims, err := a.resolveTarget(connectionID)
 	if err != nil {
 		return err
@@ -1416,6 +1457,12 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 	if err != nil {
 		return err
 	}
+	if a.openClosed(op) {
+		return errTabClosed()
+	}
+	// Known before the session can end (OpenSSH reports its failures as the
+	// end of the session, possibly before Open returns): see sshEvents.Closed.
+	a.sshGateways.Store(tabID, gateway)
 	err = a.ssh.Open(tabID, sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
@@ -1428,8 +1475,15 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 		OnStage:    st.sshStage,
 	})
 	if err != nil {
+		a.sshGateways.CompareAndDelete(tabID, gateway)
 		forgetSSHGatewayPort(gateway) // the next attempt tries the ports again
 		return err
+	}
+	if a.openClosed(op) {
+		// Closed while the session opened (its close found nothing yet).
+		a.sshGateways.CompareAndDelete(tabID, gateway)
+		a.ssh.Close(tabID)
+		return errTabClosed()
 	}
 	a.emit("sessions:changed")
 	return nil
@@ -1437,11 +1491,14 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 
 // sshGatewayPort is the port of the PAM SSH gateway: 22, or 443 when 22
 // does not answer (blocked by the network or the proxy), remembered a while.
-func sshGatewayPort(gateway string) (int, error) {
+// Replaced in the tests.
+var sshGatewayPort = func(gateway string) (int, error) {
 	return sshterm.GatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
 }
 
-func forgetSSHGatewayPort(gateway string) {
+// forgetSSHGatewayPort makes the next session probe the gateway's ports
+// again (replaced in the tests).
+var forgetSSHGatewayPort = func(gateway string) {
 	sshterm.ForgetGatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
 }
 
@@ -1453,6 +1510,8 @@ func (a *App) SSHResize(tabID string, cols, rows int) error { return a.ssh.Resiz
 
 // SSHClose closes an embedded session (and its detached window).
 func (a *App) SSHClose(tabID string) {
+	a.markClosed(tabID)
+	a.sshGateways.Delete(tabID) // closed by the user: not a failure of the gateway
 	a.attach(tabID)
 	a.ssh.Close(tabID)
 }
@@ -1492,11 +1551,11 @@ func (a *App) RDPDetach(sessionID, title string, width, height int) error {
 func (a *App) ViewerInfo(sessionID string) (ViewerInfo, error) {
 	a.viewersMu.Lock()
 	defer a.viewersMu.Unlock()
-	info, ok := a.viewers[sessionID]
+	v, ok := a.viewers[sessionID]
 	if !ok {
 		return ViewerInfo{}, i18n.Errorf("rdp.rdp_session_not_found", sessionID)
 	}
-	return info, nil
+	return v.info, nil
 }
 
 // RDPAttach closes the detached window of a session; the tab shows it again.

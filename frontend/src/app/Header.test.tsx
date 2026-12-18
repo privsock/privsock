@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Window } from '@wailsio/runtime';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppState, TenantInfo } from '../api';
@@ -89,6 +90,18 @@ describe('Header notifications', () => {
   it('leaves room for the macOS window buttons', () => {
     header([tenant('acme', inMin(120))], { isMac: true });
     expect(document.querySelector('header')!.classList.contains('mac')).toBe(true);
+  });
+
+  it('maximises on a double-click only where it is the title bar (macOS)', () => {
+    const toggle = vi.mocked(Window.ToggleMaximise);
+    toggle.mockClear();
+    header([tenant('acme', inMin(120))], { isMac: false });
+    fireEvent.doubleClick(document.querySelector('header')!);
+    expect(toggle).not.toHaveBeenCalled();
+    cleanup();
+    header([tenant('acme', inMin(120))], { isMac: true });
+    fireEvent.doubleClick(document.querySelector('header')!);
+    expect(toggle).toHaveBeenCalledOnce();
   });
 });
 

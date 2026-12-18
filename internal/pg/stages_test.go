@@ -1,10 +1,12 @@
 package pg
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -104,5 +106,40 @@ func TestProxyRefusal(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("%d attempts, want 1", attempts)
+	}
+}
+
+// The stages of Open are followed for the first connection only: later
+// connections of the pool are not traced (with times since Open) nor refused
+// with an old refusal.
+func TestStagesDetachedAfterOpen(t *testing.T) {
+	m, tab := openTab(t)
+	var mu sync.Mutex
+	var lines []string
+	SetTrace(func(format string, args ...any) {
+		mu.Lock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+		mu.Unlock()
+	})
+	defer SetTrace(nil)
+	pool, err := m.poolOf(tab, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Release()
+	b, err := pool.Acquire(ctx) // a new connection: the first one is taken
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lines) > 0 {
+		t.Fatalf("later connection traced as Open's:\n%s", strings.Join(lines, "\n"))
 	}
 }

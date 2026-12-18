@@ -136,19 +136,25 @@ func connString(p ConnParams) string {
 
 // connector opens connections and applies sessionSetup to each.
 type connector struct {
-	base    driver.Connector
-	refusal *refusal
+	base driver.Connector
 }
 
 func (c connector) Driver() driver.Driver { return c.base.Driver() }
 
+// refusalKey carries the refusal slot of a connection attempt in the context
+// go-ora hands to proxyDialer.
+type refusalKey struct{}
+
 func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.base.Connect(ctx)
+	// The refusal text is captured for this attempt only, until the login is
+	// over: concurrent attempts do not swap their texts, and the data of a
+	// session is never taken for a refusal.
+	r := &refusal{}
+	conn, err := c.base.Connect(context.WithValue(ctx, refusalKey{}, r))
+	r.stop()
 	if err != nil {
-		if c.refusal != nil {
-			if msg := c.refusal.take(); msg != "" {
-				return nil, &proxyRefusedError{msg: msg, err: err}
-			}
+		if msg := r.take(); msg != "" {
+			return nil, &proxyRefusedError{msg: msg, err: err}
 		}
 		return nil, err
 	}
@@ -249,7 +255,6 @@ func tlsConfig(p ConnParams) *tls.Config {
 // the error code only, e.g. ORA-03135), read here in clear to report it.
 type proxyDialer struct {
 	tls     *tls.Config
-	refusal *refusal
 	onStage func(stage string) // progress reported to the application (nil = none)
 }
 
@@ -283,16 +288,36 @@ func (d proxyDialer) DialContext(ctx context.Context, network, addr string) (net
 		return nil, err
 	}
 	d.reached()
-	return &capturingConn{Conn: tc, refusal: d.refusal}, nil
+	if r, ok := ctx.Value(refusalKey{}).(*refusal); ok {
+		return &capturingConn{Conn: tc, refusal: r}, nil
+	}
+	return tc, nil
 }
 
-// refusal keeps the text of the last refusal of the proxy.
+// refusal keeps the text of the refusal of the proxy to one connection
+// attempt (connector.Connect), captured until the attempt is over (stop).
 type refusal struct {
-	mu  sync.Mutex
-	msg string
+	mu      sync.Mutex
+	msg     string
+	stopped bool
 }
 
-func (r *refusal) set(m string) { r.mu.Lock(); r.msg = m; r.mu.Unlock() }
+func (r *refusal) set(m string) {
+	r.mu.Lock()
+	if !r.stopped {
+		r.msg = m
+	}
+	r.mu.Unlock()
+}
+
+// stop ends the capture: the login is over.
+func (r *refusal) stop() { r.mu.Lock(); r.stopped = true; r.mu.Unlock() }
+
+func (r *refusal) isStopped() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stopped
+}
 
 // take returns and forgets the last refusal text.
 func (r *refusal) take() string {
@@ -304,7 +329,8 @@ func (r *refusal) take() string {
 }
 
 // capturingConn looks for the error text of a TNS refusal in the first bytes
-// received ("…(ERROR=(CODE=Failed to connect to target…)…").
+// received ("…(ERROR=(CODE=Failed to connect to target…)…"), during the
+// connection attempt only.
 type capturingConn struct {
 	net.Conn
 	refusal *refusal
@@ -316,6 +342,9 @@ var reRefusal = regexp.MustCompile(`\(CODE=([^()]+)\)`)
 
 func (c *capturingConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
+	if !c.done && c.refusal.isStopped() {
+		c.done, c.head = true, nil // logged in: the session's data is not looked at
+	}
 	if !c.done && n > 0 {
 		c.head = append(c.head, p[:n]...)
 		if m := reRefusal.FindSubmatch(c.head); m != nil {
@@ -341,11 +370,10 @@ func (e *proxyRefusedError) Unwrap() error { return e.err }
 
 func openDB(p ConnParams, maxConns int) *sql.DB {
 	base := goora.NewConnector(connString(p))
-	r := &refusal{}
 	if oc, ok := base.(*goora.OracleConnector); ok {
-		oc.Dialer(proxyDialer{tls: tlsConfig(p), refusal: r, onStage: p.OnStage})
+		oc.Dialer(proxyDialer{tls: tlsConfig(p), onStage: p.OnStage})
 	}
-	db := sql.OpenDB(connector{base: base, refusal: r})
+	db := sql.OpenDB(connector{base: base})
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxIdleTime(5 * time.Minute)
@@ -537,7 +565,13 @@ func literal(v interface{}) string {
 
 // textValue formats a value read by the driver as text (nil = NULL), in the
 // session formats (sessionSetup).
-func textValue(v any) *string {
+func textValue(v any) *string { return columnText(v, false) }
+
+// columnText is textValue for a column; withTZ: a TIMESTAMP WITH TIME ZONE
+// column, shown with its offset (NLS_TIMESTAMP_TZ_FORMAT): without it, the
+// value edited and saved back would be read in the session's time zone, a
+// different instant.
+func columnText(v any, withTZ bool) *string {
 	var s string
 	switch x := v.(type) {
 	case nil:
@@ -548,6 +582,9 @@ func textValue(v any) *string {
 		s = fmt.Sprintf("%X", x) // RAW, BLOB: hexadecimal, as SQL*Plus shows them
 	case time.Time:
 		s = formatTime(x)
+		if withTZ {
+			s = formatTimeTZ(x)
+		}
 	case float64:
 		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
 			s = strconv.FormatFloat(x, 'f', 0, 64)
@@ -566,6 +603,22 @@ func textValue(v any) *string {
 		s = fmt.Sprint(x)
 	}
 	return &s
+}
+
+// timeZoneTypes are go-ora's names of the TIMESTAMP WITH TIME ZONE types
+// (DatabaseTypeName).
+var timeZoneTypes = map[string]bool{"TIMESTAMPTZ_DTY": true, "TIMESTAMPTZ": true}
+
+// formatTimeTZ writes a TIMESTAMP WITH TIME ZONE value as
+// NLS_TIMESTAMP_TZ_FORMAT reads it back ('YYYY-MM-DD HH24:MI:SS.FF
+// TZH:TZM'): the fraction is always written (".0" at least), so that the
+// offset is not read as fractional seconds.
+func formatTimeTZ(t time.Time) string {
+	s := formatTime(t)
+	if t.Nanosecond() == 0 {
+		s += ".0"
+	}
+	return s + t.Format(" -07:00")
 }
 
 func formatTime(t time.Time) string {

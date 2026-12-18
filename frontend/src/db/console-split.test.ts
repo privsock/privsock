@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { charPosToOffset, splitStatements, statementAt } from './console-split';
+import mysqlCases from '../../../internal/mysql/testdata/split.json';
+import oracleCases from '../../../internal/oracle/testdata/split.json';
+import pgCases from '../../../internal/pg/testdata/split.json';
 
 const texts = (src: string) => splitStatements(src).map((s) => s.text);
 
@@ -79,6 +82,27 @@ describe('splitStatements', () => {
   it('handles non-ASCII identifiers and text', () => {
     expect(texts('select prénom from élèves; select \'été;\'')).toEqual(['select prénom from élèves', "select 'été;'"]);
   });
+});
+
+// The cases shared with the server's splitters (internal/*/testdata/split.json,
+// read by their Go tests too): the editor runs what the server splits. A
+// case's "go" statements are the server's when they differ on purpose
+// (comments around a statement kept there).
+describe('splitting shared with the server', () => {
+  const dialects = [
+    ['postgres', pgCases],
+    ['mysql', mysqlCases],
+    ['oracle', oracleCases],
+  ] as const;
+  for (const [dialect, cases] of dialects) {
+    for (const c of cases as { name: string; script: string; statements: string[] }[]) {
+      it(`${dialect}: ${c.name}`, () => {
+        const st = splitStatements(c.script, dialect);
+        expect(st.map((s) => s.text)).toEqual(c.statements);
+        for (const s of st) expect(c.script.slice(s.from, s.to)).toBe(s.text);
+      });
+    }
+  }
 });
 
 describe('statementAt', () => {

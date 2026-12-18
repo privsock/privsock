@@ -1,0 +1,95 @@
+[
+  {
+    "name": "quotes and comments",
+    "script": "SELECT 'a;b', \"c;d\" -- x;\nFROM dual; SELECT 'it''s' /* ; */ FROM dual;\nSELECT 3 FROM dual",
+    "statements": [
+      "SELECT 'a;b', \"c;d\" -- x;\nFROM dual",
+      "SELECT 'it''s' /* ; */ FROM dual",
+      "SELECT 3 FROM dual"
+    ]
+  },
+  {
+    "name": "q-quotes",
+    "script": "SELECT q'[e;f]', Q'{g;h}', q'<i;'j>', q'!k;l!' FROM dual; SELECT 3 FROM dual",
+    "statements": [
+      "SELECT q'[e;f]', Q'{g;h}', q'<i;'j>', q'!k;l!' FROM dual",
+      "SELECT 3 FROM dual"
+    ]
+  },
+  {
+    "name": "national q-quotes",
+    "script": "SELECT nq'[it's;]', NQ'{a;b}', N'c;d' FROM dual; SELECT 2 FROM dual",
+    "statements": [
+      "SELECT nq'[it's;]', NQ'{a;b}', N'c;d' FROM dual",
+      "SELECT 2 FROM dual"
+    ]
+  },
+  {
+    "name": "identifier ending in q is not a q-quote",
+    "script": "SELECT seq'x;y' FROM dual",
+    "statements": [
+      "SELECT seq'x;y' FROM dual"
+    ]
+  },
+  {
+    "name": "PL/SQL blocks end with a / line and keep their ;",
+    "script": "BEGIN\n  NULL;\n  DBMS_OUTPUT.PUT_LINE('x;y');\nEND;\n/\nSELECT 1 FROM dual;\nCREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;\n /  \nDECLARE n NUMBER; BEGIN n := 1; END;",
+    "statements": [
+      "BEGIN\n  NULL;\n  DBMS_OUTPUT.PUT_LINE('x;y');\nEND;",
+      "SELECT 1 FROM dual",
+      "CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;",
+      "DECLARE n NUMBER; BEGIN n := 1; END;"
+    ]
+  },
+  {
+    "name": "a / line ends a SQL statement too; division is not one",
+    "script": "UPDATE t SET a = 1\n/\nSELECT 4 / 2 FROM dual;",
+    "statements": [
+      "UPDATE t SET a = 1",
+      "SELECT 4 / 2 FROM dual"
+    ]
+  },
+  {
+    "name": "WITH FUNCTION ends with a / line",
+    "script": "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f FROM dual\n/\nSELECT 2 FROM dual;",
+    "statements": [
+      "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f FROM dual",
+      "SELECT 2 FROM dual"
+    ]
+  },
+  {
+    "name": "WITH FUNCTION: a final ; is left out",
+    "script": "WITH PROCEDURE p IS BEGIN NULL; END;\nFUNCTION f RETURN NUMBER IS BEGIN p; RETURN 1; END;\nSELECT f FROM dual;\n/",
+    "statements": [
+      "WITH PROCEDURE p IS BEGIN NULL; END;\nFUNCTION f RETURN NUMBER IS BEGIN p; RETURN 1; END;\nSELECT f FROM dual"
+    ]
+  },
+  {
+    "name": "a plain WITH query ends with ;",
+    "script": "WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x; SELECT 2 FROM dual",
+    "statements": [
+      "WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x",
+      "SELECT 2 FROM dual"
+    ]
+  },
+  {
+    "name": "CREATE TABLE is not PL/SQL",
+    "script": "CREATE TABLE t (a NUMBER); INSERT INTO t VALUES (1);",
+    "statements": [
+      "CREATE TABLE t (a NUMBER)",
+      "INSERT INTO t VALUES (1)"
+    ]
+  },
+  {
+    "name": "leading comment (kept by the server side)",
+    "script": "-- note;\nUPDATE t SET a = 1;\n/* c */ BEGIN NULL; END;\n/",
+    "statements": [
+      "UPDATE t SET a = 1",
+      "BEGIN NULL; END;"
+    ],
+    "go": [
+      "-- note;\nUPDATE t SET a = 1",
+      "/* c */ BEGIN NULL; END;"
+    ]
+  }
+]

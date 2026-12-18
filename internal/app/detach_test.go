@@ -234,3 +234,58 @@ func TestSetConfirmCloseSession(t *testing.T) {
 		t.Fatalf("not turned back on: %v", err)
 	}
 }
+
+// Saving the settings tells every window (a detached terminal reloads its
+// font and theme).
+func TestSaveSettingsTellsWindows(t *testing.T) {
+	a := newTestApp(t)
+	ui := detachShell(a)
+	s := a.GetSettings()
+	s.TerminalFontSize = 17
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if !ui.has("settings:changed null") {
+		t.Fatalf("events %v", ui.events)
+	}
+}
+
+// The closing of a detached window only forgets that window: reported
+// again late (after the session was detached again), it leaves the new
+// window alone.
+func TestDetachedWindowClosedLate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	a := newTestApp(t)
+	ui := detachShell(a)
+	if err := a.ssh.Open("term-1", sshterm.Params{Cols: 80, Rows: 24, Command: &sshterm.Command{Path: "sh", Args: []string{"-c", "exec cat"}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.SSHClose("term-1") })
+	if err := a.SessionDetach("ssh", "term-1", "T", "ssh", 800, 600); err != nil {
+		t.Fatal(err)
+	}
+	ui.mu.Lock()
+	first := ui.viewers["term-1"]
+	ui.mu.Unlock()
+	first() // the first window closes
+	if err := a.SessionDetach("ssh", "term-1", "T", "ssh", 800, 600); err != nil {
+		t.Fatal(err)
+	}
+	first() // its closing reported again
+	if _, err := a.ViewerInfo("term-1"); err != nil {
+		t.Fatal("the second window was forgotten")
+	}
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	n := 0
+	for _, e := range ui.events {
+		if e == `session:attached ["term-1"]` {
+			n++
+		}
+	}
+	if ui.opened != 2 || n != 1 {
+		t.Fatalf("opened %d windows, %d attached events (%v)", ui.opened, n, ui.events)
+	}
+}

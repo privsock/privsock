@@ -252,3 +252,31 @@ func TestConnStringWallet(t *testing.T) {
 		t.Fatal("user or password sent with the certificate")
 	}
 }
+
+// TIMESTAMP WITH TIME ZONE values keep their offset, in the session format
+// the server reads them back with: editing one stores the same instant.
+func TestTimeZoneValues(t *testing.T) {
+	paris := time.FixedZone("", 3600)
+	ts := time.Date(2026, 3, 4, 5, 6, 7, 0, paris)
+	if got := *columnText(ts, true); got != "2026-03-04 05:06:07.0 +01:00" {
+		t.Errorf("with time zone: %q", got)
+	}
+	if got := *columnText(ts.Add(120*time.Millisecond).In(time.FixedZone("", -(9*3600+1800))), true); got != "2026-03-03 18:36:07.12 -09:30" {
+		t.Errorf("negative offset: %q", got)
+	}
+	if got := *columnText(ts, false); got != "2026-03-04 05:06:07" {
+		t.Errorf("without time zone: %q", got)
+	}
+	found := false
+	for _, q := range sessionSetup {
+		if strings.Contains(q, "NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM'") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("NLS_TIMESTAMP_TZ_FORMAT does not read the offset back")
+	}
+	if !timeZoneTypes["TIMESTAMPTZ_DTY"] || timeZoneTypes["TIMESTAMP"] || timeZoneTypes["TIMESTAMPLTZ_DTY"] {
+		t.Error("time zone types")
+	}
+}

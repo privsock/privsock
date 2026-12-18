@@ -679,3 +679,37 @@ func TestOldPSMModeIgnored(t *testing.T) {
 		t.Fatalf("settings %+v", got)
 	}
 }
+
+func TestRecentsPruned(t *testing.T) {
+	t.Parallel()
+	recents := map[string]time.Time{}
+	base := time.Now()
+	for i := range 5 {
+		recents[fmt.Sprint(i)] = base.Add(time.Duration(i) * time.Minute)
+	}
+	pruneRecents(recents, 3)
+	if len(recents) != 3 {
+		t.Fatalf("kept %d, want 3", len(recents))
+	}
+	for _, id := range []string{"2", "3", "4"} {
+		if _, ok := recents[id]; !ok {
+			t.Fatalf("most recent %q dropped: %v", id, recents)
+		}
+	}
+
+	s, _ := openTemp(t)
+	for i := range maxRecents + 5 {
+		if err := s.Touch(fmt.Sprint("c", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := s.LastUsed(fmt.Sprint("c", maxRecents+4)); !ok {
+		t.Fatal("the last connection opened is not a recent")
+	}
+	s.mu.Lock()
+	n := len(s.data.Recents)
+	s.mu.Unlock()
+	if n != maxRecents {
+		t.Fatalf("%d recents kept, want %d", n, maxRecents)
+	}
+}

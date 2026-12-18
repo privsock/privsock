@@ -77,4 +77,53 @@ describe('useAccessRequests', () => {
     await act(async () => screen.getByText('open').click());
     expect(await screen.findByText(/offline/)).toBeTruthy();
   });
+
+  it('reads again after a refresh asked while a read was in flight (cancel during a poll)', async () => {
+    const hook: { current?: ReturnType<typeof useAccessRequests> } = {};
+    function Expose() {
+      hook.current = useAccessRequests({ loggedIn: true, connections: [conn], selected: null, onPortalChange: () => {}, onOpenConnection: () => {}, onPSM: () => {} });
+      return null;
+    }
+    let answer!: (l: { requests: AccessRequest[]; errors: string[] }) => void;
+    mocks.accessRequests.mockReset().mockReturnValueOnce(new Promise((r) => (answer = r)));
+    render(
+      <ToastProvider>
+        <Expose />
+      </ToastProvider>,
+    );
+    act(() => void hook.current!.refresh());
+    expect(mocks.accessRequests).toHaveBeenCalledTimes(1);
+    // The request was canceled meanwhile: its refresh must not be lost.
+    mocks.accessRequests.mockResolvedValue({ requests: [request('canceled')], errors: [] });
+    act(() => void hook.current!.refresh());
+    expect(mocks.accessRequests).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ requests: [request('pending')], errors: [] }));
+    expect(mocks.accessRequests).toHaveBeenCalledTimes(2);
+  });
+
+  it('settles a pending justification when signing out', async () => {
+    const hook: { current?: ReturnType<typeof useAccessRequests> } = {};
+    function Expose({ loggedIn }: { loggedIn: boolean }) {
+      hook.current = useAccessRequests({ loggedIn, connections: [conn], selected: null, onPortalChange: () => {}, onOpenConnection: () => {}, onPSM: () => {} });
+      return hook.current.elements;
+    }
+    const { rerender } = render(
+      <ToastProvider>
+        <AskProvider>
+          <Expose loggedIn />
+        </AskProvider>
+      </ToastProvider>,
+    );
+    let result: unknown = 'pending';
+    act(() => void hook.current!.askJustification({ ...conn, ticketingSystems: ['snow'] } as Connection).then((v) => (result = v)));
+    rerender(
+      <ToastProvider>
+        <AskProvider>
+          <Expose loggedIn={false} />
+        </AskProvider>
+      </ToastProvider>,
+    );
+    await act(async () => {});
+    expect(result).toBeNull();
+  });
 });

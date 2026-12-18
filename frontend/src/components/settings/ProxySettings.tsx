@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { api, errorMessage, ProxyCheck, ProxyMode, Settings } from '../../api';
 import { t } from '../../i18n';
@@ -52,19 +52,28 @@ export default function ProxySettings({ s, set }: SettingsTabProps) {
     };
   }, []);
 
-  // A result describes the values it was run with.
-  useEffect(() => setResult(null), [mode, s.proxyUrl, s.proxyBypass]);
+  // A result describes the values it was run with: a test still running
+  // when they change is ignored (generation of the request).
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current += 1;
+    setResult(null);
+    setTesting(false);
+  }, [mode, s.proxyUrl, s.proxyBypass]);
 
   const test = async () => {
+    const g = ++gen.current;
     setTesting(true);
     setResult(null);
+    let r: ProxyCheck | { error: string };
     try {
-      setResult(await api.checkProxy(mode, s.proxyUrl || '', s.proxyBypass || '', target));
+      r = await api.checkProxy(mode, s.proxyUrl || '', s.proxyBypass || '', target);
     } catch (e) {
-      setResult({ error: errorMessage(e) });
-    } finally {
-      setTesting(false);
+      r = { error: errorMessage(e) };
     }
+    if (g !== gen.current) return;
+    setResult(r);
+    setTesting(false);
   };
 
   const modes: [ProxyMode, string][] = [

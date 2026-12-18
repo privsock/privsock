@@ -105,6 +105,19 @@ describe('PsmTab', () => {
     expect(screen.queryByRole('button', { name: new RegExp(t('psm.open_in_browser')) })).toBeNull();
   });
 
+  it('offers the browser again after Reload (a new one-time request)', async () => {
+    const user = userEvent.setup();
+    const p = props({ window: false, status: 'closed' });
+    const { rerender } = render(<PsmTab {...p} />);
+    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    expect(screen.getByText(t('psm.opened_in_browser'))).toBeTruthy();
+    // Reload: the same tab connects again, and gets a new request for the same gateway.
+    rerender(<PsmTab {...p} status="connecting" url={undefined} window={undefined} />);
+    rerender(<PsmTab {...p} />);
+    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    expect(mocks.psmOpenInBrowser).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the error of the browser fallback with Reload', async () => {
     const user = userEvent.setup();
     mocks.psmOpenInBrowser.mockRejectedValue(new Error('expired'));

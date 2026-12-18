@@ -20,8 +20,11 @@ import (
 const (
 	assetsRoute    = "/api/assets"
 	assetsPageSize = 50
-	assetsMaxPages = 10000 // 500,000 assets: a guard against a portal looping
 )
+
+// assetsMaxPages (500,000 assets) is a guard against a portal looping with
+// ever new tokens (a variable for the tests).
+var assetsMaxPages = 10000
 
 // assetPage is one page of the portal's asset list.
 type assetPage struct {
@@ -69,6 +72,11 @@ func fetchAssetPage(g getter, token string) (assetPage, error) {
 // listAllAssets reads every page of the portal's asset list (the pages are
 // chained by their token: one after the other). onPage, when set, gets the
 // assets read so far after each page (not to be kept nor changed).
+//
+// The list is complete or it is an error: a failed page, a token given twice
+// (the portal loops: reading on would repeat pages, stopping would truncate)
+// or more than assetsMaxPages pages. The pages read before an error are not
+// returned: the caller keeps the list it had (or the one onPage gave it).
 func listAllAssets(g getter, onPage func(all []*assetsmodels.IdsecAccessAssetsAsset)) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
 	var all []*assetsmodels.IdsecAccessAssetsAsset
 	seen := map[string]bool{}
@@ -82,11 +90,14 @@ func listAllAssets(g getter, onPage func(all []*assetsmodels.IdsecAccessAssetsAs
 		if onPage != nil {
 			onPage(all)
 		}
-		if page.next == "" || seen[page.next] {
-			break
+		if page.next == "" {
+			return all, nil
+		}
+		if seen[page.next] {
+			return nil, i18n.Error("pam.assets_token_repeated")
 		}
 		seen[page.next] = true
 		token = page.next
 	}
-	return all, nil
+	return nil, i18n.Errorf("pam.assets_too_many_pages", assetsMaxPages)
 }

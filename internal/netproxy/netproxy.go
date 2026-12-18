@@ -20,7 +20,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -176,7 +175,7 @@ func RouteFor(host string, port int) Route {
 // RouteWith is the route of a connection to host:port with a configuration
 // (Normalize'd or not: an invalid manual URL means direct).
 func RouteWith(c Config, host string, port int) Route {
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	host = routeHost(host)
 	if isLoopback(host) {
 		return Route{Source: SourceLocal}
 	}
@@ -194,6 +193,12 @@ func RouteWith(c Config, host string, port int) Route {
 		return Route{Proxy: u, Source: SourceManual}
 	}
 	return systemRoute(host, port)
+}
+
+// routeHost is host as routed: without the brackets of an IPv6 address nor
+// a trailing dot.
+func routeHost(host string) string {
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
 }
 
 // isLoopback: the computer itself, always reached directly.
@@ -317,6 +322,14 @@ var (
 	errNoAnswer = errors.New("no answer")
 )
 
+// tlsError is a failed TLS handshake with the proxy: errors.Is(err, errTLS),
+// and errors.Unwrap gives its cause (the message shows it).
+type tlsError struct{ err error }
+
+func (e *tlsError) Error() string        { return "tls: " + e.err.Error() }
+func (e *tlsError) Unwrap() error        { return e.err }
+func (e *tlsError) Is(target error) bool { return target == errTLS }
+
 // Through opens a tunnel to target (host:port) through the proxy u
 // (http:// or https://) with CONNECT.
 func Through(ctx context.Context, u *url.URL, target string) (net.Conn, error) {
@@ -338,7 +351,7 @@ func Through(ctx context.Context, u *url.URL, target string) (net.Conn, error) {
 		tc := tls.Client(raw, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}, RootCAs: proxyRoots})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			raw.Close()
-			return fail("", fmt.Errorf("%w: %w", errTLS, err))
+			return fail("", &tlsError{err})
 		}
 		conn = tc
 	}

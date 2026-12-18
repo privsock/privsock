@@ -29,6 +29,7 @@ import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import SessionBar from '../components/SessionBar';
 import { useAsk } from '../components/Ask';
 import { useToast } from '../components/Toasts';
+import { runAction } from '../components/runAction';
 import { useDragResize } from '../components/useDragResize';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { locale, t } from '../i18n';
@@ -107,6 +108,17 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     load('local', '');
   }, [load]);
 
+  // Tab closed: a session whose opening answers afterwards is closed then
+  // (the backend registers it only when SFTPOpen returns).
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      api.sftpClose(tabId).catch(() => {});
+    };
+  }, [tabId]);
+
   // Connection.
   useEffect(() => {
     let cancelled = false;
@@ -116,6 +128,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
     api
       .sftpOpen(tabId, connectionId)
       .then((info) => {
+        if (gone.current) return void api.sftpClose(tabId).catch(() => {});
         if (cancelled) return;
         setStatus('connected');
         onStatus(tabId, 'connected');
@@ -133,8 +146,6 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       cancelled = true;
     };
   }, [tabId, connectionId, attempt]);
-
-  useEffect(() => () => void api.sftpClose(tabId), [tabId]);
 
   // Transfer progress; the destination pane is refreshed when a copy ends.
   useEffect(
@@ -266,12 +277,19 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
       setPane(side, (p) => ({ ...p, selected: new Set([entry.path]), anchor: entry.path }));
     }
     const paths = selectedPaths(side, entry);
-    const toLabel = side === 'local' ? t('sftp.upload_to_server') : t('sftp.download_here');
+    const toLabel =
+      paths.length > 1
+        ? side === 'local'
+          ? t('sftp.upload_to_server_n', { count: paths.length })
+          : t('sftp.download_here_n', { count: paths.length })
+        : side === 'local'
+          ? t('sftp.upload_to_server')
+          : t('sftp.download_here');
     const items: MenuItem[] = [];
     if (entry) {
       if (entry.dir) items.push({ label: t('common.open'), icon: <FolderOpen size={14} />, onClick: () => load(side, entry.path), shortcut: shortcutLabel('Enter') });
       items.push({
-        label: paths.length > 1 ? `${toLabel} (${paths.length})` : toLabel,
+        label: toLabel,
         icon: side === 'local' ? <ArrowRight size={14} /> : <ArrowLeft size={14} />,
         disabled: status !== 'connected',
         onClick: () => transfer(side, paths),
@@ -368,7 +386,7 @@ export default function SftpTab({ tabId, connectionId, title, active, onStatus }
         </div>
       </div>
 
-      <TransferQueue transfers={transfers} onCancel={(id) => api.filesCancel(id)} onClear={() => setTransfers((l) => l.filter((x) => x.state === 'running' || x.state === 'queued'))} />
+      <TransferQueue transfers={transfers} onCancel={(id) => void runAction(toast, t('sftp.cancel_transfer_failed'), () => api.filesCancel(id))} onClear={() => setTransfers((l) => l.filter((x) => x.state === 'running' || x.state === 'queued'))} />
 
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </div>
@@ -420,8 +438,9 @@ function FilePane(p: PaneProps) {
 
   const click = (e: ReactMouseEvent, entry: FileEntry) => {
     p.onSelect((s) => {
-      if (e.shiftKey && s.anchor) {
-        const a = entries.findIndex((x) => x.path === s.anchor);
+      // The anchor may be gone (deleted, renamed): a plain click then.
+      const a = e.shiftKey && s.anchor ? entries.findIndex((x) => x.path === s.anchor) : -1;
+      if (a >= 0) {
         const b = entries.findIndex((x) => x.path === entry.path);
         const [lo, hi] = a < b ? [a, b] : [b, a];
         return { ...s, selected: new Set(entries.slice(lo, hi + 1).map((x) => x.path)) };
@@ -525,7 +544,7 @@ function FilePane(p: PaneProps) {
           <button className="icon-btn small" title={t('sftp.start_folder')} aria-label={t('sftp.start_folder')} disabled={!home || !p.enabled} onClick={() => p.onLoad(home)}>
             <Home size={14} />
           </button>
-          <button className="icon-btn small" title={t('common.refresh_f5')} aria-label={t('common.refresh_f5')} disabled={!p.enabled} onClick={p.onRefresh}>
+          <button className="icon-btn small" title={`${t('common.refresh')} (${shortcutLabel('F5')})`} aria-label={t('common.refresh')} aria-keyshortcuts="F5" disabled={!p.enabled} onClick={p.onRefresh}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
           </button>
           <button className="icon-btn small" title={t('sftp.new_folder')} aria-label={t('sftp.new_folder')} disabled={!listing || !p.enabled} onClick={p.onMkdir}>

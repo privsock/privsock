@@ -45,6 +45,14 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	isolateHome(tmp)
+	// A private temporary folder too: sshterm.NewManager deletes leftover
+	// MFA caching key files of the temporary folder, which must not be the
+	// developer's.
+	if dir := filepath.Join(tmp, "tmp"); os.Mkdir(dir, 0o700) == nil {
+		os.Setenv("TMPDIR", dir)
+		os.Setenv("TMP", dir)
+		os.Setenv("TEMP", dir)
+	}
 	code := m.Run()
 	stopPG()
 	os.RemoveAll(tmp)

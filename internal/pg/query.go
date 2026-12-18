@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
 )
@@ -311,9 +312,11 @@ func runSQL(ctx context.Context, pc *pgconn.PgConn, sql string, maxRows int) ([]
 		return sets, nil, nil
 	}
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if errors.As(err, &pgErr) && !pc.IsClosed() {
 		return sets, queryError(pgErr), nil
 	}
+	// A FATAL error (backend terminated, server shutting down…) closes the
+	// connection: it is gone, not a statement error.
 	if !pc.IsClosed() {
 		// Context done before the statement was sent: the connection is fine.
 		return sets, &QueryError{Message: err.Error()}, nil
@@ -576,7 +579,8 @@ var (
 )
 
 // databaseTargets lists the databases named by the DROP / ALTER DATABASE
-// statements of a script (unquoted names folded to lower case).
+// statements of a script (unquoted names folded to lower case); sql is the
+// script with its comments and strings blanked out (codeOnly).
 func databaseTargets(sql string) []string {
 	var out []string
 	for _, m := range reDatabaseTarget.FindAllStringSubmatch(sql, -1) {
@@ -609,8 +613,10 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 		return QueryResult{}, err
 	}
 	var closedNotices []string
-	if reDatabaseDDL.MatchString(sql) {
-		closedNotices = t.closeDatabases(db, databaseTargets(sql))
+	// On the statements' own words: a comment or a string that mentions DROP
+	// DATABASE (COMMENT ON DATABASE d IS 'drop database d') does not count.
+	if code := codeOnly(sql); reDatabaseDDL.MatchString(code) {
+		closedNotices = t.closeDatabases(db, databaseTargets(code))
 	}
 	pool, err := t.pool(db)
 	if err != nil {
@@ -629,16 +635,11 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	pc := conn.Conn().PgConn()
 	sink := t.collectNotices(pc)
 	defer t.stopNotices(pc)
-	// Session setting of a pooled connection: reset before it goes back.
-	if _, qerr, err := runSQL(ctx, pc, "SET lock_timeout = '"+strconv.Itoa(int(execLockTimeout/time.Millisecond))+"ms'", 0); err == nil && qerr == nil {
-		defer func() {
-			if !pc.IsClosed() {
-				rctx, rcancel := context.WithTimeout(context.Background(), closeTimeout)
-				_, _, _ = runSQL(rctx, pc, "RESET lock_timeout", 0)
-				rcancel()
-			}
-		}()
-	}
+	// The session state the script leaves (lock_timeout below, SET ROLE,
+	// search_path, temporary tables, an open transaction…) does not go back
+	// to the pool with the connection.
+	defer resetPooled(conn)
+	_, _, _ = runSQL(ctx, pc, "SET lock_timeout = '"+strconv.Itoa(int(execLockTimeout/time.Millisecond))+"ms'", 0)
 	for _, st := range splitStatements(sql) {
 		sets, qerr, err := runSQL(ctx, pc, st.SQL, defaultPageSize)
 		if err != nil {
@@ -653,17 +654,30 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 			break
 		}
 	}
-	if pc.TxStatus() != 'I' {
-		// A script that left a transaction open does not leak it to the pool
-		// (own context: the script's may be over).
-		rctx, rcancel := context.WithTimeout(context.Background(), closeTimeout)
-		_, _, _ = runSQL(rctx, pc, "ROLLBACK", 0)
-		rcancel()
-	}
 	t.nameTypes(db, res.Sets)
 	res.Notices = append(closedNotices, sink.take()...)
 	res.TxStatus = "idle"
 	return res, nil
+}
+
+// resetPooled resets the session of a pooled connection before it goes back
+// to the pool (own context: the caller's may be over): an open transaction
+// rolled back, then DISCARD ALL (settings, role, temporary tables, prepared
+// statements…). A connection that cannot be reset is closed: the pool drops
+// it instead of handing its session state to the next user.
+func resetPooled(conn *pgxpool.Conn) {
+	pc := conn.Conn().PgConn()
+	if pc.IsClosed() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	if pc.TxStatus() != 'I' {
+		_, _, _ = runSQL(ctx, pc, "ROLLBACK", 0)
+	}
+	if _, qerr, err := runSQL(ctx, pc, "DISCARD ALL", 0); err != nil || qerr != nil {
+		_ = conn.Conn().Close(ctx)
+	}
 }
 
 // noticeSink collects the notices of a pooled connection during a call.

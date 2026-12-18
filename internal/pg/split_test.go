@@ -30,6 +30,9 @@ func TestSplitStatements(t *testing.T) {
 		{"transaction begin is a statement", "BEGIN; SELECT 15; COMMIT", []string{"BEGIN", "SELECT 15", "COMMIT"}},
 		{"unterminated quote", "SELECT 'abc; SELECT 16", []string{"SELECT 'abc; SELECT 16"}},
 		{"unicode", "SELECT 'é;è'; SELECT 'ü'", []string{"SELECT 'é;è'", "SELECT 'ü'"}},
+		{"rule actions in parentheses", "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2)); SELECT 1",
+			[]string{"CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2))", "SELECT 1"}},
+		{"unbalanced closing parenthesis", "SELECT 1);SELECT 2", []string{"SELECT 1)", "SELECT 2"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

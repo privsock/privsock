@@ -10,6 +10,12 @@ export function setPlatform(os: string) {
 
 export const isMacPlatform = () => mac;
 
+/**
+ * The platform's command modifier, alone: ⌘ on macOS (Ctrl+F, Ctrl+N… stay
+ * the keys of the focused element there), Ctrl elsewhere.
+ */
+export const isModKey = (e: { metaKey: boolean; ctrlKey: boolean }) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
 const MAC: Record<string, string> = { Mod: '⌘', Shift: '⇧', Alt: '⌥', Ctrl: '⌃', Enter: '↵', Backspace: '⌫', Delete: '⌦', Escape: 'Esc' };
 const OTHER: Record<string, string> = { Mod: 'Ctrl', Delete: 'Del', Escape: 'Esc' };
 
@@ -20,6 +26,18 @@ const OTHER: Record<string, string> = { Mod: 'Ctrl', Delete: 'Del', Escape: 'Esc
 export function shortcutLabel(keys: string): string {
   const parts = keys.split('+').map((k) => (mac ? MAC[k] : OTHER[k]) ?? k);
   return mac ? parts.join('') : parts.join('+');
+}
+
+/**
+ * aria-keyshortcuts value of a shortcut written as for shortcutLabel:
+ * "Mod+F" → "Meta+F" (macOS), "Control+F".
+ */
+export function ariaShortcut(keys: string): string {
+  const names: Record<string, string> = { Mod: mac ? 'Meta' : 'Control', Ctrl: 'Control' };
+  return keys
+    .split('+')
+    .map((k) => names[k] ?? k)
+    .join('+');
 }
 
 /** Modifier prefix in texts ("⌘" or "Ctrl+"), followed by a key. */

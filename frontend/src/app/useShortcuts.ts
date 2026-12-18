@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { hasOpenLayer } from '../components/layers';
-import { isMacPlatform } from '../shortcuts';
-import type { Direction } from './tiles/layout';
+import { isMacPlatform, isModKey } from '../shortcuts';
+import { HOME, type Direction } from './tiles/layout';
 
 export interface ShortcutActions {
   /** A dialog or a menu of the window is open: the shortcuts stay quiet. */
@@ -33,11 +33,11 @@ export function useShortcuts(actions: ShortcutActions) {
       const a = ref.current;
       // Not behind a dialog or a menu (Ask dialogs and the tabs' own included).
       if (a.blocked || hasOpenLayer()) return;
-      const mod = e.metaKey || e.ctrlKey;
+      // Already handled by a pane, the explorer, an editor (its own search) or a remote session.
+      if (e.defaultPrevented) return;
+      const mod = isModKey(e);
       const inTerminal = (e.target as HTMLElement)?.closest?.('.terminal-host');
       if (e.key === 'F5') {
-        // Already handled by a pane, the explorer or a remote session.
-        if (e.defaultPrevented) return;
         e.preventDefault();
         a.refresh();
       } else if (mod && e.key.toLowerCase() === 'f' && !inTerminal) {
@@ -46,7 +46,7 @@ export function useShortcuts(actions: ShortcutActions) {
       } else if (mod && e.key.toLowerCase() === 'n' && !inTerminal) {
         e.preventDefault();
         a.newEntry();
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'w' && a.activeTab !== 'dashboard') {
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'w' && a.activeTab !== HOME) {
         e.preventDefault();
         a.closeTab(a.activeTab);
       }
@@ -58,8 +58,7 @@ export function useShortcuts(actions: ShortcutActions) {
       const a = ref.current;
       if (a.blocked || hasOpenLayer()) return;
       const mac = isMacPlatform();
-      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod) return;
+      if (!isModKey(e)) return;
       const dir = ARROWS[e.key];
       let done = false;
       if (dir && e.altKey && !e.shiftKey) done = !!a.focusTile?.(dir);

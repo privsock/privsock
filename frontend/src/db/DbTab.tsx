@@ -23,7 +23,7 @@ import AccountEditor from './AccountEditor';
 import { DdlView, PropertiesView } from './explorer-views';
 import { formatSize } from './explorer-model';
 import { cliName, Dialect, DialectContext, dialectOf, serverLabel } from './dialect';
-import { ConsoleState, DbTabSnapshot, handedOff, InnerTab, parseSnapshot, withoutTransactions } from './tab-state';
+import { ConsoleState, dataTabHint, DbTabSnapshot, handedOff, InnerTab, parseSnapshot, withoutTransactions } from './tab-state';
 import './explorer.css';
 
 export interface DbTabProps {
@@ -67,7 +67,8 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const toast = useToast();
   const initial = inWindow?.snapshot ?? null;
   // From a detached window, the command-line client opens in the main window.
-  const onOpenPsql = (db: string) => (inWindow ? void api.dbOpenCLI(tabId, db).catch(() => {}) : openCli(db));
+  const onOpenPsql = (db: string) =>
+    inWindow ? void api.dbOpenCLI(tabId, db).catch((e) => toast('error', t('db.open_cli_on', { cli: cliName(dialect), db }), errorMessage(e))) : openCli(db);
   const [status, setStatus] = useState<Status>('connecting');
   const progress = useTabProgress(tabId);
   const [error, setError] = useState('');
@@ -286,6 +287,10 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const handOff = (snap: DbTabSnapshot) => {
     for (const x of snap.tabs) if (x.kind === 'console') handedOff.add(x.consoleId);
   };
+  /** The hand-off failed: the consoles stay in this window. */
+  const takeBack = (snap: DbTabSnapshot) => {
+    for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
+  };
 
   /** Disconnecting loses pending work: asked first. */
   const confirmDisconnect = async () => {
@@ -330,10 +335,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
       // The main window disconnects once the tab is back there.
       if (!(await confirmDisconnect())) return;
       const snap = { ...takeSnapshot(true), disconnect: true };
-      leaving.current = true;
-      handOff(snap);
-      await api.dbTabStateSet(tabId, JSON.stringify(snap)).catch(() => {});
-      api.sessionAttach(tabId);
+      if (await handBack(snap, t('rdp.disconnect'))) api.sessionAttach(tabId);
       return;
     }
     if (detached) {
@@ -363,8 +365,8 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
     }
     handOff(snap);
     if (!(await onDetach())) {
-      for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
-      api.dbTabStateSet(tabId, '').catch(() => {});
+      takeBack(snap);
+      api.dbTabStateSet(tabId, '').catch((e) => toast('error', t('common.detach'), errorMessage(e)));
       return;
     }
     wasDetached.current = true;
@@ -375,22 +377,33 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
 
   const detachRef = useRef(detach);
   detachRef.current = detach;
+  // Registered once, through the latest callback of the parent.
+  const registerRef = useRef(registerDetach);
+  registerRef.current = registerDetach;
   useEffect(() => {
-    if (!registerDetach) return;
-    registerDetach(() => void detachRef.current());
-    return () => {
-      registerDetach(null);
-    };
+    registerRef.current?.(() => void detachRef.current());
+    return () => registerRef.current?.(null);
   }, []);
+
+  /** Detached window: saves the snapshot the main window restores; false (toast) when it failed. */
+  const handBack = async (snap: DbTabSnapshot, action: string) => {
+    leaving.current = true;
+    handOff(snap);
+    try {
+      await api.dbTabStateSet(tabId, JSON.stringify(snap));
+      return true;
+    } catch (e) {
+      leaving.current = false;
+      takeBack(snap);
+      toast('error', action, errorMessage(e));
+      return false;
+    }
+  };
 
   /** Detached window: gives the tab back to the main window. */
   const reattach = async () => {
     if (!canMove()) return;
-    const snap = takeSnapshot();
-    leaving.current = true;
-    handOff(snap);
-    await api.dbTabStateSet(tabId, JSON.stringify(snap)).catch(() => {});
-    api.sessionAttach(tabId);
+    if (await handBack(takeSnapshot(), t('rdp.reattach'))) api.sessionAttach(tabId);
   };
 
   // Main window: the tab comes back (window closed, by the user or the
@@ -404,12 +417,16 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
     }
     if (!wasDetached.current || inWindow) return;
     wasDetached.current = false;
+    // Detached again (or closed) meanwhile: the snapshot stays for the next return.
+    let cancelled = false;
     (async () => {
       const saved = parseSnapshot(await api.dbTabStateGet(tabId).catch(() => '')) ?? stash.current;
+      if (cancelled) return;
       stash.current = null;
-      api.dbTabStateSet(tabId, '').catch(() => {});
+      api.dbTabStateSet(tabId, '').catch((e) => toast('error', t('rdp.reattach'), errorMessage(e)));
       if (saved?.disconnect) await dbapi.close(tabId);
       const info = saved?.disconnect ? null : await dbapi.info(tabId).catch(() => null);
+      if (cancelled) return;
       if (saved) restore(saved, !info);
       else setGen((g) => g + 1);
       if (info) {
@@ -420,6 +437,9 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         markClosed(t('db.database_connection_closed'));
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [detached]);
 
   // Detached window: the snapshot stays saved, so that the tab comes back
@@ -427,12 +447,21 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   useEffect(() => {
     if (!inWindow) return;
     let last = '';
+    let warned = false;
     const save = () => {
       if (leaving.current) return;
       const json = JSON.stringify(snapshotRef.current());
       if (json === last) return;
       last = json;
-      api.dbTabStateSet(tabId, json).catch(() => {});
+      api
+        .dbTabStateSet(tabId, json)
+        .then(() => (warned = false))
+        .catch((e) => {
+          last = ''; // tried again at the next tick
+          // Once per failure streak, not every second.
+          if (!warned && !leaving.current) toast('warning', t('db.tab_state_save_failed'), errorMessage(e));
+          warned = true;
+        });
     };
     const id = setInterval(save, 1000);
     window.addEventListener('pagehide', save);
@@ -453,7 +482,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
       case 'console':
         return { label: t('db.console_2', { n: x.n, db: x.db }) };
       case 'data':
-        return { label: x.table, hint: x.schema === 'public' ? x.db : `${x.db}.${x.schema}` };
+        return { label: x.table, hint: dataTabHint(dialect, x.db, x.schema) };
       case 'ddl':
         return { label: x.target.kind === 'database' || x.target.kind === 'role' || x.target.kind === 'schema' ? x.target.name : x.target.name.replace(/\(.*$/, '()'), hint: t('db.ddl') };
       case 'props':
@@ -669,11 +698,11 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
                   <SquareTerminal size={14} /> {t('db.new_console_in', { db: currentDb })}
                 </button>
                 <ul className="db-shortcuts muted">
-                  <li><kbd>↵</kbd> {t('db.open_selected_item')}</li>
-                  <li><kbd>F4</kbd> {t('db.data_or_ddl')}</li>
+                  <li><kbd>{shortcutLabel('Enter')}</kbd> {t('db.open_selected_item')}</li>
+                  <li><kbd>{shortcutLabel('F4')}</kbd> {t('db.data_or_ddl')}</li>
                   <li><kbd>{shortcutLabel('Mod+Enter')}</kbd> {t('db.new_console_2')}</li>
-                  <li><kbd>F5</kbd> {t('db.refresh_node')}</li>
-                  <li><kbd>F2</kbd> {t('db.rename')}</li>
+                  <li><kbd>{shortcutLabel('F5')}</kbd> {t('db.refresh_node')}</li>
+                  <li><kbd>{shortcutLabel('F2')}</kbd> {t('db.rename')}</li>
                 </ul>
               </div>
             )}

@@ -2,10 +2,13 @@ package sshterm
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,16 +62,17 @@ func gatewayAuth(signer ssh.Signer) []ssh.AuthMethod {
 }
 
 // hostKeyCallback implements trust-on-first-use against a private known_hosts
-// file: unknown hosts are recorded, changed keys are rejected.
-func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
+// file: unknown hosts are recorded, changed keys are rejected. algos are the
+// host key algorithms of the keys pinned for addr (nil: none pinned).
+func (m *Manager) hostKeyCallback(addr string) (cb ssh.HostKeyCallback, algos []string, err error) {
 	if _, err := os.Stat(m.knownHosts); errors.Is(err, os.ErrNotExist) {
 		if err := os.WriteFile(m.knownHosts, nil, 0o600); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	check, err := knownhosts.New(m.knownHosts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		err := check(hostname, remote, key)
@@ -86,7 +90,51 @@ func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
 			return i18n.Errorf("ssh.host_key_has_changed", hostname, m.knownHosts)
 		}
 		return err
-	}, nil
+	}, pinnedAlgorithms(check, addr), nil
+}
+
+// pinnedAlgorithms lists the host key algorithms of the keys pinned for addr
+// (nil when none is). OpenSSH pins ed25519 when the server has it, while
+// x/crypto prefers ECDSA, then RSA: asking the server for the pinned types
+// keeps a key pinned with one engine valid with the other.
+func pinnedAlgorithms(check ssh.HostKeyCallback, addr string) []string {
+	// A key never pinned: the answer lists the keys pinned for addr.
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil
+	}
+	probe, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		return nil
+	}
+	var keyErr *knownhosts.KeyError
+	if !errors.As(check(addr, &net.TCPAddr{IP: net.IPv4zero}, probe), &keyErr) {
+		return nil
+	}
+	var algos []string
+	for _, k := range keyErr.Want {
+		formats := []string{k.Key.Type()}
+		if formats[0] == ssh.KeyAlgoRSA {
+			formats = []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+		}
+		for _, a := range formats {
+			if !slices.Contains(algos, a) {
+				algos = append(algos, a)
+			}
+		}
+	}
+	return algos
+}
+
+// refusedAuth tells whether a failed handshake is the gateway refusing the
+// key (or the user of the connection string). x/crypto says "unable to
+// authenticate … no supported methods remain", or, when the
+// keyboard-interactive round gets a failure at once, "unexpected message
+// type 51" (51 = SSH_MSG_USERAUTH_FAILURE).
+func refusedAuth(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "unable to authenticate") || strings.Contains(s, "no supported methods remain") ||
+		strings.Contains(s, "unexpected message type 51 ")
 }
 
 // dialNative connects to the gateway with the native engine (terminal and
@@ -96,20 +144,21 @@ func (m *Manager) dialNative(p Params) (*ssh.Client, error) {
 	if err != nil {
 		return nil, i18n.Errorf("ssh.invalid_mfa_caching_ssh", err)
 	}
-	hostKeys, err := m.hostKeyCallback()
+	addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+	hostKeys, algos, err := m.hostKeyCallback(addr)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &ssh.ClientConfig{
-		User:            p.User,
-		Auth:            gatewayAuth(signer),
-		HostKeyCallback: hostKeys,
-		Timeout:         20 * time.Second,
+		User:              p.User,
+		Auth:              gatewayAuth(signer),
+		HostKeyCallback:   hostKeys,
+		HostKeyAlgorithms: algos,
+		Timeout:           20 * time.Second,
 	}
-	addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
 	client, err := dialSSH(addr, cfg)
 	if err != nil {
-		if strings.Contains(err.Error(), "unable to authenticate") {
+		if refusedAuth(err) {
 			return nil, i18n.Errorf("ssh.connection_to_refused_key", addr, signer.PublicKey().Type(), err)
 		}
 		return nil, i18n.Errorf("ssh.unable_to_connect_to", addr, err)

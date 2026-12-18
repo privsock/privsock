@@ -55,6 +55,29 @@ func atoi64(s string) int64 {
 	return n
 }
 
+// metaQueries runs dictionary queries one after the other and keeps the
+// first error: the following ones are skipped. A failing query must not
+// leave a silently incomplete description (an index or a foreign key
+// missing from the explorer reads as "there is none").
+type metaQueries struct {
+	ctx context.Context
+	q   querier
+	err error
+}
+
+func (r *metaQueries) rows(query string, args []any, fn func(cols []string, null []bool)) {
+	if r.err == nil {
+		r.err = queryRows(r.ctx, r.q, query, args, fn)
+	}
+}
+
+// missingView tells an ORA-00942 (table or view does not exist): a
+// dictionary view of a later release.
+func missingView(err error) bool {
+	var oe *network.OracleError
+	return errors.As(err, &oe) && oe.ErrCode == 942
+}
+
 // metaError reports an error of a dictionary query: a refusal of the proxy
 // (opening a connection) as such, a timeout, an error of the server, a lost
 // connection, or a request the driver refused.
@@ -94,6 +117,7 @@ func (m *Manager) Databases(tabID string) ([]Database, error) {
 	ctx, cancel := metaCtx()
 	defer cancel()
 	d := Database{Name: t.params.Database, SizeBytes: -1, AllowConn: true}
+	// Informative only: the database is listed without them.
 	_ = pool.QueryRowContext(ctx, `SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_CHARACTERSET'`).Scan(&d.Encoding)
 	_ = pool.QueryRowContext(ctx, `SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_SORT'`).Scan(&d.Collation)
 	return []Database{d}, nil
@@ -144,12 +168,13 @@ func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
 	ctx, cancel := metaCtx()
 	defer cancel()
 	out := SchemaObjects{Relations: []Relation{}, Routines: []Routine{}, Types: []string{}}
+	run := &metaQueries{ctx: ctx, q: pool}
 	comments := map[string]string{}
-	_ = queryRows(ctx, pool, `SELECT table_name, comments FROM all_tab_comments WHERE owner = :1 AND comments IS NOT NULL`, []any{schema},
+	run.rows(`SELECT table_name, comments FROM all_tab_comments WHERE owner = :1 AND comments IS NOT NULL`, []any{schema},
 		func(c []string, _ []bool) { comments[c[0]] = c[1] })
 	mviews := map[string]bool{}
-	_ = queryRows(ctx, pool, `SELECT mview_name FROM all_mviews WHERE owner = :1`, []any{schema}, func(c []string, _ []bool) { mviews[c[0]] = true })
-	err = queryRows(ctx, pool, `SELECT table_name, num_rows FROM all_tables WHERE owner = :1 AND nested = 'NO' AND secondary = 'N' ORDER BY table_name`,
+	run.rows(`SELECT mview_name FROM all_mviews WHERE owner = :1`, []any{schema}, func(c []string, _ []bool) { mviews[c[0]] = true })
+	run.rows(`SELECT table_name, num_rows FROM all_tables WHERE owner = :1 AND nested = 'NO' AND secondary = 'N' ORDER BY table_name`,
 		[]any{schema}, func(c []string, null []bool) {
 			if mviews[c[0]] {
 				return // the container table of a materialized view
@@ -160,23 +185,20 @@ func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
 			}
 			out.Relations = append(out.Relations, r)
 		})
-	if err != nil {
-		return SchemaObjects{}, metaError(err)
-	}
-	_ = queryRows(ctx, pool, `SELECT view_name FROM all_views WHERE owner = :1 ORDER BY view_name`, []any{schema}, func(c []string, _ []bool) {
+	run.rows(`SELECT view_name FROM all_views WHERE owner = :1 ORDER BY view_name`, []any{schema}, func(c []string, _ []bool) {
 		out.Relations = append(out.Relations, Relation{Name: c[0], Kind: "view", Comment: comments[c[0]], RowEstimate: -1, SizeBytes: -1})
 	})
 	for name := range mviews {
 		out.Relations = append(out.Relations, Relation{Name: name, Kind: "matview", Comment: comments[name], RowEstimate: -1, SizeBytes: -1})
 	}
-	_ = queryRows(ctx, pool, `SELECT sequence_name FROM all_sequences WHERE sequence_owner = :1 ORDER BY sequence_name`, []any{schema}, func(c []string, _ []bool) {
+	run.rows(`SELECT sequence_name FROM all_sequences WHERE sequence_owner = :1 ORDER BY sequence_name`, []any{schema}, func(c []string, _ []bool) {
 		out.Relations = append(out.Relations, Relation{Name: c[0], Kind: "sequence", RowEstimate: -1, SizeBytes: -1})
 	})
 	sort.SliceStable(out.Relations, func(i, j int) bool { return out.Relations[i].Name < out.Relations[j].Name })
 
 	args := map[string]string{}
 	returns := map[string]string{}
-	_ = queryRows(ctx, pool, `SELECT object_name, argument_name, in_out, data_type, position FROM all_arguments
+	run.rows(`SELECT object_name, argument_name, in_out, data_type, position FROM all_arguments
 		WHERE owner = :1 AND package_name IS NULL AND data_level = 0 ORDER BY object_name, overload, sequence`, []any{schema},
 		func(c []string, null []bool) {
 			if c[4] == "0" || null[1] { // the return value of a function
@@ -191,7 +213,7 @@ func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
 			}
 			args[c[0]] = a
 		})
-	_ = queryRows(ctx, pool, `SELECT object_name, object_type, status FROM all_objects
+	run.rows(`SELECT object_name, object_type, status FROM all_objects
 		WHERE owner = :1 AND object_type IN ('FUNCTION', 'PROCEDURE', 'PACKAGE') ORDER BY object_name`, []any{schema},
 		func(c []string, _ []bool) {
 			r := Routine{Name: c[0], Kind: strings.ToLower(c[1]), Arguments: args[c[0]], Returns: returns[c[0]], Language: "plsql", Owner: schema}
@@ -200,9 +222,12 @@ func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
 			}
 			out.Routines = append(out.Routines, r)
 		})
-	_ = queryRows(ctx, pool, `SELECT type_name FROM all_types WHERE owner = :1 ORDER BY type_name`, []any{schema}, func(c []string, _ []bool) {
+	run.rows(`SELECT type_name FROM all_types WHERE owner = :1 ORDER BY type_name`, []any{schema}, func(c []string, _ []bool) {
 		out.Types = append(out.Types, c[0])
 	})
+	if run.err != nil {
+		return SchemaObjects{}, metaError(run.err)
+	}
 	return out, nil
 }
 
@@ -233,15 +258,22 @@ func tableDetails(ctx context.Context, q querier, schema, table string) (TableDe
 	if d.Kind == "" {
 		return d, i18n.Errorf("oracle.table_not_found", schema, table)
 	}
-	_ = queryRows(ctx, q, `SELECT comments FROM all_tab_comments WHERE owner = :1 AND table_name = :2`, []any{schema, table},
+	run := &metaQueries{ctx: ctx, q: q}
+	run.rows(`SELECT comments FROM all_tab_comments WHERE owner = :1 AND table_name = :2`, []any{schema, table},
 		func(c []string, _ []bool) { d.Comment = c[0] })
 
 	colComments := map[string]string{}
-	_ = queryRows(ctx, q, `SELECT column_name, comments FROM all_col_comments WHERE owner = :1 AND table_name = :2 AND comments IS NOT NULL`,
+	run.rows(`SELECT column_name, comments FROM all_col_comments WHERE owner = :1 AND table_name = :2 AND comments IS NOT NULL`,
 		[]any{schema, table}, func(c []string, _ []bool) { colComments[c[0]] = c[1] })
+	if run.err != nil {
+		return d, metaError(run.err)
+	}
 	identity := map[string]string{}
-	_ = queryRows(ctx, q, `SELECT column_name, generation_type FROM all_tab_identity_cols WHERE owner = :1 AND table_name = :2`,
-		[]any{schema, table}, func(c []string, _ []bool) { identity[c[0]] = strings.ToLower(c[1]) })
+	// all_tab_identity_cols: 12c+; before, no identity columns.
+	if err := queryRows(ctx, q, `SELECT column_name, generation_type FROM all_tab_identity_cols WHERE owner = :1 AND table_name = :2`,
+		[]any{schema, table}, func(c []string, _ []bool) { identity[c[0]] = strings.ToLower(c[1]) }); err != nil && !missingView(err) {
+		return d, metaError(err)
+	}
 	err = queryRows(ctx, q, `SELECT column_name, data_type, data_length, data_precision, data_scale, char_length, char_used,
 		nullable, data_default, column_id, virtual_column
 		FROM all_tab_cols WHERE owner = :1 AND table_name = :2 AND hidden_column = 'NO' ORDER BY column_id`,
@@ -312,7 +344,7 @@ func tableDetails(ctx context.Context, q querier, schema, table string) (TableDe
 			k.Definition = "UNIQUE (" + quoteList(k.Columns) + ")"
 		case "foreign":
 			k.RefSchema = k.refOwner
-			_ = queryRows(ctx, q, `SELECT c.table_name, cc.column_name FROM all_constraints c
+			run.rows(`SELECT c.table_name, cc.column_name FROM all_constraints c
 				JOIN all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
 				WHERE c.owner = :1 AND c.constraint_name = :2 ORDER BY cc.position`, []any{k.refOwner, k.refName}, func(c []string, _ []bool) {
 				k.RefTable = c[0]
@@ -326,7 +358,7 @@ func tableDetails(ctx context.Context, q querier, schema, table string) (TableDe
 	// Indexes.
 	idx := map[string]*Index{}
 	var idxOrder []string
-	_ = queryRows(ctx, q, `SELECT i.index_name, i.uniqueness, i.index_type, ic.column_name, e.column_expression
+	run.rows(`SELECT i.index_name, i.uniqueness, i.index_type, ic.column_name, e.column_expression
 		FROM all_indexes i JOIN all_ind_columns ic ON ic.index_owner = i.owner AND ic.index_name = i.index_name
 		LEFT JOIN all_ind_expressions e ON e.index_owner = ic.index_owner AND e.index_name = ic.index_name AND e.column_position = ic.column_position
 		WHERE i.table_owner = :1 AND i.table_name = :2 ORDER BY i.index_name, ic.column_position`, []any{schema, table},
@@ -359,10 +391,13 @@ func tableDetails(ctx context.Context, q querier, schema, table string) (TableDe
 	}
 
 	// Triggers.
-	_ = queryRows(ctx, q, `SELECT trigger_name, trigger_type, triggering_event, status FROM all_triggers
+	run.rows(`SELECT trigger_name, trigger_type, triggering_event, status FROM all_triggers
 		WHERE table_owner = :1 AND table_name = :2 ORDER BY trigger_name`, []any{schema, table}, func(c []string, _ []bool) {
 		d.Triggers = append(d.Triggers, Trigger{Name: c[0], Enabled: c[3] == "ENABLED", Definition: strings.ToUpper(c[1]) + " " + c[2]})
 	})
+	if run.err != nil {
+		return d, metaError(run.err)
+	}
 	return d, nil
 }
 
@@ -453,6 +488,8 @@ func rolesOf(ctx context.Context, q querier) ([]Role, error) {
 		}
 	}
 	if full {
+		// dba_users is readable: the other DBA_* views normally are too
+		// (SELECT_CATALOG_ROLE); one that is not only leaves its column empty.
 		_ = queryRows(ctx, q, `SELECT role, oracle_maintained FROM dba_roles`, nil, func(c []string, _ []bool) {
 			r := add(c[0])
 			r.IsRole, r.Login, r.System = true, false, c[1] == "Y"
@@ -471,10 +508,12 @@ func rolesOf(ctx context.Context, q querier) ([]Role, error) {
 			}
 		})
 	} else {
-		_ = queryRows(ctx, q, `SELECT role FROM session_roles`, nil, func(c []string, _ []bool) {
+		if err := queryRows(ctx, q, `SELECT role FROM session_roles`, nil, func(c []string, _ []bool) {
 			r := add(c[0])
 			r.IsRole, r.Login = true, false
-		})
+		}); err != nil {
+			return nil, metaError(err)
+		}
 	}
 	out := make([]Role, 0, len(order))
 	for _, n := range order {
@@ -534,11 +573,15 @@ func (m *Manager) Completion(tabID, db string) (Completion, error) {
 	ctx, cancel := metaCtx()
 	defer cancel()
 	out := Completion{Schemas: []string{}, Tables: map[string][]string{}}
-	_ = queryRows(ctx, pool, `SELECT username FROM all_users ORDER BY username`, nil, func(c []string, _ []bool) {
+	if err := queryRows(ctx, pool, `SELECT username FROM all_users ORDER BY username`, nil, func(c []string, _ []bool) {
 		out.Schemas = append(out.Schemas, c[0])
-	})
+	}); err != nil {
+		return Completion{}, metaError(err)
+	}
 	var user string
-	_ = pool.QueryRowContext(ctx, `SELECT USER FROM dual`).Scan(&user)
+	if err := pool.QueryRowContext(ctx, `SELECT USER FROM dual`).Scan(&user); err != nil {
+		return Completion{}, metaError(err)
+	}
 	err = queryRows(ctx, pool, `SELECT table_name, column_name FROM all_tab_columns WHERE owner = :1 ORDER BY table_name, column_id`,
 		[]any{user}, func(c []string, _ []bool) {
 			out.Tables[c[0]] = append(out.Tables[c[0]], c[1])

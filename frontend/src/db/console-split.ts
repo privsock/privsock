@@ -1,7 +1,10 @@
 // SQL script helpers of the console: statement splitting (on ';' outside
-// quotes, dollar-quotes and comments; MySQL: backticks, # comments, backslash
-// escapes and the DELIMITER directive; Oracle: PL/SQL blocks ended by a "/"
-// line, q'[...]' quotes) and error position mapping.
+// quotes, dollar-quotes, comments and parentheses, BEGIN ATOMIC bodies;
+// MySQL: backticks, # comments, backslash escapes and the DELIMITER
+// directive; Oracle: PL/SQL blocks ended by a "/" line, q'[...]' quotes) and
+// error position mapping. The rules are the server's (internal/pg, mysql and
+// oracle split.go): the cases of internal/*/testdata/split.json are checked
+// on both sides.
 
 export interface Statement {
   /** Offsets in the script: from the first significant character to the end
@@ -27,9 +30,15 @@ const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\
 const identStart = /[A-Za-z_\u0080-￿]/;
 const identChar = /[A-Za-z0-9_\u0080-￿]/;
 
+/** CREATE [OR REPLACE] FUNCTION / PROCEDURE, from the first words of a
+ *  statement (upper case): its BEGIN ATOMIC ... END body holds ';'. */
+const isRoutineDef = (w: string[]) =>
+  w.length >= 2 &&
+  w[0] === 'CREATE' &&
+  (w[1] === 'FUNCTION' || w[1] === 'PROCEDURE' || (w.length >= 4 && w[1] === 'OR' && w[2] === 'REPLACE' && (w[3] === 'FUNCTION' || w[3] === 'PROCEDURE')));
+
 /** Splits a script into statements. Statements made only of comments or
- *  blanks are dropped. BEGIN ... END blocks of SQL-standard function bodies
- *  are not detected (use dollar quotes). */
+ *  blanks are dropped. */
 export function splitStatements(src: string, dialect: 'postgres' | 'mysql' | 'oracle' = 'postgres'): Statement[] {
   if (dialect === 'mysql') return splitMySQL(src);
   if (dialect === 'oracle') return splitOracle(src);
@@ -38,6 +47,8 @@ export function splitStatements(src: string, dialect: 'postgres' | 'mysql' | 'or
   let first = -1; // first significant (non blank, non comment) character
   let lastSig = -1; // end of the last significant character
   let parens = 0;
+  let words: string[] = []; // first words of the statement, upper case
+  let depth = 0; // BEGIN/CASE ... END nesting in CREATE FUNCTION/PROCEDURE
   let i = 0;
 
   const mark = (from: number, to: number) => {
@@ -49,6 +60,8 @@ export function splitStatements(src: string, dialect: 'postgres' | 'mysql' | 'or
     first = -1;
     lastSig = -1;
     parens = 0;
+    words = [];
+    depth = 0;
   };
 
   while (i < n) {
@@ -117,12 +130,19 @@ export function splitStatements(src: string, dialect: 'postgres' | 'mysql' | 'or
       if (parens > 0) parens--;
       mark(i, i + 1);
       i++;
-    } else if (c === ';' && parens === 0) {
+    } else if (c === ';' && parens === 0 && depth === 0) {
       flush();
       i++;
     } else if (identStart.test(c)) {
       let j = i + 1;
-      while (j < n && identChar.test(src[j])) j++;
+      while (j < n && (identChar.test(src[j]) || src[j] === '$')) j++;
+      const w = src.slice(i, j).toUpperCase();
+      if (words.length < 4) words.push(w);
+      if (isRoutineDef(words)) {
+        if (w === 'BEGIN') depth++;
+        else if (w === 'CASE' && depth > 0) depth++;
+        else if (w === 'END' && depth > 0) depth--;
+      }
       mark(i, j);
       i = j;
     } else {
@@ -191,7 +211,8 @@ function splitMySQL(src: string): Statement[] {
     lineStart = c === '\n';
     if (isSpace(c)) {
       i++;
-    } else if (c === '#' || (c === '-' && src[i + 1] === '-' && (i + 2 >= n || isSpace(src[i + 2])))) {
+    } else if (c === '#' || (c === '-' && src[i + 1] === '-' && (i + 2 >= n || src.charCodeAt(i + 2) <= 32))) {
+      // "--" then a blank or a control character (a newline too): a comment.
       const e = src.indexOf('\n', i);
       i = e < 0 ? n : e;
     } else if (c === '/' && src[i + 1] === '*') {
@@ -227,6 +248,10 @@ function splitMySQL(src: string): Statement[] {
 /** Statements that are PL/SQL (blocks, stored units): their inner ';' belong
  *  to them, they end with a line holding only "/" (or the end of the script). */
 const PLSQL_START = /^(DECLARE|BEGIN|CREATE\s+(OR\s+REPLACE\s+)?((NON)?EDITIONABLE\s+)?(FUNCTION|PROCEDURE|PACKAGE|TRIGGER|TYPE|LIBRARY|JAVA))\b/i;
+/** Queries declaring PL/SQL functions (WITH FUNCTION / PROCEDURE): their
+ *  inner ';' belong to them, they end with a "/" line, a final ';' is left out
+ *  (it is a SQL statement). */
+const WITH_PLSQL = /^WITH\s+(FUNCTION|PROCEDURE)\b/i;
 const oraIdent = /[A-Za-z0-9_$#]/;
 
 /** Oracle script, split the way SQL*Plus does (same rules as the server side,
@@ -238,19 +263,33 @@ function splitOracle(src: string): Statement[] {
   let first = -1;
   let lastSig = -1;
   let plsql: boolean | null = null; // decided at the first significant character
+  let withPlsql = false;
+  let lastSemi = -1; // start of a final ';' of a WITH FUNCTION query
 
   const mark = (from: number, to: number) => {
     if (first < 0) {
       first = from;
-      plsql = PLSQL_START.test(src.slice(from, from + 80));
+      const head = src.slice(from, from + 80);
+      plsql = PLSQL_START.test(head);
+      withPlsql = WITH_PLSQL.test(head);
     }
     lastSig = to;
+    lastSemi = -1;
   };
   const flush = () => {
-    if (first >= 0) out.push({ from: first, to: lastSig, text: src.slice(first, lastSig) });
+    if (first >= 0) {
+      let to = lastSig;
+      if (withPlsql && lastSemi >= 0) {
+        to = lastSemi;
+        while (to > first && isSpace(src[to - 1])) to--;
+      }
+      out.push({ from: first, to, text: src.slice(first, to) });
+    }
     first = -1;
     lastSig = -1;
     plsql = null;
+    withPlsql = false;
+    lastSemi = -1;
   };
   const slashLine = (i: number) => {
     if (i > 0 && src[i - 1] !== '\n') return -1;
@@ -260,6 +299,12 @@ function splitOracle(src: string): Statement[] {
     j++;
     while (j < n && (src[j] === ' ' || src[j] === '\t' || src[j] === '\r')) j++;
     return j >= n || src[j] === '\n' ? j : -1;
+  };
+  /** Index of the q of a q-quote starting at i (q'…' or nq'…'), else -1. */
+  const qQuoteAt = (i: number) => {
+    if (i > 0 && oraIdent.test(src[i - 1])) return -1;
+    const q = src[i] === 'n' || src[i] === 'N' ? i + 1 : i;
+    return (src[q] === 'q' || src[q] === 'Q') && src[q + 1] === "'" && q + 2 < n ? q : -1;
   };
 
   let i = 0;
@@ -280,10 +325,12 @@ function splitOracle(src: string): Statement[] {
     } else if (c === '/' && next === '*') {
       const e = src.indexOf('*/', i + 2);
       i = e < 0 ? n : e + 2;
-    } else if ((c === 'q' || c === 'Q') && next === "'" && i + 2 < n && (i === 0 || !oraIdent.test(src[i - 1]))) {
-      const open = src[i + 2];
+    } else if (qQuoteAt(i) >= 0) {
+      // q'[...]', nq'[...]' (national): any delimiter, no doubled quotes.
+      const q = qQuoteAt(i);
+      const open = src[q + 2];
       const close = ({ '[': ']', '{': '}', '(': ')', '<': '>' } as Record<string, string>)[open] || open;
-      const e = src.indexOf(close + "'", i + 3);
+      const e = src.indexOf(close + "'", q + 3);
       const j = e < 0 ? n : e + 2;
       mark(i, j);
       i = j;
@@ -302,7 +349,10 @@ function splitOracle(src: string): Statement[] {
       i = j;
     } else if (c === ';') {
       if (plsql) mark(i, i + 1);
-      else flush();
+      else if (withPlsql) {
+        mark(i, i + 1);
+        lastSemi = i;
+      } else flush();
       i++;
     } else {
       let j = i + 1;

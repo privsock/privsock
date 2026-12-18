@@ -32,6 +32,7 @@ import { confirmCloseSession } from './components/confirmClose';
 import NetworkDialog from './components/NetworkDialog';
 import SettingsDialog from './components/settings/SettingsDialog';
 import { ToastSource, useToast } from './components/Toasts';
+import { runAction } from './components/runAction';
 import NotificationsPanel from './components/NotificationsPanel';
 import { useNotices } from './components/notifications';
 import { connectStages, listenConnectStages } from './components/connectStages';
@@ -106,7 +107,13 @@ export default function App() {
   /** Content area of the focused tile (where a new session opens). */
   const focusedArea = () => document.querySelector(`[data-tile-body="${CSS.escape(focusedTileRef.current)}"]`)?.getBoundingClientRect();
   const [sessions, setSessions] = useState<ExternalSession[]>([]);
-  const [connecting, setConnecting] = useState<Set<string>>(new Set());
+  // Connections being opened, with the number of attempts in progress (two
+  // quick opens of the same connection: the spinner stays until both end).
+  const [openings, setOpenings] = useState<Record<string, number>>({});
+  const connecting = useMemo(() => new Set(Object.keys(openings)), [openings]);
+  const startOpening = (id: string) => setOpenings((m) => ({ ...m, [id]: (m[id] ?? 0) + 1 }));
+  const endOpening = (id: string) =>
+    setOpenings(({ [id]: n = 0, ...rest }) => (n > 1 ? { ...rest, [id]: n - 1 } : rest));
   // Last failure to open each connection (detail panel), and of the inventory (tree).
   const [connectErrors, setConnectErrors] = useState<Record<string, string>>({});
   const [inventoryError, setInventoryError] = useState('');
@@ -168,15 +175,19 @@ export default function App() {
   // Latest request for the list: an older answer (a partial list asked while
   // the portal was read) never replaces a newer one.
   const listSeq = useRef(0);
+  // Latest inventory load (refresh, retry): only its outcome sets or clears the inventory error.
+  const loadSeq = useRef(0);
   const loadConnections = useCallback(
     async (refresh: boolean) => {
       setLoading(true);
       const seq = ++listSeq.current;
+      const load = ++loadSeq.current;
       try {
         const list = await api.connections(refresh);
+        if (load === loadSeq.current) setInventoryError('');
         // Partial lists shown meanwhile: the backend sends the last word itself.
-        if (seq === listSeq.current) setConnections(list);
-        setInventoryError('');
+        if (seq !== listSeq.current) return;
+        setConnections(list);
         // First sync of a small inventory: open every group.
         if (!autoExpanded.current && list.length > 0) {
           autoExpanded.current = true;
@@ -194,9 +205,13 @@ export default function App() {
           }
         }
       } catch (e) {
+        if (load !== loadSeq.current) return;
         // Local entries are still returned alongside the error, shown at the top of the tree.
         setInventoryError(errorMessage(e));
-        setConnections(await api.connections(false).catch(() => []));
+        const fallback = ++listSeq.current;
+        const list = await api.connections(false).catch(() => null);
+        // Neither list: the tree keeps what it shows.
+        if (list && fallback === listSeq.current) setConnections(list);
       } finally {
         setLoading(false);
       }
@@ -240,7 +255,7 @@ export default function App() {
         if (tab) openPsqlRef.current(tab.connectionId, db, tab.title);
       }),
       // Settings changed outside the settings dialog (background notice).
-      api.on('settings:changed', () => api.settings().then(setSettings)),
+      api.on('settings:changed', () => api.settings().then(setSettings).catch(() => {})),
       // System tray menu: a tab to show, a favorite to open.
       // A detached session: its window comes forward.
       api.on('tray:activate', (tabId: string) => {
@@ -300,42 +315,45 @@ export default function App() {
     }
   }, [state?.loggedIn]);
 
-  const onLoggedIn = async () => {
-    const already = state?.loggedIn;
-    setState(await api.state());
-    toast('success', t('app.connected_to_pam'), t('app.synchronising_machines'));
-    // Another tenant: its machines join the tree.
-    if (already) {
-      setDialog(null);
-      loadConnections(true);
-    }
-  };
+  const onLoggedIn = () =>
+    runAction(toast, t('app.state_failed'), async () => {
+      const already = state?.loggedIn;
+      setState(await api.state());
+      toast('success', t('app.connected_to_pam'), t('app.synchronising_machines'));
+      // Another tenant: its machines join the tree.
+      if (already) {
+        setDialog(null);
+        loadConnections(true);
+      }
+    });
 
   /** Signing out closes the sessions: asked first when some are open. */
   const confirmSignOut = async (n: number) =>
     n === 0 || ask.confirm({ title: t('app.sign_out'), message: t('app.sign_out_closes_sessions', { n }), confirmLabel: t('app.sign_out'), danger: true });
 
   // Signs out of one tenant: its tabs are closed, its machines leave the tree.
-  const logoutTenant = async (key: string) => {
-    if (!state || state.tenants.length <= 1) return logout();
-    const closing = tabs.filter((x) => x.tenant === key);
-    if (!(await confirmSignOut(closing.length))) return;
-    closing.forEach((x) => closeTabNow(x.tabId));
-    await api.logoutTenant(key);
-    setState(await api.state());
-    await loadConnections(false);
-  };
+  const logoutTenant = (key: string) =>
+    runAction(toast, t('app.sign_out'), async () => {
+      if (!state || state.tenants.length <= 1) return logout();
+      const closing = tabs.filter((x) => x.tenant === key);
+      if (!(await confirmSignOut(closing.length))) return;
+      closing.forEach((x) => closeTabNow(x.tabId));
+      await api.logoutTenant(key);
+      setState(await api.state());
+      await loadConnections(false);
+    });
 
-  const logout = async () => {
-    if (!(await confirmSignOut(tabs.length))) return;
-    await api.logout();
-    dirtyTabs.current.clear();
-    setTabs([]);
-    tiles.reset();
-    setConnections([]);
-    setSelectedId(null);
-    setState(await api.state());
-  };
+  const logout = () =>
+    runAction(toast, t('app.sign_out'), async () => {
+      if (!(await confirmSignOut(tabs.length))) return;
+      await api.logout();
+      dirtyTabs.current.clear();
+      setTabs([]);
+      tiles.reset();
+      setConnections([]);
+      setSelectedId(null);
+      setState(await api.state());
+    });
 
   // ------------------------------------------------------------ derived
   const tree = useMemo(
@@ -439,7 +457,7 @@ export default function App() {
       }
       if (via === 'psm') return openPsmRef.current?.(c, component, machine, reason, ticket, replaceTab);
       const title = machine ? machineTitle(machine, c.name) : c.name;
-      setConnecting((s) => new Set(s).add(c.id));
+      startOpening(c.id);
       setConnectErrors(({ [c.id]: _, ...rest }) => rest);
       connectStages.reset({ connectionId: c.id, tabId: replaceTab });
       // Embedded remote desktop: its tab opens right away, in the connecting
@@ -479,7 +497,7 @@ export default function App() {
           };
           if (!tabsRef.current.some((x) => x.tabId === pending)) {
             // The tab was closed while connecting: so is the session.
-            api.rdpClose(r.sessionId);
+            void api.rdpClose(r.sessionId).catch(() => {});
           } else {
             setTabs((list) => list.map((x) => (x.tabId === pending ? tab : x)));
             tiles.rename(pending, r.sessionId);
@@ -511,17 +529,14 @@ export default function App() {
       } catch (e) {
         // A toast, and the error kept in the detail panel (with Retry).
         const msg = errorMessage(e);
-        connectStages.fail({ connectionId: c.id }, msg || t('common.error'));
+        // Reconnect: the progress was reset under the tab too (its error card).
+        connectStages.fail({ connectionId: c.id, tabId: replaceTab }, msg || t('common.error'));
         toast('error', t('app.unable_to_connect_to', { name: c.name }), msg, { source: c.name });
         setConnectErrors((m) => ({ ...m, [c.id]: msg || t('common.error') }));
         if (pending && tabsRef.current.some((x) => x.tabId === pending)) setSelectedId(c.id);
         dropPending();
       } finally {
-        setConnecting((s) => {
-          const n = new Set(s);
-          n.delete(c.id);
-          return n;
-        });
+        endOpening(c.id);
       }
     },
     [toast, ask, askJustification, tiles.rename, setActiveTab],
@@ -537,7 +552,7 @@ export default function App() {
   const openPsm = async (c: Connection, component: string, machine: string, reason: string, ticket: { system: string; id: string }, replaceTab?: string) => {
     const again = !!replaceTab && tabsRef.current.some((x) => x.tabId === replaceTab);
     const tabId = again ? replaceTab! : `psm-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    setConnecting((s) => new Set(s).add(c.id));
+    startOpening(c.id);
     setConnectErrors(({ [c.id]: _, ...rest }) => rest);
     connectStages.reset({ connectionId: c.id, tabId });
     if (again) {
@@ -567,17 +582,15 @@ export default function App() {
       const now = new Date().toISOString();
       setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, lastUsed: now } : x)));
     } catch (e) {
+      // Closed while connecting: the backend dropped the session, nothing to report.
+      if (!tabsRef.current.some((x) => x.tabId === tabId)) return;
       const msg = errorMessage(e) || t('common.error');
       connectStages.fail({ connectionId: c.id, tabId }, msg);
       toast('error', t('app.unable_to_connect_to', { name: c.name }), msg, { source: c.name });
       setConnectErrors((m) => ({ ...m, [c.id]: msg }));
       setTabStatus(tabId, 'error');
     } finally {
-      setConnecting((s) => {
-        const n = new Set(s);
-        n.delete(c.id);
-        return n;
-      });
+      endOpening(c.id);
     }
   };
   openPsmRef.current = openPsm;
@@ -590,10 +603,11 @@ export default function App() {
     setActiveTab(tabId);
   };
 
-  const toggleFavorite = async (c: Connection) => {
-    const fav = await api.toggleFavorite(c.id);
-    setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, favorite: fav } : x)));
-  };
+  const toggleFavorite = (c: Connection) =>
+    runAction(toast, c.favorite ? t('app.remove_from_favourites') : t('app.add_to_favourites'), async () => {
+      const fav = await api.toggleFavorite(c.id);
+      setConnections((list) => list.map((x) => (x.id === c.id ? { ...x, favorite: fav } : x)));
+    });
 
   const editEntry = (c: Connection) => {
     if (c.source !== 'local') return;
@@ -606,14 +620,15 @@ export default function App() {
     });
   };
 
-  const deleteEntry = async (c: Connection) => {
-    if (c.source !== 'local') return;
-    if (!(await ask.confirm({ title: t('app.delete_entry'), message: t("app.delete_entry_2", { name: c.name }), confirmLabel: t('common.delete'), danger: true }))) return;
-    await api.deleteEntry(c.id);
-    views.reload(); // the backend removed it from the views
-    setConnections((list) => list.filter((x) => x.id !== c.id));
-    if (selectedId === c.id) setSelectedId(null);
-  };
+  const deleteEntry = (c: Connection) =>
+    runAction(toast, t('app.delete_entry'), async () => {
+      if (c.source !== 'local') return;
+      if (!(await ask.confirm({ title: t('app.delete_entry'), message: t("app.delete_entry_2", { name: c.name }), confirmLabel: t('common.delete'), danger: true }))) return;
+      await api.deleteEntry(c.id);
+      views.reload(); // the backend removed it from the views
+      setConnections((list) => list.filter((x) => x.id !== c.id));
+      setSelectedId((id) => (id === c.id ? null : id));
+    });
 
   // psql (CLI) on a database of a PostgreSQL target, in a terminal tab.
   const openPsql = (connectionId: string, db: string, name: string) => {
@@ -679,7 +694,7 @@ export default function App() {
 
   const closeTabNow = (tabId: string) => {
     const tab = tabs.find((x) => x.tabId === tabId);
-    if (tab?.kind === 'rdp' && tab.url) api.rdpClose(tabId);
+    if (tab?.kind === 'rdp' && tab.url) void api.rdpClose(tabId).catch(() => {});
     if (tab?.kind === 'psm') void api.psmClose(tabId).catch(() => {});
     dirtyTabs.current.delete(tabId);
     connectStages.reset({ tabId });
@@ -895,7 +910,7 @@ export default function App() {
             onReconnect={() => {
               const c = connections.find((x) => x.id === tab.connectionId);
               if (!c) return;
-              api.rdpClose(tab.tabId);
+              void api.rdpClose(tab.tabId).catch(() => {});
               connect(c, tab.tabId);
             }}
           />

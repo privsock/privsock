@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/sijms/go-ora/v2/network"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // Only the errors that mean the session is gone drop a console: an error of
@@ -196,4 +198,95 @@ func TestSetAutoCommitCommitFails(t *testing.T) {
 	if err := m.SetAutoCommit("t", "c", true); err != nil || c.tx != nil || !c.auto {
 		t.Fatalf("commit: %v", err)
 	}
+}
+
+// A system privilege goes into the GRANT as is: anything but a privilege
+// name is refused.
+func TestPrivilegeNamesChecked(t *testing.T) {
+	op := sqldb.Operation{Kind: "create_role", Role: &sqldb.RoleDef{Name: "APP", IsRole: true, Privileges: []string{"create any table", "ON COMMIT REFRESH"}}}
+	if q, err := buildSQL(op); err != nil || !strings.Contains(q, "GRANT CREATE ANY TABLE, ON COMMIT REFRESH TO APP;") {
+		t.Fatalf("%q %v", q, err)
+	}
+	for _, p := range []string{"DBA TO SCOTT WITH ADMIN OPTION", "CREATE SESSION; DROP USER SYS", `"X"`} {
+		op.Role.Privileges = []string{p}
+		if q, err := buildSQL(op); err == nil {
+			t.Errorf("%q accepted: %s", p, q)
+		}
+	}
+	if q, err := alterRoleSQL(context.Background(), nil, sqldb.Operation{Kind: "alter_role", Name: "APP",
+		Role: &sqldb.RoleDef{Name: "APP", Privileges: []string{"SELECT ANY TABLE, DBA"}}}); err == nil {
+		t.Errorf("alter_role accepted: %s", q)
+	}
+}
+
+// dictConn answers the dictionary queries of tableDetails / rolesOf: the
+// object type query finds a table, a query containing one of fail gets
+// err, the others return no row.
+type dictConn struct {
+	fail []string
+	err  error
+}
+
+func (c *dictConn) Connect(context.Context) (driver.Conn, error) { return c, nil }
+func (c *dictConn) Driver() driver.Driver                        { return nil }
+func (c *dictConn) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("no prepare") }
+func (c *dictConn) Close() error                                 { return nil }
+func (c *dictConn) Begin() (driver.Tx, error)                    { return nil, errors.New("no tx") }
+func (c *dictConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	for _, f := range c.fail {
+		if strings.Contains(q, f) {
+			return nil, c.err
+		}
+	}
+	if strings.Contains(q, "SELECT object_type FROM all_objects") {
+		return &dictRows{cols: []string{"OBJECT_TYPE"}, rows: [][]driver.Value{{"TABLE"}}}, nil
+	}
+	return &dictRows{}, nil
+}
+
+type dictRows struct {
+	cols []string
+	rows [][]driver.Value
+}
+
+func (r *dictRows) Columns() []string { return r.cols }
+func (r *dictRows) Close() error      { return nil }
+func (r *dictRows) Next(dest []driver.Value) error {
+	if len(r.rows) == 0 {
+		return io.EOF
+	}
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
+	return nil
+}
+
+// A failing dictionary query is reported instead of leaving an incomplete
+// description (no index, no foreign key target, no trigger…); only the
+// views of later releases (ORA-00942 on all_tab_identity_cols) and the
+// DBA_* views of an account that reads dba_users are tolerated.
+func TestIntrospectionErrorsReported(t *testing.T) {
+	boom := errors.New("boom")
+	for _, fail := range []string{"all_tab_comments", "all_col_comments", "all_tab_identity_cols", "all_indexes", "all_triggers"} {
+		db := sql.OpenDB(&dictConn{fail: []string{fail}, err: boom})
+		if _, err := tableDetails(context.Background(), db, "S", "T"); err == nil {
+			t.Errorf("%s: error not reported", fail)
+		}
+		db.Close()
+	}
+	db := sql.OpenDB(&dictConn{fail: []string{"all_tab_identity_cols"}, err: &network.OracleError{ErrCode: 942}})
+	if d, err := tableDetails(context.Background(), db, "S", "T"); err != nil || d.Kind != "table" {
+		t.Errorf("identity columns view missing: %+v, %v", d, err)
+	}
+	db.Close()
+
+	db = sql.OpenDB(&dictConn{fail: []string{"dba_users", "session_roles"}, err: boom})
+	if _, err := rolesOf(context.Background(), db); err == nil {
+		t.Error("session_roles: error not reported")
+	}
+	db.Close()
+	db = sql.OpenDB(&dictConn{fail: []string{"dba_role_privs"}, err: boom})
+	if _, err := rolesOf(context.Background(), db); err != nil {
+		t.Errorf("dba_role_privs: %v", err)
+	}
+	db.Close()
 }

@@ -82,3 +82,20 @@ func TestIsConnError(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivilege(t *testing.T) {
+	for in, want := range map[string]string{
+		"select": "SELECT", " create  temporary tables ": "CREATE TEMPORARY TABLES", "BACKUP_ADMIN": "BACKUP_ADMIN",
+		"READ_ONLY ADMIN": "READ_ONLY ADMIN", "ON COMMIT REFRESH": "ON COMMIT REFRESH",
+	} {
+		if got, err := Privilege(in); err != nil || got != want {
+			t.Errorf("Privilege(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "SELECT, DROP", "SELECT ON *.* TO x", "ALL; DROP USER root", "DBA TO SCOTT WITH ADMIN OPTION",
+		"CREATE SESSION IDENTIFIED BY x", "SELECT'", "A B C D E F", "1SELECT"} {
+		if got, err := Privilege(in); err == nil {
+			t.Errorf("Privilege(%q) accepted: %q", in, got)
+		}
+	}
+}

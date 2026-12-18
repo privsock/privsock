@@ -8,15 +8,15 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/cyberark/idsec-sdk-golang/pkg/common"
-	"github.com/cyberark/idsec-sdk-golang/pkg/common/isp"
-	commonmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/common"
-	"github.com/cyberark/idsec-sdk-golang/pkg/services"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/ars/requests"
+	arsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/ars/requests/models"
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
 
 	"privsock/internal/i18n"
@@ -27,26 +27,19 @@ import (
 //
 //   - the vault, for vaulted accounts ("My requests"): GET / POST
 //     /PasswordVault/API/MyRequests, DELETE /PasswordVault/API/MyRequests/{id};
-//   - the access requests service (ARS, host "uar" in production), for zero
-//     standing privileges targets: /api/workflows/requests (list, submit, get,
-//     cancel) and /api/workflows/request-forms (the questions to answer).
+//   - the access requests service (ARS), for zero standing privileges
+//     targets: the SDK's ars/requests service (list, submit, cancel, request
+//     forms; it picks the host, "uar" in production).
 //
-// Only empty lists were seen on a real tenant: the request objects are read
-// defensively (keys compared without case nor underscores, unknown scalar
-// values kept as details).
+// Only empty lists were seen on a real tenant: the vault's request objects
+// and the ARS request details are read defensively (keys compared without
+// case nor underscores, unknown scalar values kept as details).
 
 const (
 	vaultMyRequestsRoute = "/PasswordVault/API/MyRequests"
-	arsRequestsRoute     = "/api/workflows/requests"
-	arsRequestFormsRoute = "/api/workflows/request-forms"
 
-	// ARS: the only target category of the portal's machines, and the request
-	// type of an approval.
-	arsCategoryVM         = "VM"
-	arsRequestDualControl = "DUAL_CONTROL"
-
+	// arsPageSize is the page size of the ARS list (the SDK reads every page).
 	arsPageSize = 100
-	arsMaxPages = 10
 )
 
 // Access request sources.
@@ -132,10 +125,19 @@ type restClient interface {
 	Delete(ctx context.Context, route string, body interface{}, params interface{}) (*http.Response, error)
 }
 
+// arsService is the part of the SDK's access requests service used here
+// (*requests.IdsecARSRequestsService).
+type arsService interface {
+	ListBy(*arsmodels.IdsecARSFilter) (<-chan *requests.IdsecARSAccessRequestsPage, error)
+	Submit(*arsmodels.IdsecARSSubmitAccessRequest) (*arsmodels.IdsecARSAccessRequest, error)
+	Cancel(*arsmodels.IdsecARSCancelAccessRequest) (*arsmodels.IdsecARSAccessRequest, error)
+	ListRequestForms(*arsmodels.IdsecARSListAccessRequestForms) (*arsmodels.IdsecARSAccessRequestForms, error)
+}
+
 // Access gives the access requests of a session.
 type Access struct {
 	vault func() (restClient, error)
-	ars   func() (restClient, error)
+	ars   func() (arsService, error)
 }
 
 // Access returns the access requests API of the session.
@@ -151,21 +153,11 @@ func (c *Client) Access() *Access {
 			}
 			return s.ISPClient(), nil
 		},
-		ars: func() (restClient, error) {
+		ars: func() (arsService, error) {
 			if _, err := c.currentToken(); err != nil {
 				return nil, err
 			}
-			name := "ars"
-			if commonmodels.GetDeployEnv() == commonmodels.Prod {
-				name = "uar"
-			}
-			s, err := services.NewIdsecISPBaseService(c.isp, name, ".", "", func(cl *common.IdsecClient) error {
-				return isp.RefreshClient(cl, c.isp)
-			})
-			if err != nil {
-				return nil, err
-			}
-			return s.ISPClient(), nil
+			return requests.NewIdsecARSRequestsService(c.isp)
 		},
 	}
 }
@@ -308,62 +300,23 @@ func parseVaultRequest(m map[string]any) AccessRequest {
 
 // ListZSP returns the user's access requests to zero standing privileges targets.
 func (x *Access) ListZSP() ([]AccessRequest, error) {
-	cl, err := x.ars()
+	svc, err := x.ars()
 	if err != nil {
 		return nil, i18n.Errorf("pam.access_list_failed", err)
 	}
-	var out []AccessRequest
-	for page, offset := 0, 0; page < arsMaxPages; page++ {
-		resp, err := cl.Get(context.Background(), arsRequestsRoute, map[string]string{"limit": strconv.Itoa(arsPageSize), "offset": strconv.Itoa(offset)})
-		data, err := readResponse(resp, err)
-		if err != nil {
-			return nil, i18n.Errorf("pam.access_list_failed", err)
-		}
-		var doc any
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return nil, i18n.Errorf("pam.access_list_failed", i18n.T("pam.access_unreadable_response"))
-		}
-		top := asMap(doc)
-		items := asList(doc)
-		if items == nil {
-			items = asList(field(top, "items", "requests"))
-		}
-		for _, it := range items {
-			if m := asMap(it); m != nil {
-				out = append(out, parseZSPRequest(m))
+	pages, err := svc.ListBy(&arsmodels.IdsecARSFilter{Limit: arsPageSize})
+	if err != nil {
+		return nil, i18n.Errorf("pam.access_list_failed", sdkError(err))
+	}
+	out := []AccessRequest{}
+	for page := range pages {
+		for _, it := range page.Items {
+			if it != nil {
+				out = append(out, zspRequest(it))
 			}
 		}
-		offset += len(items)
-		total, hasTotal := number(field(top, "total_count"))
-		if len(items) < arsPageSize || (hasTotal && float64(offset) >= total) {
-			break
-		}
-	}
-	if out == nil {
-		out = []AccessRequest{}
 	}
 	return out, nil
-}
-
-// GetZSP returns one access request of ARS.
-func (x *Access) GetZSP(id string) (AccessRequest, error) {
-	if !validPathID(id) {
-		return AccessRequest{}, i18n.Error("pam.access_request_not_found")
-	}
-	cl, err := x.ars()
-	if err != nil {
-		return AccessRequest{}, i18n.Errorf("pam.access_list_failed", err)
-	}
-	resp, err := cl.Get(context.Background(), arsRequestsRoute+"/"+id, nil)
-	data, err := readResponse(resp, err)
-	if err != nil {
-		return AccessRequest{}, i18n.Errorf("pam.access_list_failed", err)
-	}
-	var m map[string]any
-	if json.Unmarshal(data, &m) != nil || m == nil {
-		return AccessRequest{}, i18n.Errorf("pam.access_list_failed", i18n.T("pam.access_unreadable_response"))
-	}
-	return parseZSPRequest(m), nil
 }
 
 // CreateZSP submits a dual control request for a zero standing privileges target.
@@ -374,7 +327,7 @@ func (x *Access) CreateZSP(in ZSPAccessInput) (AccessRequest, error) {
 	if err := checkPeriod(in.From, in.To); err != nil {
 		return AccessRequest{}, err
 	}
-	cl, err := x.ars()
+	svc, err := x.ars()
 	if err != nil {
 		return AccessRequest{}, i18n.Errorf("pam.access_request_failed", err)
 	}
@@ -394,21 +347,16 @@ func (x *Access) CreateZSP(in ZSPAccessInput) (AccessRequest, error) {
 	details["time_from"] = from.Format("15:04")
 	details["time_to"] = to.Format("15:04")
 	details["timezone"] = "GMT"
-	body := map[string]any{
-		"target_category":     arsCategoryVM,
-		"request_type":        arsRequestDualControl,
-		"request_details":     details,
-		"association":         nil,
-		"wait_until_finished": false,
-	}
-	resp, err := cl.Post(context.Background(), arsRequestsRoute, body)
-	data, err := readResponse(resp, err)
+	// Submitted without polling: the request is followed through the list.
+	sent, err := svc.Submit(&arsmodels.IdsecARSSubmitAccessRequest{
+		TargetCategory: arsmodels.TargetCategoryVM,
+		RequestType:    arsmodels.RequestTypeDualControl,
+		RequestDetails: details,
+	})
 	if err != nil {
-		return AccessRequest{}, i18n.Errorf("pam.access_request_failed", err)
+		return AccessRequest{}, i18n.Errorf("pam.access_request_failed", sdkError(err))
 	}
-	var m map[string]any
-	_ = json.Unmarshal(data, &m)
-	r := parseZSPRequest(m)
+	r := zspRequest(sent)
 	if r.Target == "" {
 		r.Target, r.TargetType = in.TargetAddress, in.TargetType
 	}
@@ -418,7 +366,7 @@ func (x *Access) CreateZSP(in ZSPAccessInput) (AccessRequest, error) {
 	if r.From.IsZero() {
 		r.From, r.To = in.From, in.To
 	}
-	if r.State == "" && r.Result == "" {
+	if r.State == "" && (r.Result == "" || strings.EqualFold(r.Result, string(arsmodels.RequestResultUnknown))) {
 		r.Status = StatusPending
 	}
 	return r, nil
@@ -432,53 +380,42 @@ func (x *Access) CancelZSP(id, reason string) error {
 	if strings.TrimSpace(reason) == "" {
 		reason = i18n.T("pam.access_default_cancel_reason")
 	}
-	cl, err := x.ars()
+	svc, err := x.ars()
 	if err != nil {
 		return i18n.Errorf("pam.access_cancel_failed", err)
 	}
-	resp, err := cl.Post(context.Background(), arsRequestsRoute+"/"+id+"/cancel", map[string]any{"cancel_reason": reason})
-	if _, err := readResponse(resp, err); err != nil {
-		return i18n.Errorf("pam.access_cancel_failed", err)
+	if _, err := svc.Cancel(&arsmodels.IdsecARSCancelAccessRequest{RequestID: id, CancelReason: reason}); err != nil {
+		return i18n.Errorf("pam.access_cancel_failed", sdkError(err))
 	}
 	return nil
 }
 
 // ZSPForm returns the questions of a dual control request for a machine.
 func (x *Access) ZSPForm() ([]FormField, error) {
-	cl, err := x.ars()
+	svc, err := x.ars()
 	if err != nil {
 		return nil, i18n.Errorf("pam.access_form_failed", err)
 	}
-	resp, err := cl.Get(context.Background(), arsRequestFormsRoute, map[string]string{"targetCategory": arsCategoryVM, "requestType": arsRequestDualControl})
-	data, err := readResponse(resp, err)
+	forms, err := svc.ListRequestForms(&arsmodels.IdsecARSListAccessRequestForms{
+		TargetCategory: arsmodels.TargetCategoryVM,
+		RequestType:    arsmodels.RequestTypeDualControl,
+	})
 	if err != nil {
-		return nil, i18n.Errorf("pam.access_form_failed", err)
+		return nil, i18n.Errorf("pam.access_form_failed", sdkError(err))
 	}
-	var doc any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, i18n.Errorf("pam.access_form_failed", i18n.T("pam.access_unreadable_response"))
-	}
-	return parseForm(doc, arsRequestDualControl), nil
+	return formFields(forms.RequestForms, arsmodels.RequestTypeDualControl), nil
 }
 
-func parseZSPRequest(m map[string]any) AccessRequest {
+// zspRequest converts an access request of ARS. The request details are the
+// answers to the request form (free keys, snake_case once read by the SDK):
+// read defensively.
+func zspRequest(in *arsmodels.IdsecARSAccessRequest) AccessRequest {
 	r := AccessRequest{Source: SourceZSP, Details: map[string]string{}}
-	if m == nil {
-		r.Status = StatusUnknown
-		return r
-	}
-	used := map[string]bool{}
-	get := func(names ...string) any {
-		for _, n := range names {
-			used[normKey(n)] = true
-		}
-		return field(m, names...)
-	}
-	r.ID = str(get("request_id", "id"))
-	r.State = str(get("request_state", "state"))
-	r.Result = str(get("request_result", "result"))
+	r.ID = in.RequestID
+	r.State = string(in.RequestState)
+	r.Result = string(in.RequestResult)
 	r.Status = zspStatus(r.State, r.Result)
-	details := asMap(get("request_details", "request_survey_input"))
+	details := in.RequestDetails
 	dused := map[string]bool{}
 	dget := func(names ...string) any {
 		for _, n := range names {
@@ -503,17 +440,23 @@ func parseZSPRequest(m map[string]any) AccessRequest {
 	if r.To.IsZero() {
 		r.To = parseTime(dget("to", "end_time", "access_to"))
 	}
-	r.Created = parseTime(get("created_at", "creation_time"))
-	for _, a := range asList(get("request_approvers", "approvers")) {
+	r.Created = parseTime(firstNonEmpty(in.CreatedAt, in.CreationTime))
+	for _, a := range in.RequestApprovers {
 		r.Approvers = appendName(r.Approvers, a)
 	}
 	r.Status = afterPeriod(r.Status, r.To)
 	keepScalars(r.Details, details, dused)
-	// Platform bookkeeping that says nothing to the user.
-	for _, k := range []string{"request_link", "requester", "associations", "request_steps", "request_outcomes", "updated_by", "updated_at", "last_update_time", "created_by"} {
-		used[normKey(k)] = true
+	// The values of the request worth showing; the rest is platform
+	// bookkeeping (link, requester, steps, outcomes, update times).
+	for k, v := range map[string]string{
+		"target_category":     in.TargetCategory,
+		"finalization_reason": in.FinalizationReason,
+		"last_executed_step":  in.LastExecutedStep,
+	} {
+		if v = strings.TrimSpace(v); v != "" {
+			r.Details[k] = v
+		}
 	}
-	keepScalars(r.Details, m, used)
 	return r
 }
 
@@ -554,6 +497,8 @@ func zspTime(date, hm, tz, defaultTime string) time.Time {
 	}
 	loc := time.UTC
 	if tz != "" {
+		// The zone database is embedded (tzdata.go): only a zone name
+		// unknown to it falls back to UTC.
 		if l, err := time.LoadLocation(tz); err == nil {
 			loc = l
 		}
@@ -572,52 +517,41 @@ func zspTime(date, hm, tz, defaultTime string) time.Time {
 	return time.Time{}
 }
 
-// parseForm reads the questions of the request form of a request type.
-func parseForm(doc any, requestType string) []FormField {
-	var form map[string]any
-	forms := asList(doc)
-	if forms == nil {
-		forms = asList(field(asMap(doc), "request_forms", "forms", "items"))
-	}
-	for _, f := range forms {
-		m := asMap(f)
-		if m == nil {
-			continue
-		}
-		if form == nil || strings.EqualFold(str(field(m, "request_type")), requestType) {
-			form = m
-		}
-	}
-	if form == nil {
-		form = asMap(doc) // a single form
-	}
-	questions := asList(field(asMap(field(form, "request_form", "form")), "questions", "fields"))
-	if questions == nil {
-		questions = asList(field(form, "questions", "fields"))
-	}
+// formFields reads the questions of the request form of a request type (the
+// first form when none is of that type).
+func formFields(forms []arsmodels.IdsecARSAccessRequestForm, requestType string) []FormField {
 	out := []FormField{}
-	for _, q := range questions {
-		m := asMap(q)
-		key := str(field(m, "key", "name", "id"))
+	if len(forms) == 0 {
+		return out
+	}
+	form := forms[0]
+	for _, f := range forms {
+		if strings.EqualFold(f.RequestType, requestType) {
+			form = f
+			break
+		}
+	}
+	for _, q := range form.RequestForm.Questions {
+		key := strings.TrimSpace(q.Key)
 		if key == "" {
 			continue
 		}
 		f := FormField{
 			Key:         key,
-			Title:       str(field(m, "title", "label")),
-			Description: str(field(m, "description", "help")),
-			Type:        strings.ToUpper(str(field(m, "value_type", "type"))),
-			Default:     str(field(m, "default", "default_value")),
+			Title:       strings.TrimSpace(q.Title),
+			Description: strings.TrimSpace(q.Description),
+			Type:        strings.ToUpper(string(q.ValueType)),
+			Default:     str(q.Default),
 			Managed:     arsManagedKeys[normKey(key)],
 		}
 		if f.Type == "" {
-			f.Type = "STRING"
+			f.Type = string(arsmodels.QueryValueTypeString)
 		}
 		// required: a boolean, or a condition on other answers (not enforced here).
-		if b, ok := field(m, "required").(bool); ok {
+		if b, ok := q.Required.(bool); ok {
 			f.Required = b
 		}
-		for _, c := range asList(field(m, "value_choices", "choices")) {
+		for _, c := range q.ValueChoices {
 			if s := str(c); s != "" {
 				f.Choices = append(f.Choices, s)
 			} else if cm := asMap(c); cm != nil {
@@ -698,6 +632,21 @@ func platformError(status int, data []byte) string {
 		}
 	}
 	return i18n.Tf("pam.http_status", status)
+}
+
+// sdkStatusError is the end of the SDK services' error for an answer that is
+// not a success: "failed to <operation> - [<status>] - [<body>]".
+var sdkStatusError = regexp.MustCompile(`(?s) - \[(\d{3})\] - \[(.*)\]$`)
+
+// sdkError gives an error of an SDK service the platform's message (see
+// platformError) when it carries the answer, unchanged otherwise.
+func sdkError(err error) error {
+	m := sdkStatusError.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	status, _ := strconv.Atoi(m[1])
+	return fmt.Errorf("%s", platformError(status, []byte(m[2])))
 }
 
 func errorText(v any, depth int) string {
@@ -781,7 +730,7 @@ func normalizeStatus(s string) string {
 		return StatusUnknown
 	case has("partial", "wait", "pend", "running", "start", "new", "open", "progress"):
 		return StatusPending
-	case has("reject", "denied", "deny", "declin"):
+	case has("reject", "denied", "deny", "declin", "disapprov"):
 		return StatusRejected
 	case has("expir"):
 		return StatusExpired
@@ -789,10 +738,36 @@ func normalizeStatus(s string) string {
 		return StatusCanceled
 	case has("fail", "invalid", "error"):
 		return StatusFailed
+	case negatedApproval(l):
+		return StatusUnknown // "Not approved", "Unconfirmed", "Inactive": never approved
 	case has("confirm", "approv", "grant", "active"):
 		return StatusApproved
 	}
 	return StatusUnknown
+}
+
+// negatedApproval tells whether a lower-case status negates an approval word:
+// preceded by "not" / "no" / "non" ("Not approved", "non-granted") or with a
+// negative prefix ("unconfirmed", "inactive").
+func negatedApproval(l string) bool {
+	words := strings.FieldsFunc(l, func(r rune) bool { return !unicode.IsLetter(r) })
+	for i, w := range words {
+		for _, stem := range []string{"confirm", "approv", "grant", "active"} {
+			at := strings.Index(w, stem)
+			if at < 0 {
+				continue
+			}
+			switch w[:at] {
+			case "un", "in", "non", "not":
+				return true
+			case "":
+				if i > 0 && (words[i-1] == "not" || words[i-1] == "no" || words[i-1] == "non") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // normKey compares keys without case, underscores nor dashes
@@ -848,17 +823,6 @@ func str(v any) string {
 		return x.String()
 	}
 	return ""
-}
-
-func number(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return f, err == nil
-	}
-	return 0, false
 }
 
 func firstNonEmpty(values ...string) string {

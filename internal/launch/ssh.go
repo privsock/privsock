@@ -2,6 +2,7 @@ package launch
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -66,26 +67,46 @@ func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway strin
 	}
 	sshArgv = append(sshArgv, connUser+"@"+gateway)
 
+	argv, err := terminalCommand(runtime.GOOS, exec.LookPath, terminalTpl, title, sshArgv)
+	if err == nil {
+		err = startDetached(exec.Command(argv[0], argv[1:]...))
+	}
+	if err != nil {
+		os.Remove(keyPath) // no ssh will read it
+	}
+	return err
+}
+
+// terminalCommand is the command opening a terminal that runs sshArgv: the
+// custom template when set, else the system's terminal (goos, lookPath finds
+// the programs).
+func terminalCommand(goos string, lookPath func(string) (string, error), terminalTpl, title string, sshArgv []string) ([]string, error) {
 	if terminalTpl != "" {
 		parts, err := SplitArgs(terminalTpl)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var argv []string
+		hasSSH := false
 		for _, p := range parts {
 			if p == "{ssh}" {
 				argv = append(argv, sshArgv...)
+				hasSSH = true
 			} else {
 				argv = append(argv, strings.ReplaceAll(p, "{title}", title))
 			}
 		}
 		if len(argv) == 0 {
-			return i18n.Error("launch.empty_terminal_command")
+			return nil, i18n.Error("launch.empty_terminal_command")
 		}
-		return exec.Command(argv[0], argv[1:]...).Start()
+		if !hasSSH {
+			// The terminal would open without ssh.
+			return nil, i18n.Error("launch.terminal_command_without_ssh")
+		}
+		return argv, nil
 	}
 
-	switch runtime.GOOS {
+	switch goos {
 	case "darwin":
 		quoted := make([]string, len(sshArgv))
 		for i, a := range sshArgv {
@@ -96,14 +117,20 @@ func LaunchExternalSSH(sshPath, terminalTpl, title, key, connUser, gateway strin
 	activate
 	do script "%s"
 end tell`, strings.ReplaceAll(strings.ReplaceAll(line, `\`, `\\`), `"`, `\"`))
-		return exec.Command("osascript", "-e", script).Start()
+		return []string{"osascript", "-e", script}, nil
 
 	case "windows":
-		if wt, err := exec.LookPath("wt.exe"); err == nil {
-			return exec.Command(wt, append([]string{"new-tab", "--title", title}, sshArgv...)...).Start()
+		if wt, err := lookPath("wt.exe"); err == nil {
+			// wt.exe splits its whole command line into commands at each ";"
+			// (the title's, the ssh arguments'): "\;" is a literal one.
+			argv := []string{wt, "new-tab", "--title", wtEscape(title)}
+			for _, a := range sshArgv {
+				argv = append(argv, wtEscape(a))
+			}
+			return argv, nil
 		}
 		// The empty argument is the window title expected by "start" (Go renders it as "").
-		return exec.Command("cmd.exe", append([]string{"/c", "start", ""}, sshArgv...)...).Start()
+		return append([]string{"cmd.exe", "/c", "start", ""}, sshArgv...), nil
 
 	default:
 		terminals := []struct {
@@ -121,10 +148,15 @@ end tell`, strings.ReplaceAll(strings.ReplaceAll(line, `\`, `\\`), `"`, `\"`))
 			{"xterm", []string{"-T", title, "-e"}},
 		}
 		for _, t := range terminals {
-			if p, err := exec.LookPath(t.bin); err == nil {
-				return exec.Command(p, append(t.args, sshArgv...)...).Start()
+			if p, err := lookPath(t.bin); err == nil {
+				return append(append([]string{p}, t.args...), sshArgv...), nil
 			}
 		}
-		return i18n.Error("launch.no_terminal_emulator_found")
+		return nil, i18n.Error("launch.no_terminal_emulator_found")
 	}
+}
+
+// wtEscape escapes the command separator of wt.exe.
+func wtEscape(s string) string {
+	return strings.ReplaceAll(s, ";", `\;`)
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppWindow, ExternalLink, Power, RotateCw, ShieldCheck } from 'lucide-react';
 import { api, errorMessage, Protocol } from '../api';
 import { ConnectCard } from '../components/ConnectStepper';
@@ -39,6 +39,10 @@ export default function PsmTab(p: PsmTabProps) {
   const progress = useTabProgress(p.tabId);
   const [browser, setBrowser] = useState<{ opened?: boolean; error?: string }>({});
   const shown = p.window === true && p.status === 'connected';
+  // Reload asks a new request (one-time): the browser can be offered again.
+  useEffect(() => {
+    if (p.status === 'connecting') setBrowser({});
+  }, [p.status]);
 
   const showWindow = async () => {
     if (!(await api.psmFocus(p.tabId).catch(() => false))) p.onStatus(p.tabId, 'closed');

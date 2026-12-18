@@ -1,53 +1,83 @@
 package pam
 
 import (
-	"context"
-	"io"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/targetplatforms"
 )
+
+// vaultAt is the session's target platforms service (SDK) and vault client,
+// sending to baseURL instead of the vault host they resolved from the token.
+func vaultAt(t *testing.T, baseURL string) (platformsFn, getterFn) {
+	t.Helper()
+	c := testPAMClient(t)
+	platforms, err := targetplatforms.NewIdsecPCloudTargetPlatformsService(c.isp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := platforms.ISPClient().BaseURL; got != "https://acme.privilegecloud.example.cloud/passwordvault" {
+		t.Fatalf("vault host %q", got)
+	}
+	platforms.ISPClient().BaseURL = baseURL + "/passwordvault"
+	vault, err := accounts.NewIdsecPCloudAccountsService(c.isp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault.ISPClient().BaseURL = baseURL
+	return platforms.List, vault.ISPClient().Get
+}
 
 // The vault's answers seen on a tenant (target platforms, then the PSM
 // connectors of one).
-func fakeVaultGet(calls *[]string) getterFn {
-	return func(_ context.Context, route string, _ interface{}) (*http.Response, error) {
-		*calls = append(*calls, route)
-		body, code := `{"ErrorCode":"PLTWS0002","ErrorMessage":"Platform id 0 was not found."}`, 404
-		switch route {
-		case targetPlatformsRoute:
-			body, code = `{"Platforms":[{"ID":19,"PlatformID":"UnixSSHKeys"},{"ID":5,"PlatformID":"WinServerLocal"},{"ID":65,"PlatformID":"JCORP-WindowsDomainAccount"}],"Total":3}`, 200
-		case "/PasswordVault/API/Platforms/Targets/19/PrivilegedSessionManagement":
-			body, code = `{"PSMConnectors":[{"PSMConnectorID":"PSM-SSH","Enabled":true},{"PSMConnectorID":"PSM-WinSCP","Enabled":false},{"PSMConnectorID":"PSMP-SSH","Enabled":true}]}`, 200
-		case "/PasswordVault/API/Platforms/Targets/65/PrivilegedSessionManagement":
-			body, code = `{"PSMConnectors":[{"PSMConnectorID":"PSM-RDP-JCORP","Enabled":true}]}`, 200
-		}
-		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
-	}
+func fakeVaultPlatforms(t *testing.T) *platformServer {
+	return newPlatformServer(t, map[string]fakeReply{
+		"GET /passwordvault/api/platforms/targets":                                {body: `{"Platforms":[{"ID":19,"PlatformID":"UnixSSHKeys","Name":"Unix via SSH Keys"},{"ID":5,"PlatformID":"WinServerLocal"},{"ID":65,"PlatformID":"JCORP-WindowsDomainAccount"}],"Total":3}`},
+		"GET /PasswordVault/API/Platforms/Targets/19/PrivilegedSessionManagement": {body: `{"PSMConnectors":[{"PSMConnectorID":"PSM-SSH","Enabled":true},{"PSMConnectorID":"PSM-WinSCP","Enabled":false},{"PSMConnectorID":"PSMP-SSH","Enabled":true}]}`},
+		"GET /PasswordVault/API/Platforms/Targets/65/PrivilegedSessionManagement": {body: `{"PSMConnectors":[{"PSMConnectorID":"PSM-RDP-JCORP","Enabled":true}]}`},
+		"GET /PasswordVault/API/Platforms/Targets/5/PrivilegedSessionManagement":  {status: 404, body: `{"ErrorCode":"PLTWS0002","ErrorMessage":"Platform id 5 was not found."}`},
+	})
 }
 
 func TestPSMComponentsLookup(t *testing.T) {
-	var calls []string
+	srv := fakeVaultPlatforms(t)
+	list, get := vaultAt(t, srv.URL)
 	var pc psmComponentCache
-	get := fakeVaultGet(&calls)
-	list, err := pc.lookup(get, "unixsshkeys") // asset platform names are matched case-insensitively
-	if err != nil || strings.Join(list, ",") != "PSM-SSH,PSMP-SSH" {
-		t.Fatalf("UnixSSHKeys: %v %v", list, err)
+	got, err := pc.lookup(list, get, "unixsshkeys") // asset platform names are matched case-insensitively; PSMP-* left out
+	if err != nil || strings.Join(got, ",") != "PSM-SSH" {
+		t.Fatalf("UnixSSHKeys: %v %v", got, err)
 	}
-	if list, _ := pc.lookup(get, "JCORP-WindowsDomainAccount"); strings.Join(list, ",") != "PSM-RDP-JCORP" {
-		t.Fatalf("JCORP: %v", list)
+	if got, _ := pc.lookup(list, get, "JCORP-WindowsDomainAccount"); strings.Join(got, ",") != "PSM-RDP-JCORP" {
+		t.Fatalf("JCORP: %v", got)
 	}
 	// Cached: the platform list once, each platform once.
-	_, _ = pc.lookup(get, "UnixSSHKeys")
-	if len(calls) != 3 {
-		t.Fatalf("calls %v", calls)
+	_, _ = pc.lookup(list, get, "UnixSSHKeys")
+	if srv.count() != 3 {
+		t.Fatalf("calls %+v", srv.calls)
 	}
-	if _, err := pc.lookup(get, "Unknown"); err == nil {
+	if _, err := pc.lookup(list, get, "WinServerLocal"); err == nil || !strings.Contains(err.Error(), "PLTWS0002: Platform id 5 was not found.") {
+		t.Fatalf("vault refusal: %v", err)
+	}
+	if _, err := pc.lookup(list, get, "Unknown"); err == nil {
 		t.Fatal("unknown platform accepted")
 	}
-	if _, err := pc.lookup(get, ""); err == nil {
+	if _, err := pc.lookup(list, get, ""); err == nil {
 		t.Fatal("empty platform accepted")
+	}
+
+	// The vault refuses to list its platforms: its message, nothing cached.
+	srv = newPlatformServer(t, map[string]fakeReply{
+		"GET /passwordvault/api/platforms/targets": {status: 403, body: `{"ErrorCode":"PASWS013E","ErrorMessage":"You are not authorized"}`},
+	})
+	list, get = vaultAt(t, srv.URL)
+	pc = psmComponentCache{}
+	if _, err := pc.lookup(list, get, "UnixSSHKeys"); err == nil || !strings.Contains(err.Error(), "PASWS013E: You are not authorized") {
+		t.Fatalf("list refusal: %v", err)
+	}
+	if pc.platformID != nil {
+		t.Fatal("refusal cached")
 	}
 }
 

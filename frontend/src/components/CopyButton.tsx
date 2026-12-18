@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { api } from '../api';
+import { t } from '../i18n';
+import { useRunAction } from './runAction';
 
-/** Copies a text to the clipboard; `copied` stays true for a moment (timer cleared on unmount). */
+/**
+ * Copies a text to the clipboard; `copied` stays true for a moment (timer
+ * cleared on unmount). A failure is shown as an error toast.
+ */
 export function useCopied(ms = 1500): [boolean, (text: string) => Promise<void>] {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const run = useRunAction();
   useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = async (text: string) => {
-    await api.copy(text);
-    setCopied(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), ms);
-  };
+  const copy = (text: string) =>
+    run(t('common.copy_failed'), async () => {
+      await api.copy(text);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), ms);
+    });
   return [copied, copy];
 }
 

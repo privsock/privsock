@@ -85,10 +85,13 @@ export default function NavTree(props: Props) {
   }, [selectedId]);
   const isOpen = (id: string) => (forceOpen ? !collapsed.has(id) : expanded.has(id));
 
+  // Under the row, or at the top of the tree when the row is scrolled out of view (not rendered).
   const menuAt = (i: number) => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-row="${i}"]`);
     const r = el?.getBoundingClientRect();
-    if (r) onContextMenu({ clientX: r.left + 40, clientY: r.bottom, preventDefault: () => {} }, rows[i].node);
+    const tree = ref.current?.getBoundingClientRect();
+    const at = r ? { clientX: r.left + 40, clientY: r.bottom } : tree ? { clientX: tree.left + 40, clientY: tree.top } : null;
+    if (at && rows[i]) onContextMenu({ ...at, preventDefault: () => {} }, rows[i].node);
   };
 
   const onKey = (e: KeyboardEvent) => {

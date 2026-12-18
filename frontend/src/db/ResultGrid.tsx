@@ -348,7 +348,7 @@ export default function ResultGrid(p: ResultGridProps) {
       return;
     }
     const page = Math.max(1, Math.floor((height - HEAD_H) / ROW_H) - 1);
-    const extend = e.shiftKey && k !== 'Tab' && s.ranges.length > 0;
+    const extend = e.shiftKey && s.ranges.length > 0;
     const end = s.ranges[s.ranges.length - 1];
     let row = extend ? end.r2 : f.row;
     let col = extend ? end.c2 : f.col;
@@ -364,8 +364,7 @@ export default function ResultGrid(p: ResultGridProps) {
     } else if (k === 'End') {
       col = columns.length - 1;
       if (mod) row = rows.length - 1;
-    } else if (k === 'Tab') col = e.shiftKey ? col - 1 : col + 1;
-    else return;
+    } else return; // Tab included: the focus leaves the grid (arrows move inside it)
     e.preventDefault();
     row = Math.max(0, Math.min(rows.length - 1, row));
     col = Math.max(0, Math.min(columns.length - 1, col));

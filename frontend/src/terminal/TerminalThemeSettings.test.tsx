@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Settings } from '../api';
 import { AskProvider } from '../components/Ask';
+import { setLanguage } from '../i18n';
 import TerminalThemeSettings from './TerminalThemeSettings';
 import { customColors, resolveTerminalTheme } from './themes';
 
@@ -17,6 +18,8 @@ vi.mock('../api', () => ({
   },
 }));
 
+// The texts below are the French ones.
+beforeAll(() => setLanguage('fr'));
 afterEach(cleanup);
 
 // Holds the settings like the settings dialog does, exposing the latest value.
@@ -78,6 +81,14 @@ describe('TerminalThemeSettings', () => {
     fireEvent.input(screen.getByLabelText('Rouge vif', { selector: 'input[type=color]' }), { target: { value: '#ff0000' } });
     expect(current.terminalThemes![0].colors.brightRed).toBe('#ff0000');
     expect(resolveTerminalTheme(current).background).toBe('#101010');
+  });
+
+  it('customizes an unknown theme (removed meanwhile) as the automatic one', async () => {
+    const user = setup({ terminalTheme: 'custom-gone' });
+    await user.click(screen.getByRole('button', { name: /Personnaliser/ }));
+    const th = current.terminalThemes![0];
+    expect(th.name).toMatch(/^Automatique/);
+    expect(th.base).toBe('pam-dark'); // the automatic theme of the dark interface
   });
 
   it('keeps the previous color while a hex value is being typed', async () => {

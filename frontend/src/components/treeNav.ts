@@ -48,10 +48,10 @@ export function treeNavKey(e: { key: string; shiftKey: boolean }, rows: NavRow[]
       go(rows.length - 1);
       return true;
     case 'PageDown':
-      go(idx + PAGE);
+      go(idx < 0 ? 0 : idx + PAGE);
       return true;
     case 'PageUp':
-      go(idx - PAGE);
+      go(idx < 0 ? 0 : idx - PAGE);
       return true;
     case 'ArrowRight':
       if (!cur || !h.expandable(cur.id)) return true;

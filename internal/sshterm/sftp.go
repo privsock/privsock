@@ -48,6 +48,10 @@ func OpenSSHSFTPArgs(keyPath, knownHosts, user, host string, port int) []string 
 		"-s", user+"@"+host, "sftp")
 }
 
+// sshWaitDelay bounds how long closing an SFTP session waits for ssh's
+// output pipes once ssh has exited.
+const sshWaitDelay = 2 * time.Second
+
 // sftpOpenTimeout bounds the SFTP handshake: a gateway that accepts the
 // subsystem but never answers it must not leave the tab waiting forever.
 var sftpOpenTimeout = 30 * time.Second
@@ -65,6 +69,9 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	hideWindow(cmd)
 	stderr := &capped{max: 64 << 10}
 	cmd.Stderr = stderr
+	// A child of ssh (the network proxy's ProxyCommand) may keep its error
+	// output open once ssh is gone: Wait does not wait for it longer.
+	cmd.WaitDelay = sshWaitDelay
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cleanup()

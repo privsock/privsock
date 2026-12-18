@@ -8,7 +8,6 @@
 package sshterm
 
 import (
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -107,7 +106,7 @@ type Manager struct {
 // It removes the key files left behind by a previous run that did not end
 // normally.
 func NewManager(dataDir string, events Events) *Manager {
-	sweepStaleKeys(os.TempDir(), staleKeyAge)
+	sweepStaleKeys(keySweepDir(), staleKeyAge)
 	return &Manager{
 		sessions:   map[string]*session{},
 		events:     events,

@@ -1,6 +1,6 @@
 import type { Connection, Settings } from './api';
 import { accessLabel } from './components/icons';
-import { t } from './i18n';
+import { locale, t } from './i18n';
 
 export type FolderIcon = 'pam' | 'local' | 'folder' | 'star' | 'clock';
 
@@ -44,7 +44,7 @@ function groupKey(c: Connection, groupBy: Settings['groupBy']): string {
     case 'domain':
       return c.domain || t('tree.no_domain');
     case 'platform':
-      return c.platformType || c.osType || (c.protocol === 'rdp' ? 'Windows' : 'Linux / Unix');
+      return c.platformType || c.osType || (c.protocol === 'rdp' ? t('tree.platform_windows') : t('tree.platform_linux_unix'));
     case 'access':
       return accessLabel(c);
     case 'network':
@@ -58,7 +58,7 @@ const byName = (a: TreeNode, b: TreeNode) => {
   if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
   const an = a.kind === 'folder' ? a.name : a.conn.name;
   const bn = b.kind === 'folder' ? b.name : b.conn.name;
-  return an.localeCompare(bn, 'fr', { sensitivity: 'base', numeric: true });
+  return an.localeCompare(bn, locale(), { sensitivity: 'base', numeric: true });
 };
 
 function finalize(node: FolderNode): FolderNode {
@@ -103,9 +103,9 @@ export function buildTree(conns: Connection[], groupBy: Settings['groupBy'], vie
   const tenants = [...new Set(conns.filter((x) => x.source === 'pam').map((x) => x.tenant))];
   const roots = new Map<string, FolderNode>();
   if (tenants.length > 1) {
-    for (const tn of tenants) roots.set(tn, folder(tenantRoot(tn), `PAM · ${tn}`, 'pam'));
+    for (const tn of tenants) roots.set(tn, folder(tenantRoot(tn), t('tree.pam_root_tenant', { tenant: tn }), 'pam'));
   } else {
-    roots.set(tenants[0] ?? '', folder(ROOT_PAM, 'PAM', 'pam'));
+    roots.set(tenants[0] ?? '', folder(ROOT_PAM, t('tree.pam_root'), 'pam'));
   }
   const groups = new Map<string, FolderNode>();
   for (const c of pamConns) {

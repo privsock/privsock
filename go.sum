@@ -57,8 +57,8 @@ github.com/creack/pty v1.1.7/go.mod h1:lj5s0c3V2DBrqTV7llrYr5NG6My20zk30Fl46Y7Do
 github.com/creack/pty v1.1.17/go.mod h1:MOBLtS5ELjhRRrroQr9kyvTxUAFNvYEK993ew/Vr4O4=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
-github.com/cyberark/idsec-sdk-golang v0.14.0 h1:e0QaGPSyq0OHJMgB8NS/oi7cM9Li1a2cOI15fEU5W4Q=
-github.com/cyberark/idsec-sdk-golang v0.14.0/go.mod h1:9eZ0SUuXkD7gDMAF9VQgrADVD9NAyG4bXrs1w1V7WJI=
+github.com/cyberark/idsec-sdk-golang v0.15.0 h1:5O1275ClqCB8oH6RK2eVR4ziob08i6Xn7bk596C74nI=
+github.com/cyberark/idsec-sdk-golang v0.15.0/go.mod h1:9eZ0SUuXkD7gDMAF9VQgrADVD9NAyG4bXrs1w1V7WJI=
 github.com/danieljoos/wincred v1.2.3 h1:v7dZC2x32Ut3nEfRH+vhoZGvN72+dQ/snVXo/vMFLdQ=
 github.com/danieljoos/wincred v1.2.3/go.mod h1:6qqX0WNrS4RzPZ1tnroDzq9kY3fu1KwE7MRLQK4X0bs=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

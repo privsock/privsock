@@ -58,19 +58,25 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
   const [error, setError] = useState('');
   const answerRef = useRef<HTMLInputElement>(null);
 
+  // The fields are prefilled once from the settings: settings saved later
+  // (proxy, settings:changed) must not replace what the user typed.
+  const prefilled = useRef(false);
   useEffect(() => {
-    // Another tenant: usually another account, on another subdomain.
     if (settings) setProxy({ proxyMode: settings.proxyMode, proxyUrl: settings.proxyUrl });
-    if (!settings || dialog) return;
+    // Another tenant: usually another account, on another subdomain.
+    if (!settings || dialog || prefilled.current) return;
+    prefilled.current = true;
     setUsername(settings.lastUsername || '');
     setSubdomain(settings.tenantSubdomain || '');
     setIdentityUrl(settings.identityUrl || '');
     if (settings.tenantSubdomain || settings.identityUrl) setAdvanced(true);
   }, [settings]);
 
-  // Asynchronous transitions (push approved, IdP done, timeout...) come as events.
+  // Asynchronous transitions (push approved, IdP done, timeout...) come as
+  // events; applied with the latest callbacks.
+  const applyRef = useRef<(s: AuthStep) => void>(() => {});
   useEffect(() => {
-    return api.on('auth:step', (s: AuthStep) => apply(s));
+    return api.on('auth:step', (s: AuthStep) => applyRef.current(s));
   }, []);
 
   useEffect(() => {
@@ -93,17 +99,25 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
     setError('');
     setStep(s);
   };
+  applyRef.current = apply;
 
+  // Each request and each cancel is a generation: the answer of a request
+  // canceled meanwhile (Back, closed) is dropped, error included, and does
+  // not end the busy state of a newer one.
+  const generation = useRef(0);
   const run = async (fn: () => Promise<AuthStep>) => {
+    const gen = ++generation.current;
     setBusy(true);
     setError('');
     try {
-      apply(await fn());
+      const s = await fn();
+      if (gen === generation.current) apply(s);
     } catch (e) {
+      if (gen !== generation.current) return;
       setError(errorMessage(e));
       setStep(null);
     } finally {
-      setBusy(false);
+      if (gen === generation.current) setBusy(false);
     }
   };
 
@@ -118,14 +132,19 @@ export default function Login({ settings, onLoggedIn, version, onClose }: Props)
     run(() => api.authAnswer(answer));
   };
 
+  // Canceling cannot fail in a way the user can act on: the dialog is reset anyway.
+  const authCancel = () => void api.authCancel().catch(() => {});
+
   const cancel = () => {
-    api.authCancel();
+    generation.current++;
+    authCancel();
     setStep(null);
     setBusy(false);
   };
 
   const close = () => {
-    api.authCancel();
+    generation.current++;
+    authCancel();
     onClose?.();
   };
 

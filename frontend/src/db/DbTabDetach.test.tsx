@@ -119,6 +119,27 @@ describe('detached database window', () => {
     expect(mocks.dbapi.close).not.toHaveBeenCalled();
   });
 
+  it('stays in the window, with the reason, when its snapshot cannot be saved', async () => {
+    mocks.api.dbTabStateGet.mockResolvedValue(JSON.stringify(snapshot()));
+    render(wrap(<DetachedDb info={info} />));
+    await screen.findByTestId('console');
+    await act(async () => {});
+    mocks.api.dbTabStateSet.mockRejectedValue(new Error('state store full'));
+    await userEvent.click(screen.getByRole('button', { name: t('rdp.reattach') }));
+    expect(await screen.findByText('state store full')).toBeTruthy();
+    expect(mocks.api.sessionAttach).not.toHaveBeenCalled();
+  });
+
+  it('says why the command-line client did not open in the main window', async () => {
+    mocks.api.dbTabStateGet.mockResolvedValue(JSON.stringify(snapshot()));
+    mocks.api.dbOpenCLI.mockRejectedValue(new Error('no main window'));
+    render(wrap(<DetachedDb info={info} />));
+    await screen.findByTestId('console');
+    await act(async () => {});
+    await userEvent.click(screen.getByRole('button', { name: t('db.open_cli_on', { cli: 'psql', db: 'shop' }) }));
+    expect(await screen.findByText('no main window')).toBeTruthy();
+  });
+
   it('shows the closed state when the engine tab is gone', async () => {
     mocks.api.dbTabStateGet.mockResolvedValue(JSON.stringify(snapshot()));
     mocks.dbapi.info.mockRejectedValue(new Error('gone'));
@@ -151,6 +172,33 @@ describe('database tab of the main window', () => {
     expect((await screen.findByTestId('console')).textContent).toBe(`${consoleId}|select 2|auto`);
     expect(mocks.dbapi.open).toHaveBeenCalledOnce(); // no new connection
     expect(mocks.api.dbTabStateSet).toHaveBeenLastCalledWith('db-1', '');
+  });
+
+  it('restores nothing when detached again before the snapshot came back', async () => {
+    const { rerender } = render(wrap(<DbTab {...props} detached onAttach={vi.fn()} />));
+    await act(async () => {});
+    let give!: (v: string) => void;
+    mocks.api.dbTabStateGet.mockReturnValue(new Promise<string>((r) => (give = r)));
+    rerender(wrap(<DbTab {...props} detached={false} onAttach={vi.fn()} />));
+    rerender(wrap(<DbTab {...props} detached onAttach={vi.fn()} />));
+    await act(async () => give(JSON.stringify(snapshot())));
+    // The snapshot stays for the next return; the detached notice stays.
+    expect(mocks.api.dbTabStateSet).not.toHaveBeenCalledWith('db-1', '');
+    expect(mocks.dbapi.info).not.toHaveBeenCalled();
+    expect(screen.getByText(plain(t('rdp.session_displayed_in_separate')))).toBeTruthy();
+  });
+
+  it('registers its detach once, and unregisters through the latest callback', async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender, unmount } = render(wrap(<DbTab {...props} registerDetach={first} />));
+    await act(async () => {});
+    rerender(wrap(<DbTab {...props} registerDetach={latest} />));
+    expect(first).toHaveBeenCalledOnce();
+    expect(first.mock.calls[0][0]).toBeTypeOf('function');
+    unmount();
+    expect(latest).toHaveBeenCalledWith(null);
+    expect(first).toHaveBeenCalledOnce();
   });
 
   it('refuses to detach with unsaved data changes', async () => {

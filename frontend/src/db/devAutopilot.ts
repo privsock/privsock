@@ -3,6 +3,8 @@
 // and a DDL — and reports each step on the application's standard output, so
 // that the whole UI can be checked against a local server (tools/devpg).
 import { api } from '../api';
+import { t } from '../i18n';
+import { groupLabel } from './explorer-model';
 
 const log = (msg: string) => api.benchReport(`autopilot: ${msg}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -12,7 +14,7 @@ async function waitFor<T>(find: () => T | null | undefined, what: string, timeou
   for (;;) {
     const v = find();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`introuvable : ${what}`);
+    if (Date.now() > end) throw new Error(`not found: ${what}`);
     await sleep(100);
   }
 }
@@ -32,7 +34,7 @@ async function expand(label: string) {
   const r = await waitFor(() => row(label), label);
   if (r.getAttribute('aria-expanded') === 'true') return;
   mouse(r.querySelector('.db-chevron')!, 'mousedown');
-  await waitFor(() => row(label)?.getAttribute('aria-expanded') === 'true', `${label} ouvert`);
+  await waitFor(() => row(label)?.getAttribute('aria-expanded') === 'true', `${label} expanded`);
 }
 
 async function open(label: string) {
@@ -52,40 +54,42 @@ export async function runAutopilot() {
     await expand('shop');
     await waitFor(() => row('public'), 'public');
     await expand('public');
-    await expand('Tables');
-    await step('arbre déplié');
+    await expand(groupLabel('tables'));
+    await step('tree expanded');
 
     await open('orders');
-    await waitFor(() => document.querySelector('.rg-row'), 'grille');
-    await step('données de orders');
+    await waitFor(() => document.querySelector('.rg-row'), 'grid');
+    await step('data of orders');
 
+    // "Open in console" of the data editor: a console with its SELECT.
+    const consoleLabel = t('db.open_in_console');
     const consoleBtn = await waitFor(
-      () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Console'),
-      'bouton Console',
+      () => [...document.querySelectorAll<HTMLButtonElement>('.dbe button')].find((b) => b.textContent?.trim() === consoleLabel),
+      consoleLabel,
     );
     consoleBtn.click();
-    const content = await waitFor(() => document.querySelector<HTMLElement>('.cm-content'), 'éditeur SQL', 15000);
+    const content = await waitFor(() => document.querySelector<HTMLElement>('.db-page:not([style*="none"]) .cm-content'), 'SQL editor', 15000);
     const { EditorView } = await import('@codemirror/view');
     const view = EditorView.findFromDOM(content)!;
     const sql = "SELECT c.name, count(o.*) AS orders, sum(o.amount) AS total\nFROM customers c JOIN orders o ON o.customer_id = c.id\nGROUP BY c.name ORDER BY total DESC LIMIT 20;\nRAISE_ERROR_HERE;";
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: sql }, selection: { anchor: 10 } });
     view.focus();
     content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: !navigator.platform.startsWith('Mac'), bubbles: true, cancelable: true }));
-    await step('requête exécutée', 4000);
+    await step('query executed', 4000);
 
     view.dispatch({ selection: { anchor: sql.length - 3 } });
     content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: !navigator.platform.startsWith('Mac'), bubbles: true, cancelable: true }));
-    await step('erreur affichée', 4000);
+    await step('error shown', 4000);
 
-    await expand('Rôles');
+    await expand(t('db.roles'));
     await open('analyst');
-    await step('rôle analyst');
+    await step('role analyst');
 
-    await expand('Fonctions');
+    await expand(groupLabel('functions'));
     await open('order_count');
-    await step('DDL de order_count');
-    log('terminé');
+    await step('DDL of order_count');
+    log('done');
   } catch (e) {
-    log(`échec : ${e instanceof Error ? e.message : String(e)}`);
+    log(`failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 }

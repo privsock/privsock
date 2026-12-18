@@ -46,7 +46,7 @@ func (m *Manager) DDL(tabID, db, kind, schema, name string) (string, error) {
 		if !ok {
 			return "", i18n.Errorf("mysql.object_not_found", name)
 		}
-		d, err := tableDetails(ctx, pool, schema, table)
+		d, err := tableDetails(ctx, pool, schema, table, m.noBackslash(tabID))
 		if err != nil {
 			return "", err
 		}
@@ -58,12 +58,14 @@ func (m *Manager) DDL(tabID, db, kind, schema, name string) (string, error) {
 		return "", i18n.Errorf("mysql.object_not_found", name)
 	case "role":
 		user, host := splitAccount(name)
-		acct := account(user, host)
+		acct := account(user, host, m.noBackslash(tabID))
 		def, err := showCreate(ctx, pool, "SHOW CREATE USER "+acct, 0)
 		if err != nil {
 			def = "CREATE USER " + acct + ";\n"
 		}
 		var grants []string
+		// SHOW GRANTS FOR another account needs privileges: the definition
+		// without its grants then.
 		_ = queryRows(ctx, pool, "SHOW GRANTS FOR "+acct, nil, func(c []sql.NullString) { grants = append(grants, c[0].String+";") })
 		if len(grants) > 0 {
 			def += strings.Join(grants, "\n") + "\n"

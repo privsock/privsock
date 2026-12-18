@@ -56,7 +56,15 @@ type stageTracker struct {
 	host     string
 	refused  error              // error message of the proxy: the other addresses are not tried
 	onStage  func(stage string) // progress reported to the application (nil = none)
+
+	// detached: the connection attempt the tracker follows is over (Open
+	// returned); the hooks stay on the pool's configuration but let the
+	// later connections through untouched (no stages, no refusal kept).
+	detached atomic.Bool
 }
+
+// detach stops following the connections (see detached).
+func (s *stageTracker) detach() { s.detached.Store(true) }
 
 func (s *stageTracker) mark(d *time.Duration, what string) {
 	s.mu.Lock()
@@ -72,6 +80,9 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 	s.host = cfg.Host
 	dial := cfg.DialFunc
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if s.detached.Load() {
+			return dial(ctx, network, addr)
+		}
 		// Refused by the proxy (which can take 30 s): trying its other
 		// addresses would only double the wait for the same answer.
 		s.mu.Lock()
@@ -89,6 +100,9 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 		return c, err
 	}
 	cfg.AfterNetConnect = func(_ context.Context, _ *pgconn.Config, c net.Conn) (net.Conn, error) {
+		if s.detached.Load() {
+			return c, nil
+		}
 		s.mark(&s.tls, "tls established")
 		if s.onStage != nil {
 			// The proxy is reached: it now authenticates and connects to the target.
@@ -98,7 +112,9 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 	}
 	validate := cfg.ValidateConnect
 	cfg.ValidateConnect = func(ctx context.Context, c *pgconn.PgConn) error {
-		s.mark(&s.auth, "authenticated")
+		if !s.detached.Load() {
+			s.mark(&s.auth, "authenticated")
+		}
 		if validate != nil {
 			return validate(ctx, c)
 		}

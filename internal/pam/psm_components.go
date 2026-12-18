@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/targetplatforms"
+	tpmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/targetplatforms/models"
 )
 
 // PSM connection components: each target platform of the vault enables its
@@ -18,17 +20,20 @@ import (
 // the relevant connection component": the component is chosen among the
 // enabled ones of the account's platform.
 //
-//	GET /PasswordVault/API/Platforms/Targets → {"Platforms":[{"ID":19,"PlatformID":"UnixSSHKeys",…}]}
+//	the SDK's target platforms list (pcloud/targetplatforms) → numeric ID of
+//	    the platform name ("UnixSSHKeys" → 19)
 //	GET /PasswordVault/API/Platforms/Targets/19/PrivilegedSessionManagement
 //	    → {"PSMConnectors":[{"PSMConnectorID":"PSM-SSH","Enabled":true},…],…}
+//	    (documented, no SDK equivalent)
 
-const (
-	targetPlatformsRoute = "/PasswordVault/API/Platforms/Targets"
-	platformSessionRoute = "/PasswordVault/API/Platforms/Targets/%d/PrivilegedSessionManagement"
-)
+const platformSessionRoute = "/PasswordVault/API/Platforms/Targets/%d/PrivilegedSessionManagement"
 
 // getterFn is the HTTP GET of the vault client.
 type getterFn func(ctx context.Context, route string, params interface{}) (*http.Response, error)
+
+// platformsFn lists the vault's target platforms (the SDK's
+// IdsecPCloudTargetPlatformsService.List).
+type platformsFn func() ([]*tpmodels.IdsecPCloudTargetPlatform, error)
 
 // psmComponentCache keeps, for a session, the target platform IDs and the
 // enabled components of each platform (they change rarely).
@@ -38,25 +43,26 @@ type psmComponentCache struct {
 	components map[string][]string // platform name (lower case) → enabled components
 }
 
-// PSMComponents returns the connection components enabled on a target
-// platform of the vault (its name, e.g. "UnixSSHKeys", the asset's
-// PlatformID). An error when the vault refuses to describe its platforms
+// PSMComponents returns the session components (SessionComponents: PSMP-*
+// left out) enabled on a target platform of the vault (its name, e.g.
+// "UnixSSHKeys", the asset's PlatformID). An error when the vault refuses to describe its platforms
 // (the caller then keeps the configured component).
 func (c *Client) PSMComponents(platform string) ([]string, error) {
 	if _, err := c.currentToken(); err != nil {
+		return nil, err
+	}
+	platforms, err := targetplatforms.NewIdsecPCloudTargetPlatformsService(c.isp)
+	if err != nil {
 		return nil, err
 	}
 	vault, err := accounts.NewIdsecPCloudAccountsService(c.isp)
 	if err != nil {
 		return nil, err
 	}
-	cl := vault.ISPClient()
-	return c.psmCache.lookup(func(ctx context.Context, route string, params interface{}) (*http.Response, error) {
-		return cl.Get(ctx, route, params)
-	}, platform)
+	return c.psmCache.lookup(platforms.List, vault.ISPClient().Get, platform)
 }
 
-func (pc *psmComponentCache) lookup(get getterFn, platform string) ([]string, error) {
+func (pc *psmComponentCache) lookup(listPlatforms platformsFn, get getterFn, platform string) ([]string, error) {
 	key := strings.ToLower(strings.TrimSpace(platform))
 	if key == "" {
 		return nil, fmt.Errorf("no platform")
@@ -70,18 +76,15 @@ func (pc *psmComponentCache) lookup(get getterFn, platform string) ([]string, er
 	pc.mu.Unlock()
 
 	if ids == nil {
-		var resp struct {
-			Platforms []struct {
-				ID         int    `json:"ID"`
-				PlatformID string `json:"PlatformID"`
-			} `json:"Platforms"`
-		}
-		if err := getJSON(get, targetPlatformsRoute, &resp); err != nil {
-			return nil, err
+		platforms, err := listPlatforms()
+		if err != nil {
+			return nil, sdkError(err)
 		}
 		ids = map[string]int{}
-		for _, p := range resp.Platforms {
-			ids[strings.ToLower(p.PlatformID)] = p.ID
+		for _, p := range platforms {
+			if p != nil && p.PlatformID != "" {
+				ids[strings.ToLower(p.PlatformID)] = p.ID
+			}
 		}
 		pc.mu.Lock()
 		pc.platformID = ids
@@ -100,12 +103,13 @@ func (pc *psmComponentCache) lookup(get getterFn, platform string) ([]string, er
 	if err := getJSON(get, fmt.Sprintf(platformSessionRoute, id), &psm); err != nil {
 		return nil, err
 	}
-	list := []string{}
+	var enabled []string
 	for _, cc := range psm.Connectors {
-		if cc.Enabled && cc.ID != "" {
-			list = append(list, cc.ID)
+		if cc.Enabled {
+			enabled = append(enabled, cc.ID)
 		}
 	}
+	list := SessionComponents(enabled)
 	pc.mu.Lock()
 	if pc.components == nil {
 		pc.components = map[string][]string{}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Copy, Info, Search, Trash2, X, XCircle } from 'lucide-react';
 import { t } from '../i18n';
+import { shortcutLabel } from '../shortcuts';
 import { useAsk } from './Ask';
 import { CopyButton, useCopied } from './CopyButton';
 import { IconButton } from './IconButton';
@@ -86,7 +87,7 @@ export default function NotificationsPanel({ onClose, history = notices }: { onC
           onClick={() => copyAll(shown.slice().reverse().map(formatNotice).join('\n\n'))}
         />
         <IconButton small icon={<Trash2 size={14} />} label={t('notifications.clear')} disabled={!entries.length} onClick={clear} />
-        <IconButton small icon={<X size={14} />} label={t('common.close')} shortcut="Esc" onClick={onClose} />
+        <IconButton small icon={<X size={14} />} label={t('common.close')} shortcut={shortcutLabel('Escape')} onClick={onClose} />
       </div>
       <div className="notices-tools">
         <div className="segmented notices-filters" role="group" aria-label={t('notifications.filter')}>

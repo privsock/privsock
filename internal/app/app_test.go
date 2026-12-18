@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -937,5 +938,76 @@ func TestTokenRenewal(t *testing.T) {
 	}
 	if again := a.checkToken(last); again != last {
 		t.Fatal("state changed without a new event reason")
+	}
+}
+
+// A connection becomes recent once it opened, not when the attempt fails.
+func TestRecentAfterSuccess(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	rdp, err := a.SaveEntry(store.Entry{Protocol: "rdp", Name: "Win", Address: "win1.corp.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useSecrets(t, fakeSecrets{err: errors.New("platform down")})
+	if _, err := a.Connect(rdp.ID, 1280, 800, 100); err == nil {
+		t.Fatal("connected without a password")
+	}
+	if _, ok := a.store.LastUsed(rdp.ID); ok {
+		t.Fatal("failed attempt recorded as recent")
+	}
+	ssh, err := a.SaveEntry(store.Entry{Protocol: "ssh", Name: "Lin", Address: "10.0.0.6"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.Connect(ssh.ID, 0, 0, 100); err != nil || res.Action != "ssh-embedded" {
+		t.Fatalf("connect %+v %v", res, err)
+	}
+	if _, ok := a.store.LastUsed(ssh.ID); !ok {
+		t.Fatal("opened connection not recent")
+	}
+}
+
+// Signing out closes every session: external FreeRDP clients, PSM session
+// windows and the requests kept for the browser too, and the sessions still
+// opening once open.
+func TestLogoutClosesEverySession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sleep as the FreeRDP client")
+	}
+	a, id := psmApp(t)
+	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok", VaultHost: "acme.privilegecloud.example.test"}}
+	_, w := usePSM(t, f, true)
+	if _, err := a.ConnectPSM("psm-1", id, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Now without session windows (the fake's windows are another's: w2).
+	_, w2 := usePSM(t, f, false)
+	if _, err := a.ConnectPSM("psm-2", id, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.procs.Start("rdp-ext", "c1", "Win", protoRDP, "win1", "sleep", []string{"30"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	opening := a.beginOpen("db-1")
+	defer a.endOpen(opening)
+
+	a.Logout()
+	if a.GetState().LoggedIn {
+		t.Fatal("still signed in")
+	}
+	if len(w.opened) != 1 || !slices.Equal(w2.closed, []string{"psm-1"}) {
+		t.Fatalf("PSM windows closed %v", w2.closed)
+	}
+	if _, ok := a.psmPending.Load("psm-2"); ok {
+		t.Fatal("PSM request kept after signing out")
+	}
+	if !a.openClosed(opening) {
+		t.Fatal("opening session not closed")
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(a.procs.List()) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("external clients still running: %+v", a.procs.List())
+		}
 	}
 }

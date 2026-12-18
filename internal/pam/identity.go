@@ -22,10 +22,17 @@ import (
 // AdvanceAuthentication dialog as an explicit state machine driven by the UI.
 // The resulting platform token is then handed to the SDK (see NewClient).
 
-const (
+// Polling of an out-of-band challenge or of an IdP session (variables so
+// that the tests do not wait on real seconds).
+var (
 	pollInterval = time.Second
 	pollTimeout  = 6 * time.Minute
 )
+
+// maxPollFailures is the number of polls in a row that may fail (network
+// error, HTTP error, unreadable answer) before the wait is given up: a single
+// failed poll must not end a 6-minute wait for a push approval.
+const maxPollFailures = 3
 
 // Step kinds sent to the UI.
 const (
@@ -142,8 +149,9 @@ type Flow struct {
 	ctx        context.Context // canceled by Cancel: aborts the requests in flight
 	cancel     context.CancelFunc
 	cancelPoll context.CancelFunc
-	gen        uint64 // incremented when a poll is stopped: a poll applies its outcome only in its generation
-	finished   bool   // signed in
+	gen        uint64         // incremented when a poll is stopped: a poll applies its outcome only in its generation
+	polls      sync.WaitGroup // poll goroutines (the tests wait for them to end)
+	finished   bool           // signed in
 	canceled   bool
 }
 
@@ -158,9 +166,15 @@ func NewFlow(emit func(Step), openURL func(string), onSuccess func(*Result) erro
 // ResolveIdentityURL finds the Identity tenant URL for a user.
 func ResolveIdentityURL(username, tenantSubdomain, identityURL string) (string, error) {
 	if identityURL != "" {
-		if !strings.HasPrefix(identityURL, "https://") {
-			// "http://host" must not become "https://http://host".
-			identityURL = "https://" + strings.TrimPrefix(identityURL, "http://")
+		// The scheme is case-insensitive: "HTTPS://host" is kept and
+		// "http://host" must not become "https://http://host".
+		switch lower := strings.ToLower(identityURL); {
+		case strings.HasPrefix(lower, "https://"):
+			identityURL = "https://" + identityURL[len("https://"):]
+		case strings.HasPrefix(lower, "http://"):
+			identityURL = "https://" + identityURL[len("http://"):]
+		default:
+			identityURL = "https://" + identityURL
 		}
 		return strings.TrimRight(identityURL, "/"), nil
 	}
@@ -490,8 +504,13 @@ func (f *Flow) selectLocked(m *identitymodels.Mechanism) (Step, error) {
 }
 
 func (f *Flow) handleAdvanceLocked(resp *advanceResponse) (Step, error) {
-	if !resp.Success {
+	// Any outcome but "still pending" ends the challenge being polled (an
+	// answer typed during a push wait moves to the next challenge): a poll
+	// left running would apply its answer to the next challenge.
+	if !resp.Success || resp.Result.Summary != "OobPending" {
 		f.stopPollLocked()
+	}
+	if !resp.Success {
 		msg := resp.Message
 		if msg == "" {
 			msg = i18n.T("pam.answer_rejected")
@@ -591,10 +610,14 @@ func (f *Flow) startPollLocked(timeoutKey string, check pollCheck) {
 	f.cancelPoll = cancel
 	gen := f.gen
 	f.mu.Unlock()
+	interval := pollInterval
+	f.polls.Add(1)
 	go func() {
+		defer f.polls.Done()
 		defer cancel()
-		ticker := time.NewTicker(pollInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		failures := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -607,6 +630,15 @@ func (f *Flow) startPollLocked(timeoutKey string, check pollCheck) {
 			apply, checkErr := check(ctx)
 			if ctx.Err() != nil {
 				continue // stopped or timed out during the request
+			}
+			var transient *transientPollError
+			if errors.As(checkErr, &transient) {
+				if failures++; failures < maxPollFailures {
+					continue // poll again at the next tick
+				}
+				checkErr = transient.err
+			} else {
+				failures = 0
 			}
 			if checkErr == nil && apply == nil {
 				continue
@@ -632,6 +664,14 @@ func (f *Flow) startPollLocked(timeoutKey string, check pollCheck) {
 	}()
 }
 
+// transientPollError is a failed poll that may succeed at the next tick
+// (network or HTTP error, unreadable answer), as opposed to an answer of the
+// identity service that ends the flow.
+type transientPollError struct{ err error }
+
+func (e *transientPollError) Error() string { return e.err.Error() }
+func (e *transientPollError) Unwrap() error { return e.err }
+
 // errStalePoll ends a poll whose challenge was answered, changed or canceled
 // while its request was in flight.
 var errStalePoll = errors.New("stale poll")
@@ -643,11 +683,11 @@ func (f *Flow) startOOBPollLocked() {
 	f.startPollLocked("pam.timed_out_waiting_for", func(ctx context.Context) (func() (Step, error), error) {
 		raw, err := request(ctx, client, advanceRoute, body)
 		if err != nil {
-			return nil, err
+			return nil, &transientPollError{err}
 		}
 		var resp advanceResponse
 		if err := json.Unmarshal(raw, &resp); err != nil {
-			return nil, err
+			return nil, &transientPollError{err}
 		}
 		if resp.Success && resp.Result.Summary == "OobPending" {
 			return nil, nil
@@ -676,11 +716,11 @@ func (f *Flow) startIdpLocked(start *identitymodels.StartAuthResult) (Step, erro
 	f.startPollLocked("pam.timed_out_waiting_for_authentication", func(ctx context.Context) (func() (Step, error), error) {
 		raw, err := request(ctx, client, "Security/OobAuthStatus", body)
 		if err != nil {
-			return nil, err
+			return nil, &transientPollError{err}
 		}
 		var status identitymodels.IdpAuthStatusResponse
 		if err := json.Unmarshal(raw, &status); err != nil {
-			return nil, err
+			return nil, &transientPollError{err}
 		}
 		if !status.Success {
 			return nil, i18n.Errorf("pam.idp_authentication_failed", status.Message)

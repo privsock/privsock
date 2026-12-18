@@ -91,8 +91,10 @@ const (
 )
 
 type viewer struct {
+	conn *websocket.Conn // nil for a viewer registered without connection (tests)
+
 	// Guarded by Session.mu.
-	texts    [][]byte // pending control messages (JSON)
+	texts    [][]byte // pending control messages (JSON), at most maxPendingTexts
 	dirty    []bool   // per tile
 	anyDirty bool
 
@@ -119,6 +121,53 @@ const (
 	flowWindow = 4 << 20
 	ackTimeout = 3 * time.Second // viewers that never acknowledge are not blocked forever
 )
+
+// A viewer that does not read (its webview stalled) is not waited for
+// forever: each write has viewerWriteTimeout (a full HiDPI bundle, ~20 MB,
+// takes milliseconds on the loopback), and its pending control messages are
+// bounded (maxPendingTexts). Variables for the tests.
+var (
+	viewerWriteTimeout = 10 * time.Second
+	// viewerCloseGrace: after Stop, the viewers still connected are closed
+	// (the engine reports the closed state when its thread ends, and the
+	// viewers get it before; one that never ends does not keep them open).
+	viewerCloseGrace = 3 * time.Second
+)
+
+const maxPendingTexts = 256
+
+// queue adds a control message for the viewer (Session.mu held). Beyond
+// maxPendingTexts the oldest message that only informs (info, cursor,
+// clipboard, ping) is dropped; when all are state, size or capabilities, the
+// oldest (a newer one of the same kind follows it).
+func (v *viewer) queue(payload []byte) {
+	v.texts = append(v.texts, payload)
+	if len(v.texts) <= maxPendingTexts {
+		return
+	}
+	drop := 0
+	for i, t := range v.texts {
+		if !essentialText(t) {
+			drop = i
+			break
+		}
+	}
+	v.texts = append(v.texts[:drop], v.texts[drop+1:]...)
+}
+
+// essentialText tells whether a control message describes the session (its
+// latest value matters) rather than an event that may be lost.
+func essentialText(payload []byte) bool {
+	var m struct {
+		T string `json:"t"`
+	}
+	_ = json.Unmarshal(payload, &m)
+	switch m.T {
+	case "state", "size", "caps":
+		return true
+	}
+	return false
+}
 
 // waitWindow blocks until the viewer has drawn enough of what was sent.
 func (v *viewer) waitWindow() bool {
@@ -181,6 +230,10 @@ type Session struct {
 	viewers  map[*viewer]struct{}
 	eng      engine
 	latency  *latencyStats // synthetic sessions only
+
+	// Guarded by mu. stopped: Stop was asked (an engine attached later is
+	// stopped by Start); engStopped: eng.stop was called.
+	stopped, engStopped bool
 
 	// The pixel buffer (BGRA, written by FreeRDP) is guarded by pixMu: readers
 	// are the viewers' encoders, the writer is a desktop resize.
@@ -337,7 +390,7 @@ func (s *Session) info(msg string) {
 
 func (s *Session) queueTextLocked(payload []byte) {
 	for v := range s.viewers {
-		v.texts = append(v.texts, payload)
+		v.queue(payload)
 		v.signal()
 	}
 }
@@ -377,7 +430,7 @@ func (s *Session) desktopBuffer(w, h, stride int, pix []byte) {
 	s.gen = s.pixGen
 	size := s.sizeMessageLocked()
 	for v := range s.viewers {
-		v.texts = append(v.texts, size)
+		v.queue(size)
 		s.markAllLocked(v)
 		v.signal()
 	}
@@ -800,7 +853,7 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(maxViewerMessage)
-	v := s.registerViewer()
+	v := s.registerViewer(conn)
 	defer func() {
 		s.mu.Lock()
 		delete(s.viewers, v)
@@ -814,8 +867,8 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 
 // registerViewer adds a viewer, with what it must know first: state,
 // capabilities, size, cursor, and the whole screen.
-func (s *Session) registerViewer() *viewer {
-	v := &viewer{wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
+func (s *Session) registerViewer(conn *websocket.Conn) *viewer {
+	v := &viewer{conn: conn, wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
 	v.texts = append(v.texts, s.stateMessageLocked())
 	if s.capsKnownLocked() {
@@ -937,6 +990,7 @@ func (s *Session) sendRound(conn *websocket.Conn, v *viewer) (sent, closed bool,
 		// Resized meanwhile: take the new size message and content too.
 	}
 	for _, t := range texts {
+		_ = conn.SetWriteDeadline(time.Now().Add(viewerWriteTimeout))
 		if err := conn.WriteMessage(websocket.TextMessage, t); err != nil {
 			return false, closed, err
 		}
@@ -944,6 +998,7 @@ func (s *Session) sendRound(conn *websocket.Conn, v *viewer) (sent, closed bool,
 	if bundle == nil {
 		return false, closed, nil
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(viewerWriteTimeout))
 	if err := conn.WriteMessage(websocket.BinaryMessage, bundle); err != nil {
 		return false, closed, err
 	}
@@ -1015,10 +1070,17 @@ func randomToken() string {
 	return hex.EncodeToString(b)
 }
 
+// The engine of Start (replaced by a fake engine in the tests).
+var (
+	engineAvailable    = Available
+	startSessionEngine = startEngine
+)
+
 // Start opens a session with FreeRDP command line arguments (without argv[0]).
 // hiDPI tells viewers the desktop is in physical pixels (drawn 1:1 on HiDPI screens).
+// A session already open with the same ID is stopped.
 func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, error) {
-	if !Available() {
+	if !engineAvailable() {
 		return nil, i18n.Error("rdp.embedded_rdp_engine_not")
 	}
 	if err := m.ensureServer(); err != nil {
@@ -1032,13 +1094,26 @@ func (m *Manager) Start(id, title string, args []string, hiDPI bool) (*Session, 
 		viewers: map[*viewer]struct{}{}, onState: m.onState, hiDPI: hiDPI, clipboard: clipboard,
 	}
 	m.mu.Lock()
+	old := m.sessions[id]
 	m.sessions[id] = s
 	m.mu.Unlock()
-	if err := startEngine(s, args); err != nil {
+	if old != nil {
+		old.shutdown()
+	}
+	if err := startSessionEngine(s, args); err != nil {
 		m.mu.Lock()
-		delete(m.sessions, id)
+		if m.sessions[id] == s {
+			delete(m.sessions, id)
+		}
 		m.mu.Unlock()
 		return nil, err
+	}
+	// Stopped while the engine was starting: Stop found no engine to stop.
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if stopped {
+		s.stopEngine()
 	}
 	return s, nil
 }
@@ -1060,14 +1135,43 @@ func (m *Manager) Stop(id string) {
 	s, ok := m.sessions[id]
 	delete(m.sessions, id)
 	m.mu.Unlock()
-	if !ok {
-		return
+	if ok {
+		s.shutdown()
 	}
+}
+
+// shutdown stops a session the manager no longer knows: its engine, then,
+// after viewerCloseGrace, the viewers still connected.
+func (s *Session) shutdown() {
+	s.stopEngine()
+	time.AfterFunc(viewerCloseGrace, s.closeViewers)
+}
+
+// stopEngine stops the session's engine once. Before the engine is
+// attached it only records the request (Start stops the engine then).
+func (s *Session) stopEngine() {
 	s.mu.Lock()
+	s.stopped = true
 	e := s.eng
+	if s.engStopped {
+		e = nil
+	} else if e != nil {
+		s.engStopped = true
+	}
 	s.mu.Unlock()
 	if e != nil {
 		e.stop()
+	}
+}
+
+// closeViewers closes the connections of the viewers (their loops end).
+func (s *Session) closeViewers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for v := range s.viewers {
+		if v.conn != nil {
+			_ = v.conn.Close()
+		}
 	}
 }
 

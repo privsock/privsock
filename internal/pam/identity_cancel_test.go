@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/cyberark/idsec-sdk-golang/pkg/config"
 )
 
 // blockingIdentity is an identity service whose password is accepted, then
@@ -75,7 +73,7 @@ func within(t *testing.T, d time.Duration, what string, fn func()) {
 // sign-in being delivered (it used to wait for the flow's lock, held by
 // the poll while it called onSuccess).
 func TestFlowCancelWhileDelivering(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	srv, arrived, release := blockingIdentity(t)
 	var appMu sync.Mutex // the application's lock (App.mu)
 	entered, holding := make(chan struct{}), make(chan struct{})
@@ -115,7 +113,7 @@ func TestFlowCancelWhileDelivering(t *testing.T) {
 // Cancel does not wait for a request in flight (poll or answer): it aborts
 // it, and the sign-in it would bring is dropped.
 func TestFlowCancelDuringRequest(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	for _, mech := range []string{"m-push", "m-oath"} {
 		t.Run(mech, func(t *testing.T) {
 			srv, arrived, _ := blockingIdentity(t)
@@ -147,10 +145,11 @@ func TestFlowCancelDuringRequest(t *testing.T) {
 					t.Fatal("the answer was not aborted")
 				}
 			}
+			flow.polls.Wait() // the poll has ended: whatever it emitted is in steps
 			select {
 			case s := <-steps:
 				t.Fatalf("step after cancel: %+v", s)
-			case <-time.After(3 * pollInterval):
+			default:
 			}
 			if signedIn.Load() {
 				t.Fatal("signed in after cancel")
@@ -162,7 +161,7 @@ func TestFlowCancelDuringRequest(t *testing.T) {
 // Cancel races a completing sign-in: never a deadlock, and onSuccess is
 // called at most once.
 func TestFlowCancelRace(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	for i := 0; i < 5; i++ { // canceled from before the first poll to around the approval
 		srv, _ := fakeIdentity(t, fakeJWT(map[string]interface{}{"subdomain": "acme"}))
 		var appMu sync.Mutex
@@ -193,7 +192,7 @@ func TestFlowCancelRace(t *testing.T) {
 
 // The password is not kept in memory once signed in.
 func TestFlowForgetsPassword(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	srv, _ := fakeIdentity(t, fakeJWT(map[string]interface{}{"subdomain": "acme"}))
 	flow := newTestFlow(func(Step) {}, func(*Result) {})
 	if _, err := flow.Start("john@example.cloud.1", "secret", "", srv.URL); err != nil {

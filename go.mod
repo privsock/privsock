@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/aymanbagabas/go-pty v0.2.3
-	github.com/cyberark/idsec-sdk-golang v0.14.0
+	github.com/cyberark/idsec-sdk-golang v0.15.0
 	github.com/dolthub/go-mysql-server v0.20.0
 	github.com/fergusstrange/embedded-postgres v1.34.0
 	github.com/go-sql-driver/mysql v1.10.1

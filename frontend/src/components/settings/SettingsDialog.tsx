@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage, Settings } from '../../api';
 import { t } from '../../i18n';
 import { Modal } from '../Modal';
@@ -26,7 +26,9 @@ export default function SettingsDialog({
   onClose: () => void;
   onSaved: (s: Settings) => void;
 }) {
-  const [s, setS] = useState<Settings>(settings);
+  // The settings as they were when the dialog opened: what differs from them was edited here.
+  const opened = useRef(settings).current;
+  const [s, setS] = useState<Settings>(opened);
   const [tab, setTab] = useState<Tab>('general');
   const [detect, setDetect] = useState<{ ok: boolean; text: string } | null>(null);
   const [kbd, setKbd] = useState<KeyboardLayouts>({ layouts: [], detected: 0 });
@@ -34,37 +36,55 @@ export default function SettingsDialog({
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((prev) => ({ ...prev, [k]: v }));
   const toast = useToast();
 
+  const alive = useRef(true);
   useEffect(() => {
-    let alive = true;
-    api.keyboardInfo().then((k) => alive && setKbd(k)).catch(() => {});
-    runDetect(settings.freerdpPath);
+    alive.current = true;
+    api.keyboardInfo().then((k) => alive.current && setKbd(k)).catch(() => {});
+    runDetect(opened.freerdpPath);
     return () => {
-      alive = false;
+      alive.current = false;
     };
   }, []);
 
+  // Only the latest detection is shown, while the dialog is open.
+  const detectGen = useRef(0);
   const runDetect = async (path: string) => {
+    const g = ++detectGen.current;
+    let r: { ok: boolean; text: string };
     try {
-      setDetect({ ok: true, text: await api.detectFreeRDP(path) });
+      r = { ok: true, text: await api.detectFreeRDP(path) };
     } catch (e) {
-      setDetect({ ok: false, text: errorMessage(e) });
+      r = { ok: false, text: errorMessage(e) };
     }
+    if (alive.current && g === detectGen.current) setDetect(r);
   };
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
     try {
-      await api.saveSettings(s);
-      onSaved(s);
+      // The fields edited here, over the settings as saved now: a choice made
+      // elsewhere meanwhile ("Don't ask again", the tray notice) is kept.
+      const next = { ...(await api.settings()) };
+      for (const k of Object.keys(s) as (keyof Settings)[]) {
+        if (JSON.stringify(s[k]) !== JSON.stringify(opened[k])) (next as Record<keyof Settings, unknown>)[k] = s[k];
+      }
+      await api.saveSettings(next);
+      onSaved(next);
     } catch (e) {
       toast('error', t('common.settings'), errorMessage(e));
-      setSaving(false);
+      if (alive.current) setSaving(false);
     }
   };
 
   const reset = async () => {
-    const d = await api.defaultSettings();
+    let d: Settings;
+    try {
+      d = await api.defaultSettings();
+    } catch (e) {
+      toast('error', t('dialogs.defaults'), errorMessage(e));
+      return;
+    }
     // Custom terminal themes and default networks are user content, the proxy is what the network needs: kept (only the theme selection is reset).
     setS((cur) => ({
       ...d,

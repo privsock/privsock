@@ -26,15 +26,18 @@ export interface RunResult {
 }
 
 export function fmtMs(ms: number): string {
-  if (ms < 1) return `${ms.toLocaleString(locale(), { maximumFractionDigits: 2 })} ms`;
-  if (ms < 1000) return `${Math.round(ms).toLocaleString(locale())} ms`;
-  if (ms < 60000) return `${(ms / 1000).toLocaleString(locale(), { maximumFractionDigits: 2 })} s`;
-  const m = Math.floor(ms / 60000);
-  return `${m} min ${Math.round((ms % 60000) / 1000)} s`;
+  const nf = (n: number, digits: number) => n.toLocaleString(locale(), { maximumFractionDigits: digits });
+  if (ms < 1) return t('db.duration_ms', { n: nf(ms, 2) });
+  if (Math.round(ms) < 1000) return t('db.duration_ms', { n: nf(Math.round(ms), 0) });
+  // Rounded first, so that 59.999 s is not shown as "60 s", nor 119.5 s as "1 min 60 s".
+  const cs = Math.round(ms / 10);
+  if (cs < 6000) return t('db.duration_s', { n: nf(cs / 100, 2) });
+  const s = Math.round(ms / 1000);
+  return t('db.duration_min_s', { m: Math.floor(s / 60), s: s % 60 });
 }
 
 /** "UPDATE 3 — 12 ms" */
-export const setMessage = (s: ResultSet) => `${s.command || 'OK'} — ${fmtMs(s.durationMs)}`;
+export const setMessage = (s: ResultSet) => `${s.command || t('db.command_ok')} — ${fmtMs(s.durationMs)}`;
 
 const hasGrid = (s: ResultSet) => (s.columns?.length || 0) > 0;
 const isPlan = (s: ResultSet) => s.columns?.length === 1 && s.columns[0].name === 'QUERY PLAN';
@@ -192,7 +195,9 @@ export default function ConsoleResults({ result, output, tab, onTab, running, el
 
 function OutputLog({ entries, onOpenSql }: { entries: OutputEntry[]; onOpenSql: (sql: string) => void }) {
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [entries.length]);
+  // The last entry, not the count: the log keeps its last 2000 entries.
+  const lastId = entries[entries.length - 1]?.id;
+  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [lastId]);
   if (!entries.length) return <div className="dbc-empty"><span>{t('db.no_output')}</span></div>;
   return (
     <div className="dbc-output mono">

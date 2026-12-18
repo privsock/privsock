@@ -16,9 +16,15 @@ type statement struct {
 // they end with a line holding only "/", not with ";".
 var rePLSQL = regexp.MustCompile(`(?is)^(DECLARE|BEGIN|CREATE\s+(OR\s+REPLACE\s+)?((NON)?EDITIONABLE\s+)?(FUNCTION|PROCEDURE|PACKAGE|TRIGGER|TYPE|LIBRARY|JAVA)\b)`)
 
+// reWithPLSQL recognizes the queries declaring PL/SQL functions (WITH
+// FUNCTION / PROCEDURE): their inner ";" belong to them, they end with a "/"
+// line; they are SQL (a final ";" is left out).
+var reWithPLSQL = regexp.MustCompile(`(?is)^WITH\s+(FUNCTION|PROCEDURE)\b`)
+
 // splitStatements splits a script the way SQL*Plus does: SQL statements end
 // with ";" (or a "/" line), PL/SQL blocks and units with a line holding only
-// "/" (their inner ";" belong to them). Quotes ('…', q'[…]', "…") and
+// "/" (their inner ";" belong to them), as do the queries declaring PL/SQL
+// functions (WITH FUNCTION). Quotes ('…', q'[…]', nq'[…]', "…") and
 // comments (--, /* */) are skipped. The ";" of SQL statements is dropped (the
 // server refuses it), the one ending a PL/SQL block is kept.
 func splitStatements(script string) []statement {
@@ -56,6 +62,9 @@ func splitStatements(script string) []statement {
 		switch {
 		case (c == 'q' || c == 'Q') && i+2 < len(script) && script[i+1] == '\'' && (i == 0 || !identByte(script[i-1])):
 			i = skipQQuote(script, i)
+		case (c == 'n' || c == 'N') && i+3 < len(script) && (script[i+1] == 'q' || script[i+1] == 'Q') && script[i+2] == '\'' &&
+			(i == 0 || !identByte(script[i-1])):
+			i = skipQQuote(script, i+1) // national q-quote
 		case c == '\'' || c == '"':
 			i = skipQuoted(script, i)
 		case c == '-' && strings.HasPrefix(script[i:], "--"):
@@ -71,7 +80,7 @@ func splitStatements(script string) []statement {
 				i = len(script)
 			}
 		case c == ';':
-			if rePLSQL.MatchString(stripLeadingComments(script[start:i])) {
+			if head := stripLeadingComments(script[start:i]); rePLSQL.MatchString(head) || reWithPLSQL.MatchString(head) {
 				i++ // inside a PL/SQL unit: up to the "/" line
 				continue
 			}

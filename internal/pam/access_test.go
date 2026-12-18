@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyberark/idsec-sdk-golang/pkg/common"
+	"github.com/cyberark/idsec-sdk-golang/pkg/services/ars/requests"
 )
 
 // fakeREST answers the platform REST calls from canned replies by "METHOD route".
@@ -60,11 +62,8 @@ func (f *fakeREST) Delete(_ context.Context, route string, body interface{}, par
 	return f.do("DELETE", route, params, body)
 }
 
-func fakeAccess(vault, ars *fakeREST) *Access {
-	return &Access{
-		vault: func() (restClient, error) { return vault, nil },
-		ars:   func() (restClient, error) { return ars, nil },
-	}
+func fakeAccess(vault *fakeREST) *Access {
+	return &Access{vault: func() (restClient, error) { return vault, nil }}
 }
 
 func TestListVaultRequests(t *testing.T) {
@@ -80,7 +79,7 @@ func TestListVaultRequests(t *testing.T) {
 		{"RequestID":"12_6","Status":"Confirmed","AccessTo":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}
 	],"Total":4}`
 	v := &fakeREST{replies: map[string]fakeReply{"GET /PasswordVault/API/MyRequests": {body: body}}}
-	list, err := fakeAccess(v, nil).ListVault()
+	list, err := fakeAccess(v).ListVault()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,15 +114,15 @@ func TestListVaultRequests(t *testing.T) {
 
 	// Empty list (as seen on a tenant), vault error.
 	v = &fakeREST{replies: map[string]fakeReply{"GET /PasswordVault/API/MyRequests": {body: `{"MyRequests":[],"Total":0}`}}}
-	if list, err := fakeAccess(v, nil).ListVault(); err != nil || list == nil || len(list) != 0 {
+	if list, err := fakeAccess(v).ListVault(); err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("empty: %v %v", list, err)
 	}
 	v = &fakeREST{replies: map[string]fakeReply{"GET /PasswordVault/API/MyRequests": {status: 403, body: `{"ErrorCode":"PASWS013E","ErrorMessage":"You are not authorized"}`}}}
-	if _, err := fakeAccess(v, nil).ListVault(); err == nil || !strings.Contains(err.Error(), "PASWS013E: You are not authorized") {
+	if _, err := fakeAccess(v).ListVault(); err == nil || !strings.Contains(err.Error(), "PASWS013E: You are not authorized") {
 		t.Fatalf("error: %v", err)
 	}
 	v = &fakeREST{replies: map[string]fakeReply{"GET /PasswordVault/API/MyRequests": {body: `<html>`}}}
-	if _, err := fakeAccess(v, nil).ListVault(); err == nil {
+	if _, err := fakeAccess(v).ListVault(); err == nil {
 		t.Fatal("invalid JSON accepted")
 	}
 }
@@ -140,7 +139,7 @@ func TestCreateAndCancelVaultRequest(t *testing.T) {
 		"POST /PasswordVault/API/MyRequests":        {status: 201, body: `{"RequestID":"20_1","StatusTitle":"Waiting"}`},
 		"DELETE /PasswordVault/API/MyRequests/20_1": {status: 204},
 	}}
-	a := fakeAccess(v, nil)
+	a := fakeAccess(v)
 	r, err := a.CreateVault(VaultAccessInput{AccountID: "173_5", Reason: "maintenance", From: from, To: to, Multiple: true,
 		TicketingSystem: "ServiceNow", TicketID: "INC001", AdditionalInfo: map[string]string{"k": "v"}})
 	if err != nil {
@@ -190,6 +189,100 @@ func TestCreateAndCancelVaultRequest(t *testing.T) {
 	}
 }
 
+// platformServer stands in for a service of the platform: canned answers by
+// "METHOD path", the requests received kept (path, query, JSON body).
+type platformServer struct {
+	*httptest.Server
+	mu      sync.Mutex
+	replies map[string]fakeReply
+	calls   []fakeCall
+}
+
+func newPlatformServer(t *testing.T, replies map[string]fakeReply) *platformServer {
+	t.Helper()
+	p := &platformServer{replies: replies}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := fakeCall{method: r.Method, route: r.URL.Path, params: map[string]string{}}
+		for k := range r.URL.Query() {
+			c.params[k] = r.URL.Query().Get(k)
+		}
+		if b, _ := io.ReadAll(r.Body); len(b) > 0 {
+			_ = json.Unmarshal(b, &c.body)
+		}
+		p.mu.Lock()
+		p.calls = append(p.calls, c)
+		reply, ok := p.replies[r.Method+" "+r.URL.Path]
+		p.mu.Unlock()
+		if !ok {
+			reply = fakeReply{status: 404, body: `{"message":"not found"}`}
+		}
+		if reply.status == 0 {
+			reply.status = 200
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.status)
+		_, _ = io.WriteString(w, reply.body)
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *platformServer) reply(key string, r fakeReply) {
+	p.mu.Lock()
+	p.replies[key] = r
+	p.mu.Unlock()
+}
+
+func (p *platformServer) call(i int) fakeCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls[i]
+}
+
+func (p *platformServer) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.calls)
+}
+
+// testPAMClient is a signed-in session of tenant "acme" on the platform
+// domain example.cloud (a token signed by nobody: nothing leaves the test).
+func testPAMClient(t *testing.T) *Client {
+	t.Helper()
+	token := fakeJWT(map[string]interface{}{"subdomain": "acme", "platform_domain": "example.cloud", "unique_name": "jane@acme"})
+	c, err := NewClient(&Result{Username: "jane@acme", IdentityURL: "https://id.invalid", Token: token, TokenLifetime: 3600, Cookies: []byte("[]")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// arsAt is the SDK's access requests service of the session (Client.Access),
+// sending to baseURL instead of the host it resolved from the token.
+func arsAt(t *testing.T, baseURL string) *Access {
+	t.Helper()
+	real := testPAMClient(t).Access().ars
+	return &Access{ars: func() (arsService, error) {
+		s, err := real()
+		if err != nil {
+			return nil, err
+		}
+		s.(*requests.IdsecARSRequestsService).ISPClient().BaseURL = baseURL
+		return s, nil
+	}}
+}
+
+// The SDK picks the access requests host itself: "uar" in production.
+func TestARSHost(t *testing.T) {
+	s, err := testPAMClient(t).Access().ars()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.(*requests.IdsecARSRequestsService).ISPClient().BaseURL; got != "https://acme.uar.example.cloud" {
+		t.Fatalf("ARS host %q", got)
+	}
+}
+
 func TestZSPRequests(t *testing.T) {
 	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
 	page := `{"items":[
@@ -197,28 +290,33 @@ func TestZSPRequests(t *testing.T) {
 		 "request_details":{"target_type":"Linux","target_address":"web01.corp","reason":"deploy","request_date":"` + tomorrow + `",
 		   "request_end_date":"` + tomorrow + `","time_from":"08:00","time_to":"17:00","timezone":"GMT","priority":"High"},
 		 "request_approvers":[{"display_name":"Bob","action":"APPROVED"}],"created_at":"2026-12-07T10:00:00Z","request_link":"https://x"},
-		{"requestId":"r2","requestState":"FINISHED","requestResult":"APPROVED","requestDetails":{"targetAddress":"db01","requestDate":"` + tomorrow + `"}},
+		{"requestId":"r2","requestState":"FINISHED","requestResult":"APPROVED","requestDetails":{"targetAddress":"db01","requestDate":"` + tomorrow + `"},"creationTime":"2026-12-07T09:00:00Z"},
 		{"request_id":"r3","request_state":"FINISHED","request_result":"REJECTED","finalization_reason":"no"},
 		{"request_id":"r4","request_state":"FINISHED","request_result":"CANCELED"},
 		{"request_id":"r5","request_state":"EXPIRED"},
-		{"request_id":"r6","request_state":"FINISHED","request_result":"FAILED"}
-	],"count":6,"totalCount":6}`
-	ars := &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/requests": {body: page}}}
-	list, err := fakeAccess(nil, ars).ListZSP()
+		{"request_id":"r6","request_state":"FINISHED","request_result":"FAILED"},
+		{"request_id":"r7","request_state":"PENDING","request_survey_input":{"target_address":"old01","timezone":"Europe/Paris","request_date":"2026-12-08","time_from":"08:00"}}
+	],"count":7,"totalCount":7}`
+	srv := newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/requests": {body: page}})
+	list, err := arsAt(t, srv.URL).ListZSP()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ars.calls[0].params["limit"] != "100" || ars.calls[0].params["offset"] != "0" || len(ars.calls) != 1 {
-		t.Fatalf("calls: %+v", ars.calls)
+	if c := srv.call(0); c.params["limit"] != "100" || srv.count() != 1 {
+		t.Fatalf("calls: %+v", srv.calls)
 	}
-	want := []string{StatusPending, StatusApproved, StatusRejected, StatusCanceled, StatusExpired, StatusFailed}
+	want := []string{StatusPending, StatusApproved, StatusRejected, StatusCanceled, StatusExpired, StatusFailed, StatusPending}
+	if len(list) != len(want) {
+		t.Fatalf("%d requests", len(list))
+	}
 	for i, r := range list {
 		if r.Status != want[i] || r.Source != SourceZSP {
 			t.Fatalf("%d: %+v", i, r)
 		}
 	}
 	r := list[0]
-	from := time.Date(time.Now().UTC().AddDate(0, 0, 1).Year(), time.Now().UTC().AddDate(0, 0, 1).Month(), time.Now().UTC().AddDate(0, 0, 1).Day(), 8, 0, 0, 0, time.UTC)
+	day := time.Now().UTC().AddDate(0, 0, 1)
+	from := time.Date(day.Year(), day.Month(), day.Day(), 8, 0, 0, 0, time.UTC)
 	if r.ID != "r1" || r.Target != "web01.corp" || r.TargetType != "Linux" || r.Reason != "deploy" || !r.From.Equal(from) ||
 		!r.To.Equal(from.Add(9*time.Hour)) || r.Created.IsZero() || r.State != "PENDING" || r.Result != "UNKNOWN" {
 		t.Fatalf("first: %+v", r)
@@ -229,24 +327,30 @@ func TestZSPRequests(t *testing.T) {
 	if _, ok := r.Details["request_link"]; ok {
 		t.Fatal("bookkeeping kept")
 	}
-	if list[1].Target != "db01" || list[1].To.IsZero() {
+	// camelCase keys (snake_case once read by the SDK), the creation time of
+	// the short list.
+	if list[1].ID != "r2" || list[1].Target != "db01" || list[1].To.IsZero() || list[1].Created.IsZero() {
 		t.Fatalf("camelCase: %+v", list[1])
 	}
 	if list[2].Details["finalization_reason"] != "no" {
 		t.Fatalf("details: %v", list[2].Details)
 	}
+	// The former name of the details, and a period in Europe/Paris.
+	if r := list[6]; r.Target != "old01" || !r.From.Equal(time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)) {
+		t.Fatalf("survey input: %+v", r)
+	}
 
 	// Empty list, as seen on a tenant; error message of the service.
-	ars = &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/requests": {body: `{"items":[],"count":0,"totalCount":0}`}}}
-	if list, err := fakeAccess(nil, ars).ListZSP(); err != nil || len(list) != 0 || list == nil {
+	srv = newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/requests": {body: `{"items":[],"count":0,"totalCount":0}`}})
+	if list, err := arsAt(t, srv.URL).ListZSP(); err != nil || len(list) != 0 || list == nil {
 		t.Fatalf("empty: %v %v", list, err)
 	}
-	ars = &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/requests": {status: 422, body: `{"detail":[{"loc":["query","x"],"msg":"field required"}]}`}}}
-	if _, err := fakeAccess(nil, ars).ListZSP(); err == nil || !strings.Contains(err.Error(), "field required") {
+	srv = newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/requests": {status: 422, body: `{"detail":[{"loc":["query","x"],"msg":"field required"}]}`}})
+	if _, err := arsAt(t, srv.URL).ListZSP(); err == nil || !strings.Contains(err.Error(), "field required") || strings.Contains(err.Error(), "failed to list") {
 		t.Fatalf("error: %v", err)
 	}
-	ars = &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/requests": {status: 500, body: `oops`}}}
-	if _, err := fakeAccess(nil, ars).ListZSP(); err == nil || !strings.Contains(err.Error(), "500") {
+	srv = newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/requests": {status: 500, body: `oops`}})
+	if _, err := arsAt(t, srv.URL).ListZSP(); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("error: %v", err)
 	}
 }
@@ -256,39 +360,37 @@ func TestZSPPagination(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		items = append(items, `{"request_id":"p`+jsonInt(int64(i))+`","request_state":"PENDING"}`)
 	}
-	f := &pagedREST{pages: []string{`{"items":[` + strings.Join(items, ",") + `],"count":100,"total_count":101}`, `{"items":[{"request_id":"last","request_state":"PENDING"}],"count":1,"total_count":101}`}}
-	a := &Access{ars: func() (restClient, error) { return f, nil }}
-	list, err := a.ListZSP()
+	pages := map[string]string{
+		"":    `{"items":[` + strings.Join(items, ",") + `],"count":100,"total_count":101}`,
+		"100": `{"items":[{"request_id":"last","request_state":"PENDING"}],"count":1,"total_count":101}`,
+	}
+	var mu sync.Mutex
+	var offsets []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		off := r.URL.Query().Get("offset")
+		mu.Lock()
+		offsets = append(offsets, off)
+		mu.Unlock()
+		_, _ = io.WriteString(w, pages[off])
+	}))
+	defer srv.Close()
+	list, err := arsAt(t, srv.URL).ListZSP()
 	if err != nil || len(list) != 101 || list[100].ID != "last" {
 		t.Fatalf("%d %v", len(list), err)
 	}
-	if strings.Join(f.offsets, ",") != "0,100" {
-		t.Fatalf("offsets: %v", f.offsets)
+	if strings.Join(offsets, ",") != ",100" {
+		t.Fatalf("offsets: %q", offsets)
 	}
 }
 
-type pagedREST struct {
-	fakeREST
-	pages   []string
-	offsets []string
-}
-
-func (p *pagedREST) Get(_ context.Context, route string, params interface{}) (*http.Response, error) {
-	off := params.(map[string]string)["offset"]
-	p.offsets = append(p.offsets, off)
-	body := p.pages[len(p.offsets)-1]
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-}
-
-func TestCreateCancelGetZSPRequest(t *testing.T) {
+func TestCreateCancelZSPRequest(t *testing.T) {
 	from := time.Date(2026, 12, 8, 9, 30, 0, 0, time.FixedZone("CET", 3600))
 	to := from.Add(26 * time.Hour)
-	ars := &fakeREST{replies: map[string]fakeReply{
+	srv := newPlatformServer(t, map[string]fakeReply{
 		"POST /api/workflows/requests":           {body: `{"request_id":"n1","request_state":"STARTING"}`},
 		"POST /api/workflows/requests/n1/cancel": {body: `{"request_id":"n1","request_state":"FINISHED","request_result":"CANCELED"}`},
-		"GET /api/workflows/requests/n1":         {body: `{"request_id":"n1","request_state":"FINISHED","request_result":"APPROVED"}`},
-	}}
-	a := fakeAccess(nil, ars)
+	})
+	a := arsAt(t, srv.URL)
 	r, err := a.CreateZSP(ZSPAccessInput{TargetType: "Linux", TargetAddress: "web01", Reason: "deploy", From: from, To: to,
 		Fields: map[string]any{"priority": "High", "reason": "overridden?"}})
 	if err != nil {
@@ -297,34 +399,42 @@ func TestCreateCancelGetZSPRequest(t *testing.T) {
 	if r.ID != "n1" || r.Status != StatusPending || r.Target != "web01" || r.Reason != "deploy" {
 		t.Fatalf("created: %+v", r)
 	}
-	b := ars.calls[0].body
+	b := srv.call(0).body
 	d := asMap(b["request_details"])
-	if b["target_category"] != "VM" || b["request_type"] != "DUAL_CONTROL" ||
+	if b["target_category"] != "VM" || b["request_type"] != "DUAL_CONTROL" || b["wait_until_finished"] != false ||
 		d["target_type"] != "Linux" || d["target_address"] != "web01" || d["reason"] != "deploy" || d["priority"] != "High" ||
 		d["request_date"] != "2026-12-08" || d["time_from"] != "08:30" || d["request_end_date"] != "2026-12-09" || d["time_to"] != "10:30" || d["timezone"] != "GMT" {
 		t.Fatalf("body: %v", b)
 	}
+	if srv.count() != 1 {
+		t.Fatal("submit polled")
+	}
 	if err := a.CancelZSP("n1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if c := ars.calls[1]; c.route != "/api/workflows/requests/n1/cancel" || c.body["cancel_reason"] == "" {
+	if c := srv.call(1); c.method != "POST" || c.route != "/api/workflows/requests/n1/cancel" || c.body["cancel_reason"] == "" {
 		t.Fatalf("cancel: %+v", c)
 	}
-	if err := a.CancelZSP("n1", "done"); err != nil || ars.calls[2].body["cancel_reason"] != "done" {
-		t.Fatalf("cancel reason: %v %+v", err, ars.calls[2])
+	if err := a.CancelZSP("n1", "done"); err != nil || srv.call(2).body["cancel_reason"] != "done" {
+		t.Fatalf("cancel reason: %v %+v", err, srv.call(2))
 	}
-	if g, err := a.GetZSP("n1"); err != nil || g.Status != StatusApproved {
-		t.Fatalf("get: %+v %v", g, err)
-	}
+	n := srv.count()
 	if _, err := a.CreateZSP(ZSPAccessInput{TargetAddress: "web01", From: to, To: from}); err == nil {
 		t.Fatal("bad period accepted")
 	}
 	if err := a.CancelZSP("a/b", ""); err == nil {
 		t.Fatal("bad ID accepted")
 	}
-	ars.replies["POST /api/workflows/requests"] = fakeReply{status: 422, body: `{"message":"The request must include a known category"}`}
+	if srv.count() != n {
+		t.Fatal("invalid request sent")
+	}
+	srv.reply("POST /api/workflows/requests", fakeReply{status: 422, body: `{"message":"The request must include a known category"}`})
 	if _, err := a.CreateZSP(ZSPAccessInput{TargetAddress: "web01", From: from, To: to}); err == nil || !strings.Contains(err.Error(), "known category") {
 		t.Fatalf("refusal: %v", err)
+	}
+	srv.reply("POST /api/workflows/requests/n2/cancel", fakeReply{status: 404, body: `{"detail":"Request not found"}`})
+	if err := a.CancelZSP("n2", ""); err == nil || !strings.Contains(err.Error(), "Request not found") {
+		t.Fatalf("cancel refusal: %v", err)
 	}
 }
 
@@ -339,12 +449,12 @@ func TestZSPForm(t *testing.T) {
 			{"key":"remote","value_type":"bool"},
 			{"title":"no key"}
 		]}}]}`
-	ars := &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/request-forms": {body: body}}}
-	fields, err := fakeAccess(nil, ars).ZSPForm()
+	srv := newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/request-forms": {body: body}})
+	fields, err := arsAt(t, srv.URL).ZSPForm()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := ars.calls[0].params; p["targetCategory"] != "VM" || p["requestType"] != "DUAL_CONTROL" {
+	if p := srv.call(0).params; p["targetCategory"] != "VM" || p["requestType"] != "DUAL_CONTROL" {
 		t.Fatalf("params: %v", p)
 	}
 	if len(fields) != 5 {
@@ -365,8 +475,13 @@ func TestZSPForm(t *testing.T) {
 		t.Fatal("coerce")
 	}
 
-	ars = &fakeREST{replies: map[string]fakeReply{"GET /api/workflows/request-forms": {status: 422, body: `{"detail":"The request must include a known category"}`}}}
-	if _, err := fakeAccess(nil, ars).ZSPForm(); err == nil || !strings.Contains(err.Error(), "known category") {
+	// No form: no question.
+	srv = newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/request-forms": {body: `{"request_forms":[]}`}})
+	if fields, err := arsAt(t, srv.URL).ZSPForm(); err != nil || fields == nil || len(fields) != 0 {
+		t.Fatalf("no form: %v %v", fields, err)
+	}
+	srv = newPlatformServer(t, map[string]fakeReply{"GET /api/workflows/request-forms": {status: 422, body: `{"detail":"The request must include a known category"}`}})
+	if _, err := arsAt(t, srv.URL).ZSPForm(); err == nil || !strings.Contains(err.Error(), "known category") {
 		t.Fatalf("error: %v", err)
 	}
 }
@@ -376,10 +491,48 @@ func TestNormalizeStatus(t *testing.T) {
 		"Waiting": StatusPending, "Pending": StatusPending, "Partially confirmed": StatusPending, "Confirmed": StatusApproved,
 		"Approved": StatusApproved, "Rejected": StatusRejected, "Expired": StatusExpired, "Deleted": StatusCanceled,
 		"Canceled": StatusCanceled, "Invalid": StatusFailed, "": StatusUnknown, "42": StatusUnknown,
+		// A negated approval word is no approval.
+		"Not approved": StatusUnknown, "NOT_APPROVED": StatusUnknown, "Unconfirmed": StatusUnknown,
+		"Unapproved": StatusUnknown, "Inactive": StatusUnknown, "Non-granted": StatusUnknown,
+		"No approval": StatusUnknown, "Disapproved": StatusRejected, "Granted": StatusApproved, "Active": StatusApproved,
 	} {
 		if got := normalizeStatus(in); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
 		}
+	}
+}
+
+// Request IDs come escaped; one that is not a valid escape is kept as is.
+func TestVaultRouteID(t *testing.T) {
+	for in, want := range map[string]string{
+		"Safe_1": "Safe_1", "Windows%20Domain%20Admins_112": "Windows Domain Admins_112",
+		"100%_1": "100%_1", "50%2_3": "50%2_3", "%": "%",
+	} {
+		if got := vaultRouteID(in); got != want {
+			t.Errorf("vaultRouteID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The time zone of a ZSP request applies (the zone database is embedded, so
+// this holds on Windows machines without one too).
+func TestZSPTimeZone(t *testing.T) {
+	got := zspTime("2026-12-08", "08:00", "Europe/Paris", "00:00")
+	if want := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("Europe/Paris: %v, want %v", got, want)
+	}
+	if got.Location().String() != "Europe/Paris" {
+		t.Fatalf("location %v", got.Location())
+	}
+	summer := zspTime("2026-07-01", "", "Europe/Paris", "23:59")
+	if want := time.Date(2026, 7, 1, 21, 59, 0, 0, time.UTC); !summer.Equal(want) {
+		t.Fatalf("summer time: %v, want %v", summer, want)
+	}
+	if gmt := zspTime("2026-12-08", "08:00", "GMT", ""); !gmt.Equal(time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)) {
+		t.Fatalf("GMT: %v", gmt)
+	}
+	if unknown := zspTime("2026-12-08", "08:00", "Nowhere/Land", ""); !unknown.Equal(time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)) {
+		t.Fatalf("unknown zone: %v", unknown)
 	}
 }
 

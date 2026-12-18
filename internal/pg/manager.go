@@ -53,7 +53,7 @@ type tab struct {
 	types    map[string]map[uint32]string   // type names by database and OID (types unknown to pgtype)
 	sinks    map[*pgconn.PgConn]*noticeSink // notices of the pooled connections, during Exec
 
-	firstStages *stageTracker // stages of the first connection (Open), consumed by pool()
+	firstStages *stageTracker // stages of the first connection (Open), consumed by pool(), detached when Open returns
 }
 
 // NewManager creates the manager.
@@ -78,6 +78,9 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 	t := &tab{params: p, pools: map[string]*pgxpool.Pool{}, consoles: map[string]*console{}, types: map[string]map[uint32]string{}, sinks: map[*pgconn.PgConn]*noticeSink{}}
 	stages := &stageTracker{onStage: p.OnStage}
 	t.firstStages = stages
+	// The tracker stays in the pool's configuration: the connections opened
+	// later are not traced as if they were Open's.
+	defer stages.detach()
 	pool, err := t.pool(p.Database)
 	if err != nil {
 		return ServerInfo{}, err

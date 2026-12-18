@@ -1,8 +1,11 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
 import { AskProvider, useAsk } from './Ask';
 
+// The texts below are the French ones.
+beforeAll(() => setLanguage('fr'));
 afterEach(cleanup);
 
 const results: unknown[] = [];

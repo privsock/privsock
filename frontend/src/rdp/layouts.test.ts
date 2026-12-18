@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { layoutFor, SC_ALTGR, SC_SHIFT, SC_SPACE, supportedLayouts } from './layouts';
-import { buttonFlags, PTR_FLAGS_BUTTON1, PTR_FLAGS_BUTTON2, PTR_FLAGS_BUTTON3, PTR_FLAGS_HWHEEL, PTR_FLAGS_WHEEL, scancodes, wheelFlags } from './keymap';
+import { buttonFlags, PTR_FLAGS_BUTTON1, PTR_FLAGS_BUTTON2, PTR_FLAGS_BUTTON3, PTR_FLAGS_HWHEEL, PTR_FLAGS_WHEEL, rotationFlags, scancodes } from './keymap';
 
 const US = 0x409;
 const UK = 0x809;
@@ -209,21 +209,17 @@ describe('scancodes and mouse flags', () => {
       const r = f & 0x1ff;
       return r & 0x100 ? r - 0x200 : r;
     };
-    // Scrolling down (positive delta) is a negative rotation.
-    expect(rot(wheelFlags(100, false))).toBe(-240);
-    expect(rot(wheelFlags(50, false))).toBe(-120);
-    expect(rot(wheelFlags(-50, false))).toBe(120);
-    // Large deltas are clamped, small ones still scroll one notch.
-    expect(rot(wheelFlags(5000, false))).toBe(-240);
-    expect(rot(wheelFlags(-5000, false))).toBe(240);
-    expect(rot(wheelFlags(3, false))).toBe(-120);
-    expect(rot(wheelFlags(-3, false))).toBe(120);
+    expect(rot(rotationFlags(-2, false))).toBe(-240);
+    expect(rot(rotationFlags(-1, false))).toBe(-120);
+    expect(rot(rotationFlags(1, false))).toBe(120);
+    expect(rot(rotationFlags(-5, false))).toBe(-240);
+    expect(rot(rotationFlags(5, false))).toBe(240);
   });
 
   it('flags vertical and horizontal wheels', () => {
-    expect(wheelFlags(50, false) & PTR_FLAGS_WHEEL).toBe(PTR_FLAGS_WHEEL);
-    expect(wheelFlags(50, false) & PTR_FLAGS_HWHEEL).toBe(0);
-    expect(wheelFlags(50, true) & PTR_FLAGS_HWHEEL).toBe(PTR_FLAGS_HWHEEL);
-    expect(wheelFlags(50, true) & PTR_FLAGS_WHEEL).toBe(0);
+    expect(rotationFlags(1, false) & PTR_FLAGS_WHEEL).toBe(PTR_FLAGS_WHEEL);
+    expect(rotationFlags(1, false) & PTR_FLAGS_HWHEEL).toBe(0);
+    expect(rotationFlags(1, true) & PTR_FLAGS_HWHEEL).toBe(PTR_FLAGS_HWHEEL);
+    expect(rotationFlags(1, true) & PTR_FLAGS_WHEEL).toBe(0);
   });
 });

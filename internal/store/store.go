@@ -467,5 +467,27 @@ func (s *Store) SetDBService(id, service string) error {
 func (s *Store) Touch(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.update(func(d *Data) { d.Recents[id] = time.Now() })
+	return s.update(func(d *Data) {
+		d.Recents[id] = time.Now()
+		pruneRecents(d.Recents, maxRecents)
+	})
+}
+
+// maxRecents is how many recent connections are kept (the interface shows
+// fewer): without a limit, every connection ever opened stayed in the file.
+const maxRecents = 100
+
+// pruneRecents keeps the max most recent entries of recents.
+func pruneRecents(recents map[string]time.Time, max int) {
+	if len(recents) <= max {
+		return
+	}
+	ids := make([]string, 0, len(recents))
+	for id := range recents {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b string) int { return recents[b].Compare(recents[a]) }) // newest first
+	for _, id := range ids[max:] {
+		delete(recents, id)
+	}
 }

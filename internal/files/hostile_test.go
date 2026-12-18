@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -175,6 +176,86 @@ func TestOverwriteKeepsOriginalOnFailure(t *testing.T) {
 				t.Fatalf("temporary file left: %v", entries)
 			}
 		})
+	}
+}
+
+// renameFS is the local disk whose Rename fails, as decided by fail (an SFTP
+// v3 server that cannot replace a file, then a failure in the middle).
+type renameFS struct {
+	Local
+	fail  func(n int, oldPath, newPath string) bool // n: the call, from 1
+	calls int
+}
+
+var errRename = errors.New("rename refused")
+
+func (r *renameFS) Rename(o, n string) error {
+	r.calls++
+	if r.fail(r.calls, o, n) {
+		return errRename
+	}
+	return r.Local.Rename(o, n)
+}
+
+// The original is never lost when the complete copy cannot take its place:
+// still in place when it can be put back, otherwise kept aside and named.
+func TestReplaceNeverLosesTheOriginal(t *testing.T) {
+	t.Parallel()
+	target := func(dir string) string { return filepath.Join(dir, "doc.txt") }
+	for name, c := range map[string]struct {
+		fail     func(n int, o, nw string) bool
+		restored bool // the original is back in place
+	}{
+		// tmp→p refused (exists), p moved aside, tmp→p refused again: put back.
+		"put back": {fail: func(n int, o, nw string) bool { return filepath.Base(nw) == "doc.txt" && !strings.Contains(o, ".old") }, restored: true},
+		// …and putting it back fails too: kept aside.
+		"kept aside": {fail: func(n int, o, nw string) bool { return filepath.Base(nw) == "doc.txt" }},
+		// Cannot even move it aside: untouched.
+		"untouched": {fail: func(int, string, string) bool { return true }, restored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := t.TempDir(), t.TempDir()
+			write(t, target(src), []byte("new"))
+			write(t, target(dst), []byte("original"))
+			err := Copy(context.Background(), Local{}, []string{target(src)}, &renameFS{fail: c.fail}, dst, nil)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			found := false
+			entries, _ := os.ReadDir(dst)
+			for _, e := range entries {
+				if b, _ := os.ReadFile(filepath.Join(dst, e.Name())); string(b) == "original" {
+					found = true
+					if c.restored != (e.Name() == "doc.txt") {
+						t.Errorf("original at %s", e.Name())
+					}
+					if !c.restored && !strings.Contains(err.Error(), e.Name()) {
+						t.Errorf("error %q does not say where the original is (%s)", err, e.Name())
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("original lost: %v (%v)", entries, err)
+			}
+			if c.restored && len(entries) != 1 {
+				t.Fatalf("files left: %v", entries)
+			}
+		})
+	}
+
+	// Rename cannot replace, everything else works: replaced, nothing left.
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, target(src), []byte("new"))
+	write(t, target(dst), []byte("original"))
+	first := func(n int, _, _ string) bool { return n == 1 }
+	if err := Copy(context.Background(), Local{}, []string{target(src)}, &renameFS{fail: first}, dst, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(target(dst)); string(b) != "new" {
+		t.Fatalf("not replaced: %q", b)
+	}
+	if entries, _ := os.ReadDir(dst); len(entries) != 1 {
+		t.Fatalf("files left: %v", entries)
 	}
 }
 

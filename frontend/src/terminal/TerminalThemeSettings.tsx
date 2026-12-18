@@ -55,9 +55,11 @@ export default function TerminalThemeSettings({ s, update }: { s: Settings; upda
   const replace = (th: CustomTheme) => update({ terminalThemes: customs.map((c) => (c.id === th.id ? th : c)) });
 
   // Copy of the current theme, selected and ready to edit.
+  // An unknown ID (a theme removed meanwhile) counts as the automatic one.
   const customize = () => {
-    const base = custom ? custom.base : selected === AUTO ? autoTheme(s.theme).id : selected;
-    const from = custom?.name ?? (selected === AUTO ? t('terminal.theme_auto') : builtinLabel(BUILTIN_THEMES.find((b) => b.id === selected)!));
+    const builtin = BUILTIN_THEMES.find((b) => b.id === selected);
+    const base = custom ? custom.base : builtin ? builtin.id : autoTheme(s.theme).id;
+    const from = custom?.name ?? (builtin ? builtinLabel(builtin) : t('terminal.theme_auto'));
     const th = newCustomTheme(t('terminal.copy_of', { name: from }), base, colors);
     update({ terminalThemes: [...customs, th], terminalTheme: th.id });
   };

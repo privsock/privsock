@@ -1,192 +1,94 @@
 package launch
 
 import (
-	"path/filepath"
+	"errors"
+	"os"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
-
-	"privsock/internal/store"
 )
 
-func TestSSHConnectionUser(t *testing.T) {
-	cases := []struct {
-		targetUser, address, network string
-		port                         int
-		want                         string
-	}{
-		{"ec2-user", "10.0.0.1", "", 0, "john@example.cloud.1#acme@ec2-user@10.0.0.1"},
-		{"", "10.0.0.1", "", 22, "john@example.cloud.1#acme@10.0.0.1"},
-		{"root", "srv", "aws-net", 2222, "john@example.cloud.1#acme@root@srv:2222#aws-net"},
-	}
-	for _, c := range cases {
-		got := SSHConnectionUser("john@example.cloud.1", "acme", c.targetUser, c.address, c.port, c.network)
-		if got != c.want {
-			t.Errorf("got %q want %q", got, c.want)
-		}
-	}
-	if gw := SSHGateway("acme", "example.cloud"); gw != "acme.ssh.example.cloud" {
-		t.Errorf("gateway %q", gw)
-	}
-}
-
-func TestSplitArgs(t *testing.T) {
-	got, err := SplitArgs(`/sound /drive:home,"/Users/John Doe" 'a b'  c`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"/sound", "/drive:home,/Users/John Doe", "a b", "c"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q", got)
-	}
-	if _, err := SplitArgs(`"open`); err == nil {
-		t.Fatal("unterminated quote must fail")
-	}
-}
-
-func TestRDPConnectionString(t *testing.T) {
-	zsp := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "srv01.corp.local", Domain: "corp.local", MFACaching: true})
-	if zsp != "secureaccess /i john@acme.example.cloud /s acme /a srv01.corp.local /m" {
-		t.Errorf("zsp: %q", zsp)
-	}
-	aws := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "i-0127", Domain: "local", Network: "aws"})
-	if aws != "secureaccess /i john@acme.example.cloud /s acme /a i-0127 /d local /n aws" {
-		t.Errorf("aws: %q", aws)
-	}
-	vaulted := RDPConnectionString(RDPConnectionParams{Identity: "john@acme.example.cloud", Subdomain: "acme", Address: "srv01", TargetUser: "Administrator", Domain: "corp", AccountID: "12_34", Elevate: true, MFACaching: true})
-	if vaulted != "secureaccess /i john@acme.example.cloud /s acme /a srv01 /u Administrator /d corp /v 12_34 /e /m" {
-		t.Errorf("vaulted: %q", vaulted)
-	}
-}
-
+// The gateway comes from the settings' template; extra arguments come last.
+// The whole argv is compared (baseSettings: no local keyboard layout nor
+// exchange folder read from the computer running the tests).
 func TestBuildFreeRDPArgs(t *testing.T) {
-	s := store.DefaultSettings()
+	t.Parallel()
+	s := baseSettings()
 	s.FreeRDPExtraArgs = "/sound"
-	gw := Expand(s.RDPGatewayHost, map[string]string{"subdomain": "acme", "platformDomain": "example.cloud"})
-	args, err := BuildFreeRDPArgs(s, RDPTarget{Title: "srv01", Gateway: gw, Username: "secureaccess /i j /s acme /a srv01 /m", Password: "pw"})
-	if err != nil {
-		t.Fatal(err)
+	tg := pamTarget()
+	tg.Gateway = Expand(s.RDPGatewayHost, map[string]string{"subdomain": "acme", "platformDomain": "example.cloud"})
+	want := []string{
+		"/v:acme.rdp.example.cloud",
+		"/u:secureaccess /i john@acme /s acme /a srv01 /m",
+		"/p:mfa-token",
+		testGatewayOpt,
+		"/sec:tls",
+		"/size:1600x900",
+		"/t:srv01",
+		"+dynamic-resolution",
+		"+clipboard",
+		defaultCertArg(),
+		"/gfx:RFX,progressive",
+		"/cache:bitmap:on,offscreen:on",
+		"+fonts",
+		"+window-drag", "+menu-anims", "+aero",
+		"/tls:enforce:1.2",
+		"+auto-reconnect",
+		"/sound",
 	}
-	if !contains(args, "/u:secureaccess /i j /s acme /a srv01 /m") {
-		t.Errorf("username must be a single argument: %q", args)
-	}
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"/v:acme.rdp.example.cloud", GatewayOption("acme.rdp.example.cloud"), "/p:pw", "/size:1600x900", "/sound", "/sec:tls", "/gfx:RFX,progressive", "+fonts", "+window-drag", "+menu-anims", "+aero", "/tls:enforce:1.2"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing %q in %q", want, joined)
-		}
+	if got := mustArgs(t, s, tg); !reflect.DeepEqual(got, want) {
+		t.Fatalf("args:\n got %q\nwant %q", got, want)
 	}
 
+	// The .rdp file of the platform, full screen: no connection option of ours.
+	s.FreeRDPExtraArgs = ""
 	s.RDPFullscreen = true
-	args, _ = BuildFreeRDPArgs(s, RDPTarget{RDPFile: "/tmp/x.rdp"})
-	if args[0] != "/tmp/x.rdp" || !contains(args, "/f") || contains(args, "/p:") {
-		t.Fatalf("rdp file args %q", args)
+	want = []string{
+		"/tmp/x.rdp",
+		"/f",
+		"+dynamic-resolution",
+		"+clipboard",
+		defaultCertArg(),
+		"/gfx:RFX,progressive",
+		"/cache:bitmap:on,offscreen:on",
+		"+fonts",
+		"+window-drag", "+menu-anims", "+aero",
+		"/tls:enforce:1.2",
+		"+auto-reconnect",
+	}
+	if got := mustArgs(t, s, RDPTarget{RDPFile: "/tmp/x.rdp"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rdp file args:\n got %q\nwant %q", got, want)
 	}
 }
 
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
-func TestShellQuote(t *testing.T) {
-	if got := ShellQuote("a#b@c"); got != "'a#b@c'" {
-		t.Errorf("got %s", got)
-	}
-	if got := ShellQuote("it's"); got != `'it'\''s'` {
-		t.Errorf("got %s", got)
-	}
-}
-
-func TestBuildFreeRDPArgsHiDPI(t *testing.T) {
-	s := store.DefaultSettings()
-	t2 := RDPTarget{Gateway: "gw", Username: "u", Password: "p", EmbedWidth: 2880, EmbedHeight: 1720, EmbedScale: 200}
-	argv, err := BuildFreeRDPArgs(s, t2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := strings.Join(argv, " ")
-	for _, want := range []string{"/size:2880x1720", "/scale-desktop:200", "/scale-device:180"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("missing %s in %s", want, args)
-		}
-	}
-	t2.EmbedScale = 100
-	argv, _ = BuildFreeRDPArgs(s, t2)
-	if args := strings.Join(argv, " "); strings.Contains(args, "/scale") {
-		t.Errorf("unexpected scaling at 100%%: %s", args)
-	}
-}
-
-func TestRedirectedDrives(t *testing.T) {
-	drop, docs := t.TempDir(), t.TempDir()
-	s := store.DefaultSettings()
-	s.RDPDropDir = drop
-	s.RDPDrives = []store.Drive{
-		{Name: "Mes documents", Path: docs},
-		{Name: "transferts", Path: docs},                 // duplicate name
-		{Name: "Absent", Path: filepath.Join(docs, "x")}, // missing folder
-		{Name: "Virgule", Path: docs + ",x"},
-	}
-	argv, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var drives []string
-	for _, a := range argv {
-		if strings.HasPrefix(a, "/drive:") {
-			drives = append(drives, a)
-		}
-	}
-	want := []string{"/drive:Transferts," + drop, "/drive:Mes_documents," + docs}
-	if !reflect.DeepEqual(drives, want) {
-		t.Fatalf("drives = %q, want %q", drives, want)
-	}
-	s.RDPDropFolder = false
-	s.RDPDrives = nil
-	if got := RedirectedDrives(s); len(got) != 0 {
-		t.Fatalf("no drive expected, got %v", got)
-	}
-}
-
+// The layout announced to the server (external client: no Unicode input).
 func TestKeyboardLayoutArg(t *testing.T) {
-	s := store.DefaultSettings()
+	t.Parallel()
+	s := baseSettings()
 	s.RDPKeyboardLayout = "0x00000809"
-	argv, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
-	if err != nil {
-		t.Fatal(err)
+	got := mustArgs(t, s, pamTarget())
+	if i := slices.Index(got, "/kbd:layout:0x00000809"); i < 0 || got[i-1] != "/t:srv01" {
+		t.Fatalf("layout not announced after the title: %q", got)
 	}
-	if !strings.Contains(strings.Join(argv, " "), "/kbd:layout:0x00000809") {
-		t.Fatalf("layout not announced: %q", argv)
-	}
-	// Embedded engine: Unicode input must be negotiated (characters dropped otherwise).
-	argv, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p", EmbedWidth: 800, EmbedHeight: 600})
-	if !strings.Contains(strings.Join(argv, " "), "/kbd:layout:0x00000809,unicode:on") {
-		t.Fatalf("unicode input not requested: %q", argv)
-	}
-	s.RDPKeyboardLayout = "none"
-	argv, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "gw", Username: "u", Password: "p"})
-	if strings.Contains(strings.Join(argv, " "), "/kbd:") {
-		t.Fatalf("layout announced although disabled: %q", argv)
-	}
-	if ParseKeyboardLayout("0000040C") != 0x40C || ParseKeyboardLayout("x") != 0 {
-		t.Fatal("ParseKeyboardLayout")
+	if hasPrefix(got, "/kbd:unicode") || slices.Contains(got, "/kbd:layout:0x00000809,unicode:on") {
+		t.Fatalf("unicode input for the external client: %q", got)
 	}
 }
 
-func TestDBConnectionUser(t *testing.T) {
-	if got := DBConnectionUser("john@example.cloud.1", "acme", "", "db.corp", ""); got != "john@example.cloud.1#acme@db.corp" {
-		t.Fatal(got)
+// Through a network proxy, FreeRDP gets the local relay (/proxy:), right
+// after the connection options.
+func TestBuildFreeRDPArgsProxy(t *testing.T) {
+	t.Parallel()
+	tg := pamTarget()
+	tg.Proxy = "http://127.0.0.1:40000"
+	got := mustArgs(t, baseSettings(), tg)
+	if i := slices.Index(got, "/proxy:http://127.0.0.1:40000"); i != 5 || got[4] != "/sec:tls" {
+		t.Fatalf("/proxy misplaced in %q", got)
 	}
-	if got := DBConnectionUser("john@example.cloud.1", "acme", "app", "db.corp", "aws"); got != "john@example.cloud.1#acme@app@db.corp#aws" {
-		t.Fatal(got)
-	}
-	if DBProxy("acme", "example.cloud") != "acme.postgres.example.cloud" {
-		t.Fatal(DBProxy("acme", "example.cloud"))
+	if got := mustArgs(t, baseSettings(), pamTarget()); hasPrefix(got, "/proxy") {
+		t.Fatalf("unexpected /proxy in %q", got)
 	}
 }
 
@@ -228,20 +130,99 @@ func TestOracleConnect(t *testing.T) {
 	}
 }
 
-// Through a network proxy, FreeRDP gets the local relay (/proxy:).
-func TestBuildFreeRDPArgsProxy(t *testing.T) {
-	s := store.DefaultSettings()
-	args, err := BuildFreeRDPArgs(s, RDPTarget{Gateway: "acme.rdp.example", Username: "u", Password: "p", Proxy: "http://127.0.0.1:40000"})
-	if err != nil {
-		t.Fatal(err)
+// The gateway splits the connection string on blanks: a value with a blank
+// (cut, or a field of its own) or starting with "/" is refused.
+func TestRDPConnectionParamsValidate(t *testing.T) {
+	t.Parallel()
+	ok := RDPConnectionParams{Identity: "john@acme", Subdomain: "acme", Address: "srv01.corp.local", TargetUser: "adm", Domain: "corp",
+		Network: "aws-net", AccountID: "12_34", Port: 3390, Elevate: true, MFACaching: true}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid params refused: %v", err)
 	}
-	if !contains(args, "/proxy:http://127.0.0.1:40000") {
-		t.Fatalf("no /proxy in %v", args)
+	if err := (RDPConnectionParams{Identity: "john@acme", Subdomain: "acme", Address: "10.0.0.1"}).Validate(); err != nil {
+		t.Fatalf("ZSP params refused: %v", err)
 	}
-	args, _ = BuildFreeRDPArgs(s, RDPTarget{Gateway: "acme.rdp.example", Username: "u", Password: "p"})
-	for _, a := range args {
-		if strings.HasPrefix(a, "/proxy") {
-			t.Fatalf("unexpected %s", a)
+	for name, edit := range map[string]func(*RDPConnectionParams){
+		"user with a space":     func(p *RDPConnectionParams) { p.TargetUser = "John Smith" },
+		"address injects /a":    func(p *RDPConnectionParams) { p.Address = "x /a other" },
+		"domain with a tab":     func(p *RDPConnectionParams) { p.Domain = "corp\tlocal" },
+		"network with newline":  func(p *RDPConnectionParams) { p.Network = "net\n/m" },
+		"network is a field":    func(p *RDPConnectionParams) { p.Network = "/e" },
+		"user is a field":       func(p *RDPConnectionParams) { p.TargetUser = "/m" },
+		"account ID with space": func(p *RDPConnectionParams) { p.AccountID = "12 /e" },
+		"identity with space":   func(p *RDPConnectionParams) { p.Identity = "john@acme /s other" },
+		"subdomain with nbsp":   func(p *RDPConnectionParams) { p.Subdomain = "acme\u00a0x" },
+	} {
+		p := ok
+		edit(&p)
+		if err := p.Validate(); err == nil {
+			t.Errorf("%s: accepted (%q)", name, RDPConnectionString(p))
 		}
+	}
+}
+
+// The terminal command of each system, without starting anything.
+func TestTerminalCommand(t *testing.T) {
+	t.Parallel()
+	ssh := []string{"ssh", "-i", "/tmp/k", "-o", `ProxyCommand="/app/priv sock" --privsock-connect 127.0.0.1:1 %h:%p`, "u;x@gw"}
+	only := func(names ...string) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if slices.Contains(names, name) {
+				return "/usr/bin/" + name, nil
+			}
+			return "", errors.New("not found")
+		}
+	}
+	check := func(name string, got []string, err error, want []string) {
+		t.Helper()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %q, %v\nwant %q", name, got, err, want)
+		}
+	}
+
+	got, err := terminalCommand("darwin", only(), "", "t", []string{"ssh", `a"b`, `c\d`, "u@gw"})
+	check("macOS", got, err, []string{"osascript", "-e", "tell application \"Terminal\"\n\tactivate\n\tdo script \"ssh 'a\\\"b' 'c\\\\d' 'u@gw'\"\nend tell"})
+
+	got, err = terminalCommand("windows", only("wt.exe"), "", "srv; calc", ssh)
+	check("Windows Terminal", got, err, []string{"/usr/bin/wt.exe", "new-tab", "--title", `srv\; calc`,
+		"ssh", "-i", "/tmp/k", "-o", `ProxyCommand="/app/priv sock" --privsock-connect 127.0.0.1:1 %h:%p`, `u\;x@gw`})
+	got, err = terminalCommand("windows", only(), "", "srv; calc", ssh)
+	check("Windows console", got, err, append([]string{"cmd.exe", "/c", "start", ""}, ssh...))
+
+	got, err = terminalCommand("linux", only("xterm", "konsole", "kitty"), "", "srv", []string{"ssh", "u@gw"})
+	check("Linux: konsole before kitty and xterm", got, err, []string{"/usr/bin/konsole", "-e", "ssh", "u@gw"})
+	got, err = terminalCommand("linux", only("xterm", "gnome-terminal"), "", "srv", []string{"ssh", "u@gw"})
+	check("Linux: gnome-terminal", got, err, []string{"/usr/bin/gnome-terminal", "--title", "srv", "--", "ssh", "u@gw"})
+	got, err = terminalCommand("linux", only("xterm"), "", "srv", []string{"ssh", "u@gw"})
+	check("Linux: xterm last", got, err, []string{"/usr/bin/xterm", "-T", "srv", "-e", "ssh", "u@gw"})
+	got, err = terminalCommand("freebsd", only("x-terminal-emulator", "xterm"), "", "srv", []string{"ssh", "u@gw"})
+	check("the system's default first", got, err, []string{"/usr/bin/x-terminal-emulator", "-e", "ssh", "u@gw"})
+	if _, err := terminalCommand("linux", only(), "", "srv", ssh); err == nil {
+		t.Error("no terminal: error expected")
+	}
+
+	// A custom template, on any system.
+	got, err = terminalCommand("windows", only("wt.exe"), "myterm --title '{title} (PAM)' -e {ssh}", "srv", []string{"ssh", "u@gw"})
+	check("template", got, err, []string{"myterm", "--title", "srv (PAM)", "-e", "ssh", "u@gw"})
+	for _, tpl := range []string{"myterm --title {title}", "myterm '{ssh} x'", "   "} {
+		if _, err := terminalCommand("linux", only("xterm"), tpl, "srv", ssh); err == nil {
+			t.Errorf("template %q: error expected", tpl)
+		}
+	}
+}
+
+// A terminal template without {ssh} is refused, and the key written for it
+// is removed at once (not left 2 minutes). Not parallel: TMPDIR.
+func TestLaunchExternalSSHWithoutSSHPlaceholder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("TMPDIR")
+	}
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	if err := LaunchExternalSSH("ssh", "true --title {title}", "t", "PRIVATE-KEY", "u", "gw", SSHGatewayPort); err == nil {
+		t.Fatal("a template without {ssh} was accepted")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("key file left behind: %v", entries)
 	}
 }

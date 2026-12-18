@@ -2,11 +2,14 @@ import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect,
 import { createPortal } from 'react-dom';
 import { Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useLayer } from './layers';
+import { runAction } from './runAction';
+import { useToast } from './Toasts';
 
 export interface MenuItem {
   label: string;
   icon?: ReactNode;
-  onClick?: () => void;
+  /** An action returning a promise: its failure is shown as an error toast titled with the label. */
+  onClick?: () => unknown;
   danger?: boolean;
   disabled?: boolean;
   separator?: boolean;
@@ -54,6 +57,7 @@ interface MenuProps {
  */
 export function Menu({ items, onClose, at, className, keepOpenOn, align, header, label, onDone, flipX, autoFocus = true }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const toast = useToast();
   const [pos, setPos] = useState(at);
   // Open submenu: index of its item, and whether it takes the focus.
   const [sub, setSub] = useState<{ index: number; focus: boolean } | null>(null);
@@ -168,7 +172,7 @@ export function Menu({ items, onClose, at, className, keepOpenOn, align, header,
             onClick={() => {
               if (it.submenu) return setSub({ index: i, focus: true });
               (onDone ?? onClose)();
-              it.onClick?.();
+              if (it.onClick) void runAction(toast, it.label, it.onClick);
             }}
           >
             <span className="menu-icon">{it.checked === undefined ? it.icon : it.checked ? <Check size={14} /> : null}</span>

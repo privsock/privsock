@@ -12,7 +12,7 @@ import (
 )
 
 func TestSplitStatements(t *testing.T) {
-	script := "SELECT 1; -- c;\nSELECT 'a;b', \"c;d\", `e;f`;# x;\n/* y; */ SELECT 2\n" +
+	script := "SELECT 1; -- c;\nSELECT 'a;b', \"c;d\", `e;f`;# x;\n/* y; */ SELECT 2;\n" +
 		"DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\nSELECT 3;;  -- end"
 	got := splitStatements(script)
 	want := []string{
@@ -41,20 +41,39 @@ func TestSplitStatements(t *testing.T) {
 	if got := splitStatements("  -- nothing\n/* here */ "); len(got) != 0 {
 		t.Fatalf("comments only: %+v", got)
 	}
+	// DELIMITER only at the start of a statement, as the mysql client.
+	got = splitStatements("SELECT 1\nDELIMITER //\nSELECT 2; SELECT 3")
+	if len(got) != 2 || got[0].SQL != "SELECT 1\nDELIMITER //\nSELECT 2" {
+		t.Fatalf("DELIMITER inside a statement: %+v", got)
+	}
+}
+
+// "--" followed by any blank or control character, a newline included,
+// starts a comment: such a statement still returns rows (not sent through
+// Exec, which would lose them).
+func TestDashCommentBeforeStatement(t *testing.T) {
+	for _, s := range []string{"--\nSELECT 1", "--\tnote\nSELECT 1", "-- x\nSELECT 1", "#x\nSELECT 1", "/* x */ SELECT 1"} {
+		if !returnsRows(s) || commandTag(s, 0) != "SELECT" {
+			t.Errorf("%q: returnsRows %v, tag %q", s, returnsRows(s), commandTag(s, 0))
+		}
+	}
+	if returnsRows("--1\nSELECT 1") {
+		t.Error(`"--1" taken for a comment`)
+	}
 }
 
 func TestQuoting(t *testing.T) {
 	if QuoteIdent("my`table") != "`my``table`" {
 		t.Fatal(QuoteIdent("my`table"))
 	}
-	if got := quoteString(`it's \ ok`); got != `'it''s \\ ok'` {
+	if got := quoteString(`it's \ ok`, false); got != `'it''s \\ ok'` {
 		t.Fatal(got)
 	}
-	if literal(nil) != "NULL" || literal("x") != "'x'" {
+	if literal(nil, false) != "NULL" || literal("x", false) != "'x'" {
 		t.Fatal("literal")
 	}
-	if account("app", "") != "'app'@'%'" || accountOf("alice@corp#acme@db@10.0.0.%") != "'alice@corp#acme@db'@'10.0.0.%'" {
-		t.Fatal(accountOf("alice@corp#acme@db@10.0.0.%"))
+	if account("app", "", false) != "'app'@'%'" || accountOf("alice@corp#acme@db@10.0.0.%", false) != "'alice@corp#acme@db'@'10.0.0.%'" {
+		t.Fatal(accountOf("alice@corp#acme@db@10.0.0.%", false))
 	}
 }
 
@@ -92,7 +111,7 @@ func TestDefaultExpr(t *testing.T) {
 		{"CURRENT_TIMESTAMP", "timestamp", "DEFAULT_GENERATED", "CURRENT_TIMESTAMP"},
 		{"", "varchar(4)", "", "''"},
 	} {
-		if got := defaultExpr(c.v, c.typ, strings.ToLower(c.extra)); got != c.want {
+		if got := defaultExpr(c.v, c.typ, strings.ToLower(c.extra), false); got != c.want {
 			t.Errorf("defaultExpr(%q, %q) = %q, want %q", c.v, c.typ, got, c.want)
 		}
 	}
@@ -120,7 +139,7 @@ func TestBuildSQL(t *testing.T) {
 			Privileges: []string{"select", "INSERT"}, MemberOf: []string{"reader@%"}}},
 			"CREATE USER 'app'@'10.%' IDENTIFIED BY 'p''w' ACCOUNT LOCK;\nGRANT CREATE, INSERT, SELECT ON *.* TO 'app'@'10.%';\nGRANT 'reader'@'%' TO 'app'@'10.%';\n"},
 	} {
-		got, err := buildSQL(c.op)
+		got, err := buildSQL(c.op, false)
 		if err != nil {
 			t.Errorf("%s: %v", c.op.Kind, err)
 			continue
@@ -130,11 +149,11 @@ func TestBuildSQL(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"rename_database", "create_schema", "drop_sequence", "refresh_matview"} {
-		if _, err := buildSQL(sqldb.Operation{Kind: kind, Name: "x", NewName: "y"}); err == nil {
+		if _, err := buildSQL(sqldb.Operation{Kind: kind, Name: "x", NewName: "y"}, false); err == nil {
 			t.Errorf("%s accepted", kind)
 		}
 	}
-	if _, err := buildSQL(sqldb.Operation{Kind: "drop_table", Schema: "db"}); err == nil {
+	if _, err := buildSQL(sqldb.Operation{Kind: "drop_table", Schema: "db"}, false); err == nil {
 		t.Error("missing name accepted")
 	}
 }

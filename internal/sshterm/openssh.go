@@ -70,6 +70,10 @@ func writeKey(key []byte) (string, error) {
 	return path, nil
 }
 
+// keySweepDir is the folder NewManager sweeps of stale key files: the
+// temporary folder writeKey uses (replaced in the tests).
+var keySweepDir = os.TempDir
+
 // sweepStaleKeys removes the key files of dir older than maxAge.
 func sweepStaleKeys(dir string, maxAge time.Duration) {
 	paths, _ := filepath.Glob(filepath.Join(dir, keyFilePattern))
@@ -98,19 +102,28 @@ func prepareOpenSSH(p Params) (resolved, keyPath string, cleanup func(), err err
 	return resolved, keyPath, func() { _ = os.Remove(keyPath) }, nil
 }
 
+// opensshConfigFile, when set, is given to OpenSSH with -F ("none" in the
+// tests: no ~/.ssh/config nor system configuration). Empty in the
+// application: the user's configuration applies, as with ssh itself.
+var opensshConfigFile = ""
+
 // commonOpenSSHArgs are the options shared by terminal and SFTP sessions
 // to host:port (through the network proxy when one applies: ProxyCommand).
 func commonOpenSSHArgs(keyPath, knownHosts, host string, port int) []string {
-	args := []string{
+	var args []string
+	if opensshConfigFile != "" {
+		args = append(args, "-F", opensshConfigFile)
+	}
+	args = append(args,
 		"-i", keyPath,
 		"-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none",
 		// Quoted: the default data dir contains spaces on macOS ("Application Support").
-		"-o", `UserKnownHostsFile="` + filepath.ToSlash(knownHosts) + `"`,
+		"-o", `UserKnownHostsFile="`+filepath.ToSlash(knownHosts)+`"`,
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ServerAliveInterval=30",
 		"-p", strconv.Itoa(port),
-	}
+	)
 	if pc := netproxy.OpenSSHProxyCommand(host, port); pc != "" {
 		args = append(args, "-o", "ProxyCommand="+pc)
 	}

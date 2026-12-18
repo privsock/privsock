@@ -3,7 +3,7 @@ import { AlertTriangle, Clock, RotateCw, Search, Star, X } from 'lucide-react';
 import { IconButton } from '../components/IconButton';
 import { t } from '../i18n';
 import type { View } from '../tree';
-import { shortcutLabel } from '../shortcuts';
+import { ariaShortcut, shortcutLabel } from '../shortcuts';
 
 /**
  * Search field of the navigation (⌘F), with the favourites / recent filters
@@ -32,7 +32,8 @@ export function SearchBox({
       <input
         ref={inputRef}
         placeholder={t('app.search_f', { key: shortcutLabel('Mod+F') })}
-        aria-label={t('app.search_f', { key: shortcutLabel('Mod+F') })}
+        aria-label={t('app.search')}
+        aria-keyshortcuts={ariaShortcut('Mod+F')}
         value={query}
         onChange={(e) => onQuery(e.target.value)}
         onKeyDown={(e) => {

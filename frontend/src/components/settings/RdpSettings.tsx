@@ -86,7 +86,7 @@ export default function RdpSettings({ s, set, setS, rdpEmbedded, detect, runDete
                 <button
                   key={m}
                   className={resolutionMode(s) === m ? 'on' : ''}
-                  onClick={() => setS({ ...s, rdpResolution: m, rdpNoHiDpi: false })}
+                  onClick={() => setS((cur) => ({ ...cur, rdpResolution: m, rdpNoHiDpi: false }))}
                 >
                   {m === 'auto' ? t('dialogs.automatic') : m === 'hidpi' ? t('dialogs.hidpi_sharp') : t('dialogs.logical_smooth')}
                 </button>
@@ -167,7 +167,7 @@ export default function RdpSettings({ s, set, setS, rdpEmbedded, detect, runDete
       </label>
       {s.rdpDropFolder && (
         <div className="drive-row">
-          <input value={s.rdpDropDir} onChange={(e) => set('rdpDropDir', e.target.value)} placeholder={t('dialogs.pam_transferts_default')} spellCheck={false} />
+          <input value={s.rdpDropDir} onChange={(e) => set('rdpDropDir', e.target.value)} placeholder={t('dialogs.pam_transferts_default')} aria-label={t('common.exchange_folder')} spellCheck={false} />
           <button className="btn small" onClick={async () => { const p = await api.browseFolder(t("common.exchange_folder")); if (p) set('rdpDropDir', p); }}>
             <FolderOpen size={14} /> {t('dialogs.browse')}
           </button>
@@ -180,8 +180,8 @@ export default function RdpSettings({ s, set, setS, rdpEmbedded, detect, runDete
       </p>
       {(s.rdpDrives || []).map((d, i) => (
         <div className="drive-row" key={i}>
-          <input className="drive-name" value={d.name} placeholder={t('common.name')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} spellCheck={false} />
-          <input value={d.path} placeholder={t('dialogs.folder_path')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} spellCheck={false} />
+          <input className="drive-name" value={d.name} placeholder={t('common.name')} aria-label={t('common.name')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} spellCheck={false} />
+          <input value={d.path} placeholder={t('dialogs.folder_path')} aria-label={t('dialogs.folder_path')} onChange={(e) => set('rdpDrives', (s.rdpDrives || []).map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))} spellCheck={false} />
           <button className="icon-btn small" title={t('dialogs.remove')} aria-label={t('dialogs.remove')} onClick={() => set('rdpDrives', (s.rdpDrives || []).filter((_, j) => j !== i))}>
             <X size={14} />
           </button>

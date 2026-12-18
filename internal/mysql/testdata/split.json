@@ -1,0 +1,102 @@
+[
+  {
+    "name": "quotes and backticks",
+    "script": "SELECT 'a;b', \"c;d\", `e;f`; SELECT 'it\\'s;', 'o''k;'; SELECT 3",
+    "statements": [
+      "SELECT 'a;b', \"c;d\", `e;f`",
+      "SELECT 'it\\'s;', 'o''k;'",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "-- then a newline is a comment",
+    "script": "SELECT 1, --\n2; --\nSELECT 3",
+    "statements": [
+      "SELECT 1, --\n2",
+      "SELECT 3"
+    ],
+    "go": [
+      "SELECT 1, --\n2",
+      "--\nSELECT 3"
+    ]
+  },
+  {
+    "name": "-- then a tab is a comment",
+    "script": "SELECT 1 --\t;x\n, 2; SELECT 3",
+    "statements": [
+      "SELECT 1 --\t;x\n, 2",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "-- without blank is not a comment",
+    "script": "SELECT 1--2; SELECT 3",
+    "statements": [
+      "SELECT 1--2",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "# comments",
+    "script": "SELECT 1 # c;\n, 2; SELECT 3",
+    "statements": [
+      "SELECT 1 # c;\n, 2",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "executable comments are code",
+    "script": "/*!40101 SET x = 1 */; /*!50003 CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET @x = 1; */; /* plain; */ SELECT 2",
+    "statements": [
+      "/*!40101 SET x = 1 */",
+      "/*!50003 CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET @x = 1; */",
+      "SELECT 2"
+    ],
+    "go": [
+      "/*!40101 SET x = 1 */",
+      "/*!50003 CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET @x = 1; */",
+      "/* plain; */ SELECT 2"
+    ]
+  },
+  {
+    "name": "DELIMITER",
+    "script": "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END//\nDELIMITER ;\nSELECT 3;",
+    "statements": [
+      "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "DELIMITER takes the first word",
+    "script": "DELIMITER $$ ignored\nSELECT 1; SELECT 2$$\n  delimiter ;\nSELECT 3",
+    "statements": [
+      "SELECT 1; SELECT 2",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "DELIMITER only at the start of a statement",
+    "script": "SELECT 1\nDELIMITER //\nSELECT 2; SELECT 3",
+    "statements": [
+      "SELECT 1\nDELIMITER //\nSELECT 2",
+      "SELECT 3"
+    ]
+  },
+  {
+    "name": "comment-only statements dropped",
+    "script": "  -- nothing\n/* here */ ; # x\n;",
+    "statements": []
+  },
+  {
+    "name": "leading comments (kept by the server side)",
+    "script": "-- c;\nSELECT 1; # x;\n/* y; */ SELECT 2",
+    "statements": [
+      "SELECT 1",
+      "SELECT 2"
+    ],
+    "go": [
+      "-- c;\nSELECT 1",
+      "# x;\n/* y; */ SELECT 2"
+    ]
+  }
+]

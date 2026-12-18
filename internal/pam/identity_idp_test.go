@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/cyberark/idsec-sdk-golang/pkg/config"
 )
 
 // fakeIdpIdentity simulates a tenant federated to an external IdP: the start
@@ -60,7 +58,7 @@ func fakeIdpIdentity(t *testing.T, pinRequired bool, token string, states []stri
 }
 
 func TestFlowIdpRedirectPolling(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	token := fakeJWT(map[string]interface{}{"subdomain": "acme"})
 	srv := fakeIdpIdentity(t, false, token, []string{"Pending", "Success"})
 
@@ -99,7 +97,7 @@ func TestFlowIdpRedirectPolling(t *testing.T) {
 }
 
 func TestFlowIdpSessionNotFound(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	srv := fakeIdpIdentity(t, false, "", []string{"NotFound"})
 	steps := make(chan Step, 4)
 	flow := NewFlow(func(s Step) { steps <- s }, func(string) {}, func(*Result) error {
@@ -121,7 +119,7 @@ func TestFlowIdpSessionNotFound(t *testing.T) {
 }
 
 func TestFlowIdpPin(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	token := fakeJWT(map[string]interface{}{"subdomain": "acme"})
 	srv := fakeIdpIdentity(t, true, token, []string{"Pending"})
 	done := false
@@ -147,7 +145,7 @@ func TestFlowIdpPin(t *testing.T) {
 }
 
 func TestFlowStartRejected(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -176,7 +174,7 @@ func TestFlowStartRejected(t *testing.T) {
 }
 
 func TestFlowIdentityUnreachable(t *testing.T) {
-	config.DisableCertificateVerification()
+	insecureTLS(t)
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close() // nothing listens any more
@@ -193,6 +191,8 @@ func TestResolveIdentityURLExplicit(t *testing.T) {
 		"https://acme.id.example.com/": "https://acme.id.example.com",
 		"https://acme.id.example.com":  "https://acme.id.example.com",
 		"http://acme.id.example.com":   "https://acme.id.example.com", // never plain HTTP
+		"HTTPS://acme.id.example.com":  "https://acme.id.example.com", // the scheme ignores case
+		"Http://acme.id.example.com":   "https://acme.id.example.com",
 	}
 	for in, want := range cases {
 		got, err := ResolveIdentityURL("whatever", "", in)

@@ -354,7 +354,7 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     <div className="dbc" onKeyDown={isolateKeys}>
       <div className="dbc-toolbar">
         <div className="btn-group dbc-run">
-          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current') + ' (' + shortcutLabel('Mod+Enter') + ')'}>
+          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current_key', { key: shortcutLabel('Mod+Enter') })}>
             <Play size={14} />
             {t('db.execute')}
           </button>

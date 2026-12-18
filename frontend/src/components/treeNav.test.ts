@@ -79,4 +79,13 @@ describe('treeNavKey', () => {
     expect(treeNavKey(key('ContextMenu'), rows, null, h)).toBe(false);
     expect(treeNavKey(key('Enter'), rows, 'a', h)).toBe(false);
   });
+
+  it('starts at the first row with the page keys when nothing is selected', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, depth: 0 }));
+    const h = handlers();
+    treeNavKey(key('PageDown'), many, null, h);
+    expect(h.select).toHaveBeenLastCalledWith('r0');
+    treeNavKey(key('PageUp'), many, null, h);
+    expect(h.select).toHaveBeenLastCalledWith('r0');
+  });
 });

@@ -178,7 +178,13 @@ func fakeSFTP(t *testing.T, a *App, tabID, dir string, start bool) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tab := &sftpTab{s: &sshterm.SFTP{Client: client}, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
+	end := func() {
+		// Closing both directions ends the client and the server loops.
+		cw.Close()
+		sw.Close()
+		client.Close()
+	}
+	tab := &sftpTab{s: &sshterm.SFTP{Client: client}, end: end, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
 	a.fx.mu.Lock()
 	a.fx.tabs[tabID] = tab
 	a.fx.mu.Unlock()
@@ -199,10 +205,7 @@ func fakeSFTP(t *testing.T, a *App, tabID, dir string, start bool) func() {
 			close(tab.stop)
 		}
 		a.fx.mu.Unlock()
-		// Closing both directions ends the client and the server loops.
-		cw.Close()
-		sw.Close()
-		client.Close()
+		end()
 		<-served
 		srv.Close()
 	})
@@ -398,6 +401,68 @@ func TestTransferCancelAndQueueLimit(t *testing.T) {
 	}
 	if done := wait(kept.ID); done.State != "done" {
 		t.Fatalf("transfer after a canceled one finished as %+v", done)
+	}
+}
+
+// Closing a tab ends its queued transfers: each one reported canceled, then
+// forgotten (they used to stay queued, without a final state).
+func TestTransfersEndWhenTabCloses(t *testing.T) {
+	a := newTestApp(t)
+	wait := transferEvents(t, a)
+	local, remote := realDir(t), realDir(t)
+	writeFile(t, filepath.Join(local, "f.txt"), "data")
+	start := fakeSFTP(t, a, "tab", remote, false) // queue not running yet
+	var ids []string
+	for range 10 {
+		tr, err := a.FilesTransfer("tab", "upload", []string{filepath.Join(local, "f.txt")}, remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, tr.ID)
+	}
+	a.SFTPClose("tab")
+	start()
+	for _, id := range ids {
+		if done := wait(id); done.State != "canceled" {
+			t.Fatalf("transfer of a closed tab finished as %+v", done)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		a.fx.mu.Lock()
+		n := len(a.fx.jobs)
+		a.fx.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d transfers of a closed tab still tracked", n)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(remote, "f.txt")); !os.IsNotExist(err) {
+		t.Fatal("a transfer of a closed tab copied its file")
+	}
+	_, err := a.FilesTransfer("tab", "upload", []string{filepath.Join(local, "f.txt")}, remote)
+	wantErr(t, err, "session SFTP fermée")
+}
+
+// A change of case only is a rename of the same file, allowed on a
+// case-insensitive disk too (where the new name already "exists"); another
+// file of that name is still protected.
+func TestRenameCaseOnly(t *testing.T) {
+	a := newTestApp(t)
+	root := realDir(t)
+	writeFile(t, filepath.Join(root, "a.txt"), "a")
+	writeFile(t, filepath.Join(root, "b.txt"), "b")
+	if err := a.FilesRename("", "local", filepath.Join(root, "a.txt"), "A.txt"); err != nil {
+		t.Fatal(err)
+	}
+	l, err := a.FilesList("", "local", root)
+	if err != nil || names(l.Entries) != "A.txt,b.txt" {
+		t.Fatalf("after the rename: %s %v", names(l.Entries), err)
+	}
+	wantErr(t, a.FilesRename("", "local", filepath.Join(root, "A.txt"), "b.txt"), "«\u202fb.txt\u202f» existe déjà")
+	if readFile(t, filepath.Join(root, "b.txt")) != "b" {
+		t.Fatal("rename overwrote another file")
 	}
 }
 

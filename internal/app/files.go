@@ -51,6 +51,7 @@ type SFTPInfo struct {
 
 type sftpTab struct {
 	s     *sshterm.SFTP
+	end   func() // ends the session: s.Close (the tests: their in-memory connection)
 	queue chan *transferJob
 	stop  chan struct{}
 }
@@ -60,6 +61,9 @@ type transferJob struct {
 	sources []string
 	ctx     context.Context
 	cancel  context.CancelFunc
+	// queued is closed once the "queued" state is reported: the runner waits
+	// for it, so that no later state is overtaken by it.
+	queued chan struct{}
 }
 
 type fileTabs struct {
@@ -97,6 +101,8 @@ func (a *App) fsFor(tabID, side string) (files.FS, error) {
 func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 	st := a.stages(tabID, connectionID)
 	defer func() { st.fail(err) }()
+	op := a.beginOpen(tabID)
+	defer a.endOpen(op)
 	c, err := a.findConnection(connectionID)
 	if err != nil {
 		return SFTPInfo{}, err
@@ -121,6 +127,9 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 	if err != nil {
 		return SFTPInfo{}, err
 	}
+	if a.openClosed(op) {
+		return SFTPInfo{}, errTabClosed()
+	}
 	sess, err := a.ssh.OpenSFTP(sshterm.Params{
 		Engine:     s.SSHEngine,
 		SSHPath:    s.SSHPath,
@@ -139,66 +148,101 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 		remoteHome = "/"
 	}
 	localHome, _ := os.UserHomeDir()
-	tab := &sftpTab{s: sess, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
-	a.fx.mu.Lock()
-	if old, ok := a.fx.tabs[tabID]; ok {
-		a.closeSFTPTabLocked(tabID, old)
+	tab := &sftpTab{s: sess, end: sess.Close, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
+	var old *sftpTab
+	kept := a.keepOpened(op, func() {
+		a.fx.mu.Lock()
+		if t, ok := a.fx.tabs[tabID]; ok {
+			old = t
+			a.dropSFTPTabLocked(tabID)
+		}
+		a.fx.tabs[tabID] = tab
+		a.fx.mu.Unlock()
+	})
+	if !kept {
+		// Closed while connecting: SFTPClose found no session yet.
+		sess.Close()
+		return SFTPInfo{}, errTabClosed()
 	}
-	a.fx.tabs[tabID] = tab
-	a.fx.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
 	go a.runTransfers(tab)
 	st.stage(stageDone)
 	return SFTPInfo{LocalHome: localHome, RemoteHome: remoteHome}, nil
 }
 
-// SFTPClose disconnects a file transfer tab and cancels its transfers.
+// SFTPClose disconnects a file transfer tab and cancels its transfers (a
+// tab still connecting is disconnected once connected: SFTPOpen).
 func (a *App) SFTPClose(tabID string) {
+	a.markClosed(tabID)
 	a.fx.mu.Lock()
-	defer a.fx.mu.Unlock()
-	if t, ok := a.fx.tabs[tabID]; ok {
-		a.closeSFTPTabLocked(tabID, t)
+	t, ok := a.fx.tabs[tabID]
+	if ok {
+		a.dropSFTPTabLocked(tabID)
+	}
+	a.fx.mu.Unlock()
+	if ok {
+		t.close()
 	}
 }
 
-func (a *App) closeSFTPTabLocked(tabID string, t *sftpTab) {
+// dropSFTPTabLocked forgets a tab and cancels its transfers (fx.mu held);
+// the caller then closes it (sftpTab.close), without the lock: ending the
+// session may wait for the server or the ssh process.
+func (a *App) dropSFTPTabLocked(tabID string) {
 	delete(a.fx.tabs, tabID)
 	for _, j := range a.fx.jobs {
 		if j.t.TabID == tabID {
 			j.cancel()
 		}
 	}
+}
+
+// close stops the transfer runner (the transfers still queued end as
+// canceled) and ends the session.
+func (t *sftpTab) close() {
 	close(t.stop)
-	t.s.Close()
+	t.end()
 }
 
 func (a *App) closeAllSFTP() {
 	a.fx.mu.Lock()
-	defer a.fx.mu.Unlock()
+	var tabs []*sftpTab
 	for id, t := range a.fx.tabs {
-		a.closeSFTPTabLocked(id, t)
+		a.dropSFTPTabLocked(id)
+		tabs = append(tabs, t)
+	}
+	a.fx.mu.Unlock()
+	for _, t := range tabs {
+		t.close()
 	}
 }
 
 // FilesList lists a folder of a pane ("local" or "remote"). An empty dir
 // is the home folder.
 func (a *App) FilesList(tabID, side, dir string) (Listing, error) {
-	f, err := a.fsFor(tabID, side)
-	if err != nil {
-		return Listing{}, err
-	}
+	var f files.FS = files.Local{}
 	var parent string
 	if side == "local" {
 		if dir == "" {
 			dir, _ = os.UserHomeDir()
 		}
-		if dir, err = filepath.Abs(dir); err != nil {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
 			return Listing{}, err
 		}
+		dir = abs
 		if p := filepath.Dir(dir); p != dir {
 			parent = p
 		}
 	} else {
-		t, _ := a.sftpTab(tabID)
+		// The tab is read once: it may close meanwhile.
+		t, err := a.sftpTab(tabID)
+		if err != nil {
+			return Listing{}, err
+		}
+		f = files.Remote{C: t.s.Client}
 		if dir == "" {
 			dir = "."
 		}
@@ -242,8 +286,13 @@ func (a *App) FilesRename(tabID, side, oldPath, newName string) error {
 		return err
 	}
 	newPath := f.Join(f.Dir(oldPath), newName)
-	if _, err := f.Stat(newPath); err == nil {
-		return i18n.Errorf("files.already_exists", newName)
+	if fi, err := f.Lstat(newPath); err == nil {
+		// Found under the new name: another item, unless it is this one (a
+		// change of case on a case-insensitive disk). Remote files cannot
+		// be identified (os.SameFile only knows local ones).
+		if old, err := f.Lstat(oldPath); err != nil || !os.SameFile(old, fi) {
+			return i18n.Errorf("files.already_exists", newName)
+		}
 	}
 	return f.Rename(oldPath, newPath)
 }
@@ -299,22 +348,31 @@ func (a *App) FilesTransfer(tabID, direction string, sources []string, destDir s
 			ID: fmt.Sprintf("xfer-%d", a.fx.seq.Add(1)), TabID: tabID, Direction: direction,
 			Label: label, DestDir: destDir, State: "queued",
 		},
-		sources: sources, ctx: ctx, cancel: cancel,
+		sources: sources, ctx: ctx, cancel: cancel, queued: make(chan struct{}),
 	}
-	// The "queued" state is reported before the job reaches the runner: once
-	// queued, job.t belongs to runTransfer (a later read would race with it,
-	// and a late "queued" event would overwrite the final state in the UI).
-	// Producers are serialized by fx.mu, so the send below never blocks.
+	// Once queued, job.t belongs to runTransfer (a later read would race with
+	// it): the "queued" state is a copy, reported before the runner reports
+	// anything (it waits for job.queued: a late "queued" event would
+	// overwrite the final state in the UI). Producers are serialized by
+	// fx.mu, so the send below never blocks.
 	queued := job.t
 	a.fx.mu.Lock()
-	defer a.fx.mu.Unlock()
+	if a.fx.tabs[tabID] != t {
+		// Closed (or reconnected) since: its runner is gone.
+		a.fx.mu.Unlock()
+		cancel()
+		return Transfer{}, i18n.Error("files.sftp_session_closed")
+	}
 	if len(t.queue) == cap(t.queue) {
+		a.fx.mu.Unlock()
 		cancel()
 		return Transfer{}, i18n.Error("files.too_many_pending_transfers")
 	}
 	a.fx.jobs[queued.ID] = job
-	a.emit("xfer:update", queued)
 	t.queue <- job
+	a.fx.mu.Unlock()
+	a.emit("xfer:update", queued)
+	close(job.queued)
 	return queued, nil
 }
 
@@ -335,12 +393,21 @@ func (a *App) forgetJob(j *transferJob) {
 	j.cancel()
 }
 
-// runTransfers runs the tab's transfers one after the other.
+// runTransfers runs the tab's transfers one after the other. Once the tab
+// is closed, the transfers still queued (canceled by the close) end as
+// canceled.
 func (a *App) runTransfers(tab *sftpTab) {
 	for {
 		select {
 		case <-tab.stop:
-			return
+			for {
+				select {
+				case job := <-tab.queue:
+					a.runTransfer(tab, job)
+				default:
+					return
+				}
+			}
 		case job := <-tab.queue:
 			a.runTransfer(tab, job)
 		}
@@ -349,6 +416,7 @@ func (a *App) runTransfers(tab *sftpTab) {
 
 func (a *App) runTransfer(tab *sftpTab, job *transferJob) {
 	defer a.forgetJob(job)
+	<-job.queued
 	t := &job.t
 	if job.ctx.Err() != nil {
 		t.State = "canceled"
@@ -367,12 +435,14 @@ func (a *App) runTransfer(tab *sftpTab, job *transferJob) {
 		a.emit("xfer:update", *t)
 	})
 	switch {
-	case errors.Is(err, context.Canceled):
-		t.State = "canceled"
-	case err != nil:
-		t.State, t.Error = "error", err.Error()
-	default:
+	case err == nil:
 		t.State = "done"
+	case errors.Is(err, context.Canceled) || job.ctx.Err() != nil:
+		// Canceled, or the tab closed: closing the session may fail the
+		// copy before it notices the cancellation.
+		t.State = "canceled"
+	default:
+		t.State, t.Error = "error", err.Error()
 	}
 	t.Current = ""
 	a.emit("xfer:update", *t)

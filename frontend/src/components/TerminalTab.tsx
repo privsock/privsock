@@ -79,8 +79,12 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     onStatus(tabId, s);
   };
 
+  // Unmounted (tab closed): a session whose start answers afterwards is closed then.
+  const gone = useRef(false);
+
   // Create the terminal once.
   useEffect(() => {
+    gone.current = false;
     const { xt, fit: f } = createTerminal(settings);
     xt.open(host.current!);
     term.current = xt;
@@ -97,7 +101,8 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
       ro.disconnect();
       dataSub.dispose();
       resizeSub.dispose();
-      api.sshClose(tabId);
+      gone.current = true;
+      api.sshClose(tabId).catch(() => {});
       xt.dispose();
     };
   }, []);
@@ -116,6 +121,8 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
   // tab's terminal is complete when it shows the session again.
   useEffect(() => {
     const xt = term.current!;
+    // The session may end before its start answers (ssh:closed first): it stays closed.
+    let ended = false;
     const off = subscribeStream(tabId, {
       data: (b) => {
         xt.write(b);
@@ -125,6 +132,7 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
         }
       },
       closed: (reason) => {
+        ended = true;
         xt.write(`\r\n\x1b[2m— ${reason} —\x1b[0m\r\n`);
         update('closed', reason);
       },
@@ -137,10 +145,14 @@ export default function TerminalTab({ tabId, connectionId, title, active, settin
     fit.current?.fit();
     (start ? start(xt.cols, xt.rows) : api.sshStart(tabId, connectionId, xt.cols, xt.rows))
       .then(() => {
+        // Closed meanwhile: the backend registered the session only now, so it is closed now.
+        if (gone.current) return void api.sshClose(tabId).catch(() => {});
+        if (ended) return;
         update('connected');
         if (focusedRef.current) xt.focus();
       })
       .catch((e) => {
+        if (gone.current || ended) return;
         const msg = errorMessage(e);
         connectStages.fail({ tabId }, msg);
         update('error', msg);

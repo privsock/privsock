@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"privsock/internal/store"
 
@@ -182,6 +183,20 @@ type RDPConnectionParams struct {
 	AccountID  string // Privilege Cloud account ID (vaulted)
 	Elevate    bool   // just-in-time elevation (vaulted)
 	MFACaching bool   // the password is an MFA caching token
+}
+
+// Validate checks that each value can go into the connection string: the
+// gateway splits it on blanks, so a value with a blank would be cut ("John
+// Smith") or add a field of its own ("srv /a other" overrides the address),
+// and a value starting with "/" would be read as a field. Call it before
+// RDPConnectionString, which does not check.
+func (p RDPConnectionParams) Validate() error {
+	for _, v := range []string{p.Identity, p.Subdomain, p.Address, p.TargetUser, p.Domain, p.Network, p.AccountID} {
+		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.HasPrefix(v, "/") {
+			return i18n.Errorf("launch.rdp_value_not_allowed", v)
+		}
+	}
+	return nil
 }
 
 // RDPConnectionString builds the PAM RDP username, as documented for RDP clients:

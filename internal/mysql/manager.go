@@ -80,6 +80,9 @@ type Manager struct {
 type tab struct {
 	params  ConnParams
 	mariadb bool // from the version, set by Open before the tab is shared
+	// noBackslash: the sql_mode of the server has NO_BACKSLASH_ESCAPES (a
+	// backslash in a string literal is an ordinary character), set by Open.
+	noBackslash bool
 
 	mu       sync.Mutex
 	closed   bool
@@ -200,6 +203,10 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 		return ServerInfo{}, connectError(err)
 	}
 	t.mariadb = strings.Contains(strings.ToLower(info.Version), "mariadb")
+	var mode sql.NullString
+	if err := pool.QueryRowContext(ctx, `SELECT @@SESSION.sql_mode`).Scan(&mode); err == nil {
+		t.noBackslash = noBackslashEscapes(mode.String)
+	}
 	info.Superuser = isSuperuser(ctx, pool)
 	m.store(tabID, t)
 	return info, nil
@@ -339,25 +346,46 @@ func qualify(db, name string) string {
 	return QuoteIdent(db) + "." + QuoteIdent(name)
 }
 
-// quoteString is a string literal (backslashes escaped, as in the default
-// sql_mode; the data editor sends its values as parameters).
-func quoteString(s string) string {
+// noBackslashEscapes reports NO_BACKSLASH_ESCAPES in a sql_mode value.
+func noBackslashEscapes(mode string) bool {
+	for _, m := range strings.Split(mode, ",") {
+		if strings.EqualFold(strings.TrimSpace(m), "NO_BACKSLASH_ESCAPES") {
+			return true
+		}
+	}
+	return false
+}
+
+// noBackslash tells the sql_mode of a tab (false for an unknown tab).
+func (m *Manager) noBackslash(tabID string) bool {
+	t, err := m.tab(tabID)
+	return err == nil && t.noBackslash
+}
+
+// quoteString is a string literal for the sql_mode of the server: backslashes
+// escaped in the default mode, kept as they are with NO_BACKSLASH_ESCAPES
+// (doubling them would change the value: a password would become another
+// one). The data editor sends its values as parameters.
+func quoteString(s string, noBackslash bool) string {
+	if noBackslash {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
 	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''", "\x00", `\0`).Replace(s) + "'"
 }
 
 // literal is the SQL literal of a cell value (string, nil, JSON number or
 // boolean: sqldb.FormatValue).
-func literal(v interface{}) string {
+func literal(v interface{}, noBackslash bool) string {
 	if s, ok := sqldb.FormatValue(v, true); ok {
-		return quoteString(s)
+		return quoteString(s, noBackslash)
 	}
 	return "NULL"
 }
 
 // account is 'user'@'host'.
-func account(user, host string) string {
+func account(user, host string, noBackslash bool) string {
 	if host == "" {
 		host = "%"
 	}
-	return quoteString(user) + "@" + quoteString(host)
+	return quoteString(user, noBackslash) + "@" + quoteString(host, noBackslash)
 }

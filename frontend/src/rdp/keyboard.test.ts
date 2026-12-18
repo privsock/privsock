@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeyboardSender } from './keyboard';
 import { scancodes } from './keymap';
 import { SC_ALTGR, SC_SHIFT, SC_SPACE } from './layouts';
+import { setPlatform } from '../shortcuts';
 
 // Windows KLIDs of the server layouts with a table.
 const US = 0x409;
@@ -503,12 +504,13 @@ describe('KeyboardSender — characters mode, shortcuts and special keys', () =>
 });
 
 describe('KeyboardSender — macOS Option key', () => {
+  // The platform comes from the backend (AppState.os), not from navigator.platform.
+  afterEach(() => setPlatform('linux'));
   async function macSender(layout: number) {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
-    vi.resetModules();
-    const mod = await import('./keyboard');
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    setPlatform('darwin');
     const sent: Msg[] = [];
-    const kb = new mod.KeyboardSender((m) => sent.push(m as Msg));
+    const kb = new KeyboardSender((m) => sent.push(m as Msg));
     kb.setLayout(layout);
     return { kb, sent };
   }

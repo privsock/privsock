@@ -20,7 +20,7 @@ func OpenWithSystem(path string) error {
 	}
 	err = windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL)
 	if err != nil && strings.EqualFold(filepath.Ext(path), ".rdp") {
-		return exec.Command("mstsc.exe", path).Start()
+		return startDetached(exec.Command("mstsc.exe", path))
 	}
 	return err
 }

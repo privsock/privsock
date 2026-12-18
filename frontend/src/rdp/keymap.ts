@@ -51,9 +51,61 @@ export const buttonFlags: Record<number, number> = {
   2: PTR_FLAGS_BUTTON2,
 };
 
-/** Wheel flags: 9-bit two's complement rotation, 120 per notch. */
-export function wheelFlags(delta: number, horizontal: boolean): number {
-  const notches = Math.max(-2, Math.min(2, Math.round(-delta / 50) || (delta > 0 ? -1 : 1)));
-  const rotation = notches * 120;
+/** Wheel flags of a rotation: 9-bit two's complement, 120 per notch (at most 2 notches: 255). */
+export function rotationFlags(notches: number, horizontal: boolean): number {
+  const rotation = Math.max(-2, Math.min(2, notches)) * 120;
   return (horizontal ? PTR_FLAGS_HWHEEL : PTR_FLAGS_WHEEL) | (rotation & 0x1ff);
+}
+
+/** Scrolled pixels per notch sent (a mouse wheel notch of 100 px is two notches). */
+export const WHEEL_STEP_PX = 50;
+/** WheelEvent.deltaMode lines and pages, in pixels (3 lines = one 100 px wheel notch). */
+export const WHEEL_LINE_PX = 100 / 3;
+export const WHEEL_PAGE_PX = 800;
+/** Pause after which a wheel event starts a new gesture. */
+export const WHEEL_IDLE_MS = 200;
+/** Most notches sent for one event (a page or a huge delta). */
+const MAX_NOTCHES = 10;
+
+/**
+ * Turns wheel events into notches. A trackpad sends many events of a few
+ * pixels: the deltas are added up and a notch goes out each time the sum
+ * crosses WHEEL_STEP_PX. The first event of a gesture always moves at least
+ * one notch (a slow mouse wheel gives small deltas too), taken in advance
+ * from the sum. Vertical and horizontal wheels are counted apart; a change
+ * of direction starts over.
+ */
+export class WheelAccumulator {
+  private axes = {
+    v: { sum: 0, dir: 0, last: -Infinity },
+    h: { sum: 0, dir: 0, last: -Infinity },
+  };
+
+  /**
+   * Flags to send for one event (none, or one per 2 notches). delta: the
+   * scroll amount (positive = down / right), mode: WheelEvent.deltaMode.
+   */
+  push(delta: number, mode: number, horizontal: boolean, now: number): number[] {
+    const px = delta * (mode === 1 ? WHEEL_LINE_PX : mode === 2 ? WHEEL_PAGE_PX : 1);
+    if (!px) return [];
+    const a = horizontal ? this.axes.h : this.axes.v;
+    const dir = Math.sign(px);
+    const fresh = now - a.last > WHEEL_IDLE_MS || dir !== a.dir;
+    if (fresh) a.sum = 0;
+    a.last = now;
+    a.dir = dir;
+    a.sum += px;
+    let steps = Math.trunc(a.sum / WHEEL_STEP_PX);
+    if (!steps && fresh) steps = dir;
+    a.sum -= steps * WHEEL_STEP_PX;
+    // Scrolling down / right is a negative rotation.
+    let notches = -Math.max(-MAX_NOTCHES, Math.min(MAX_NOTCHES, steps));
+    const out: number[] = [];
+    while (notches) {
+      const n = Math.max(-2, Math.min(2, notches));
+      out.push(rotationFlags(n, horizontal));
+      notches -= n;
+    }
+    return out;
+  }
 }

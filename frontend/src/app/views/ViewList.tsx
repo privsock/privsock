@@ -34,10 +34,15 @@ type Ask = ReturnType<typeof useAsk>;
 export const askSectionName = (ask: Ask, title: string, initial = '') =>
   ask.prompt({ title, label: t('views.section_name'), initial, confirmLabel: t('common.submit') });
 
-/** Asks for a name and adds a section to the view (after the section `after`, at the end by default). */
-export async function promptAddSection(ask: Ask, v: CustomView, onChange: (v: CustomView) => void, after?: string) {
+/**
+ * Asks for a name and adds a section to the view (after the section `after`,
+ * at the end by default), as the view is once answered (latest(): it may have
+ * changed during the question, e.g. a save answered).
+ */
+export async function promptAddSection(ask: Ask, latest: () => CustomView | undefined, onChange: (v: CustomView) => void, after?: string) {
   const name = await askSectionName(ask, t('views.add_section_title'));
-  if (name) onChange(addSection(v, name, after).view);
+  const v = latest();
+  if (name && v) onChange(addSection(v, name, after).view);
 }
 
 export interface ViewListProps {
@@ -68,8 +73,11 @@ type Drop = { row: string; side: 'before' | 'after' | 'into' };
  */
 export function ViewList(props: ViewListProps) {
   const { view, connections, loading, query, selectedId, activeSessions, connecting, onSelect, onOpen, connectionMenu, openMenu } = props;
+  // The view as it is now (after a question: it may have changed meanwhile).
+  const latest = useRef(view);
+  latest.current = view;
   // Only real changes are saved (an impossible move returns the same view).
-  const onChange = (next: CustomView) => next !== view && props.onChange(next);
+  const onChange = (next: CustomView) => next !== latest.current && props.onChange(next);
   const ask = useAsk();
   const byId = useMemo(() => new Map(connections.map((c) => [c.id, c])), [connections]);
   const rows = useMemo(() => viewRows(view, byId, query), [view, byId, query]);
@@ -90,9 +98,9 @@ export function ViewList(props: ViewListProps) {
     toggle: (s: { id: string }) => onChange(toggleSection(view, s.id)),
     rename: async (s: { id: string; name: string }) => {
       const name = await askSectionName(ask, t('views.rename_section_title'), s.name);
-      if (name) onChange(renameSection(view, s.id, name));
+      if (name) onChange(renameSection(latest.current, s.id, name));
     },
-    add: (after: { id: string }) => promptAddSection(ask, view, onChange, after.id),
+    add: (after: { id: string }) => promptAddSection(ask, () => latest.current, onChange, after.id),
     move: (s: { id: string }, delta: -1 | 1) => onChange(moveSection(view, s.id, delta)),
     remove: (s: { id: string }) => onChange(removeSection(view, s.id)),
   };

@@ -89,12 +89,12 @@ func (r *Relay) Port() int { return r.ln.Addr().(*net.TCPAddr).Port }
 func (r *Relay) Close() error { return r.ln.Close() }
 
 // RecentFailure is the last failure of a tunnel to host since a moment (nil:
-// none): it tells why a program going through the relay could not connect
+// none; host as routed: case, brackets and a trailing dot do not matter): it tells why a program going through the relay could not connect
 // (FreeRDP only says that its proxy refused).
 func (r *Relay) RecentFailure(host string, since time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	f, ok := r.failures[strings.ToLower(host)]
+	f, ok := r.failures[strings.ToLower(routeHost(host))]
 	if !ok || f.at.Before(since) {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (r *Relay) RecentFailure(host string, since time.Time) error {
 
 func (r *Relay) fail(host string, err error) {
 	r.mu.Lock()
-	r.failures[strings.ToLower(host)] = relayFailure{at: time.Now(), err: err}
+	r.failures[strings.ToLower(routeHost(host))] = relayFailure{at: time.Now(), err: err}
 	r.mu.Unlock()
 }
 

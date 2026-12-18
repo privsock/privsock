@@ -3,6 +3,7 @@ package sshterm
 import (
 	"bufio"
 	"context"
+	"io"
 	"log"
 	"net"
 	"strconv"
@@ -118,7 +119,8 @@ func probeSSH(host string, port int) error {
 			return nil
 		}
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			// Silent, or closed before any banner.
+			if ne, ok := err.(net.Error); (ok && ne.Timeout()) || err == io.EOF {
 				return i18n.Error("ssh.gateway_no_banner")
 			}
 			if err == bufio.ErrBufferFull {

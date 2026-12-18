@@ -29,7 +29,7 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 	}
 	ctx, cancel := metaCtx()
 	defer cancel()
-	info, err := tableDetails(ctx, pool, schema, table)
+	info, err := tableDetails(ctx, pool, schema, table, m.noBackslash(tabID))
 	if err != nil {
 		return TableData{}, err
 	}
@@ -125,7 +125,8 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	}
 	ctx, cancel := metaCtx()
 	defer cancel()
-	info, err := tableDetails(ctx, pool, schema, table)
+	nb := m.noBackslash(tabID)
+	info, err := tableDetails(ctx, pool, schema, table, nb)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +163,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			marks := make([]string, len(cols))
 			args := make([]any, len(cols))
 			for i, c := range cols {
-				names[i], lits[i], marks[i], args[i] = QuoteIdent(c), literal(ch.Values[c]), "?", arg(ch.Values[c])
+				names[i], lits[i], marks[i], args[i] = QuoteIdent(c), literal(ch.Values[c], nb), "?", arg(ch.Values[c])
 			}
 			head := fmt.Sprintf("INSERT INTO %s (%s)\nVALUES ", qname, strings.Join(names, ", "))
 			stmts = append(stmts, stmt{preview: head + "(" + strings.Join(lits, ", ") + ");", sql: head + "(" + strings.Join(marks, ", ") + ")", args: args})
@@ -171,7 +172,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			if len(cols) == 0 {
 				continue
 			}
-			wPrev, wSQL, wArgs, err := keyCondition(keys, ch.Key)
+			wPrev, wSQL, wArgs, err := keyCondition(keys, ch.Key, nb)
 			if err != nil {
 				return "", err
 			}
@@ -179,7 +180,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			setSQL := make([]string, len(cols))
 			var args []any
 			for i, c := range cols {
-				setPrev[i] = QuoteIdent(c) + " = " + literal(ch.Values[c])
+				setPrev[i] = QuoteIdent(c) + " = " + literal(ch.Values[c], nb)
 				setSQL[i] = QuoteIdent(c) + " = ?"
 				args = append(args, arg(ch.Values[c]))
 			}
@@ -188,7 +189,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 				sql:     fmt.Sprintf("UPDATE %s SET %s WHERE %s", qname, strings.Join(setSQL, ", "), wSQL),
 				args:    append(args, wArgs...), single: true})
 		case "delete":
-			wPrev, wSQL, wArgs, err := keyCondition(keys, ch.Key)
+			wPrev, wSQL, wArgs, err := keyCondition(keys, ch.Key, nb)
 			if err != nil {
 				return "", err
 			}
@@ -243,7 +244,7 @@ func arg(v interface{}) any {
 
 // keyCondition identifies a row by its key columns: the preview (literals)
 // and the statement (placeholders).
-func keyCondition(keys []string, values map[string]interface{}) (string, string, []any, error) {
+func keyCondition(keys []string, values map[string]interface{}, noBackslash bool) (string, string, []any, error) {
 	prev := make([]string, len(keys))
 	conds := make([]string, len(keys))
 	var args []any
@@ -257,7 +258,7 @@ func keyCondition(keys []string, values map[string]interface{}) (string, string,
 			conds[i] = prev[i]
 			continue
 		}
-		prev[i] = QuoteIdent(k) + " = " + literal(v)
+		prev[i] = QuoteIdent(k) + " = " + literal(v, noBackslash)
 		conds[i] = QuoteIdent(k) + " = ?"
 		args = append(args, arg(v))
 	}

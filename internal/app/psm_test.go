@@ -160,10 +160,13 @@ func TestConnectPSMBrowser(t *testing.T) {
 	a, id := psmApp(t)
 	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-2"}}
 	opened, _ := usePSM(t, f, false)
+	log := recordStages(a)
 	res, err := a.ConnectPSMTicket("psm-2", id, "", "", "", "ServiceNow", " INC1 ")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The attempt ends: the request is ready for the browser.
+	log.want(t, "credentials", "gateway", "done")
 	if res.Action != "psm-tab" || res.Window || res.URL == "" {
 		t.Fatalf("result %+v", res)
 	}
@@ -411,5 +414,49 @@ func TestConnectDomainAccountMachine(t *testing.T) {
 	// A machine only for remote desktop.
 	if _, err := a.ConnectTo(pamConnectionID("acme", "40_1"), "lx2.corp.local", 0, 0, 100); err == nil {
 		t.Fatal("machine accepted for SSH")
+	}
+}
+
+// A PSM tab closed while it connects (PSMClose finds no window yet) gets no
+// session window, nor a request kept for the browser, and is not a recent
+// connection; nothing reports a failure.
+func TestCloseWhileOpeningPSM(t *testing.T) {
+	a, id := psmApp(t)
+	f := &fakePSM{conn: &pam.PSMConnection{GatewayURL: "https://gw.example.test/guac/", GatewayRequest: "tok-1", VaultHost: "acme.privilegecloud.example.test"}}
+	_, w := usePSM(t, f, true)
+
+	// Closed before the window opens.
+	log := closeAtStage(a, "psm-1", stageGateway, a.PSMClose)
+	_, err := a.ConnectPSM("psm-1", id, "", "")
+	wantTabClosed(t, err)
+	log.want(t, "credentials", "gateway")
+	if len(w.opened) != 0 {
+		t.Fatalf("window opened for a closed tab: %+v", w.opened)
+	}
+	if _, ok := a.store.LastUsed(id); ok {
+		t.Fatal("recorded as a recent connection")
+	}
+
+	// Closed while the window opens.
+	a.onEmit = nil
+	open := openPSMWindow
+	openPSMWindow = func(s psmwindow.Session) error {
+		a.PSMClose(s.ID)
+		return open(s)
+	}
+	_, err = a.ConnectPSM("psm-2", id, "", "")
+	wantTabClosed(t, err)
+	if w.shown["psm-2"] || a.PSMFocus("psm-2") {
+		t.Fatal("window of a closed tab left open")
+	}
+	openPSMWindow = open
+
+	// Without session windows: no request kept.
+	usePSM(t, f, false)
+	closeAtStage(a, "psm-3", stageGateway, a.PSMClose)
+	_, err = a.ConnectPSM("psm-3", id, "", "")
+	wantTabClosed(t, err)
+	if _, ok := a.psmPending.Load("psm-3"); ok {
+		t.Fatal("request kept for a closed tab")
 	}
 }

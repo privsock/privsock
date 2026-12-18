@@ -356,12 +356,19 @@ func alterColumnSQL(ctx context.Context, q querier, op Operation) (string, error
 	return out, nil
 }
 
-// privilegesOf lists the system privileges a role definition asks for.
-func privilegesOf(r RoleDef) []string {
+// privilegesOf lists the system privileges a role definition asks for; a
+// name that is not a privilege name is refused (it goes into the GRANT as is).
+func privilegesOf(r RoleDef) ([]string, error) {
 	var p []string
 	for _, x := range r.Privileges {
-		x = strings.ToUpper(strings.TrimSpace(x))
-		if x != "" && !slices.Contains(p, x) {
+		if strings.TrimSpace(x) == "" {
+			continue
+		}
+		x, err := sqldb.Privilege(x)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(p, x) {
 			p = append(p, x)
 		}
 	}
@@ -375,7 +382,7 @@ func privilegesOf(r RoleDef) []string {
 		p = append(p, "CREATE ROLE")
 	}
 	slices.Sort(p)
-	return p
+	return p, nil
 }
 
 func createRoleSQL(op Operation) (string, error) {
@@ -388,6 +395,10 @@ func createRoleSQL(op Operation) (string, error) {
 	}
 	name := QuoteIdent(r.Name)
 	password, err := passwordLiteral(r.Password)
+	if err != nil {
+		return "", err
+	}
+	privileges, err := privilegesOf(r)
 	if err != nil {
 		return "", err
 	}
@@ -408,8 +419,8 @@ func createRoleSQL(op Operation) (string, error) {
 		}
 		s += ";\n"
 	}
-	if p := privilegesOf(r); len(p) > 0 {
-		s += "GRANT " + strings.Join(p, ", ") + " TO " + name + ";\n"
+	if len(privileges) > 0 {
+		s += "GRANT " + strings.Join(privileges, ", ") + " TO " + name + ";\n"
 	}
 	roles := slices.Clone(r.MemberOf)
 	if r.Superuser && !slices.Contains(roles, "DBA") {
@@ -442,6 +453,9 @@ func alterRoleSQL(ctx context.Context, q querier, op Operation) (string, error) 
 	name := op.Name
 	if name == "" {
 		name = r.Name
+	}
+	if _, err := privilegesOf(r); err != nil {
+		return "", err // checked before reading the server
 	}
 	roles, err := rolesOf(ctx, q)
 	if err != nil {
@@ -477,7 +491,7 @@ func alterRoleSQL(ctx context.Context, q querier, op Operation) (string, error) 
 			out = append(out, "ALTER USER "+qn+" ACCOUNT LOCK;")
 		}
 	}
-	want := privilegesOf(r)
+	want, _ := privilegesOf(r) // checked above
 	if !r.Login && !cur.IsRole {
 		want = slices.DeleteFunc(want, func(p string) bool { return p == "CREATE SESSION" })
 		if slices.Contains(cur.Privileges, "CREATE SESSION") {

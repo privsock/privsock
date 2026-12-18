@@ -1,6 +1,7 @@
 package oracle
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -121,5 +123,94 @@ func TestProxyRefusalText(t *testing.T) {
 	_, err = m.Open("t", ConnParams{Host: "localhost", Port: port, Database: "SVC", Target: "db.example", SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}})
 	if err == nil || !strings.Contains(err.Error(), text) {
 		t.Fatalf("expected the refusal text, got %v", err)
+	}
+}
+
+// The refusal text is kept per connection attempt and only until its login
+// is over: two attempts failing together keep their own text, and a session
+// whose data contains "(CODE=…)" is not taken for a refusal later.
+func TestRefusalTextPerAttempt(t *testing.T) {
+	serverCert, serverCA := selfSigned(t, "localhost")
+	clientCert, _ := selfSigned(t, "user@tenant")
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAnyClientCert})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				// Echo the client's name in a refusal text, as many times as asked.
+				buf := make([]byte, 64)
+				for {
+					n, err := c.Read(buf)
+					if err != nil {
+						return
+					}
+					if _, err := c.Write([]byte("(ERROR=(CODE=refused " + string(buf[:n]) + "))")); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	p := ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}}
+	d := proxyDialer{tls: tlsConfig(p)}
+	exchange := func(c net.Conn, name string) {
+		buf := make([]byte, 64)
+		if _, err := c.Write([]byte(name)); err != nil {
+			t.Error(err)
+		}
+		if _, err := c.Read(buf); err != nil {
+			t.Error(err)
+		}
+	}
+	var wg sync.WaitGroup
+	slots := map[string]*refusal{"A": {}, "B": {}}
+	for name, r := range slots {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := d.DialContext(context.WithValue(context.Background(), refusalKey{}, r), "tcp", ln.Addr().String())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			exchange(c, name)
+		}()
+	}
+	wg.Wait()
+	for name, r := range slots {
+		if got := r.take(); got != "refused "+name {
+			t.Errorf("attempt %s: refusal %q", name, got)
+		}
+	}
+
+	// After the login: the session's data is not looked at.
+	r := &refusal{}
+	c, err := d.DialContext(context.WithValue(context.Background(), refusalKey{}, r), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r.stop()
+	exchange(c, "late")
+	if got := r.take(); got != "" {
+		t.Errorf("session data taken for a refusal: %q", got)
+	}
+	// A connection dialled outside an attempt captures nothing.
+	plain, err := d.DialContext(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if _, ok := plain.(*capturingConn); ok {
+		t.Error("capture without an attempt")
 	}
 }

@@ -2,7 +2,7 @@
 // schemas, objects, columns…, roles) or of a MySQL / MariaDB server
 // (databases, objects…, accounts: no schema level), with IntelliJ-like
 // context menus and administration actions (form → SQL preview → execution).
-import { MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MouseEvent as ReactMouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -41,7 +41,7 @@ import { t } from '../i18n';
 import { Database, dbapi, Operation, RelationKind, roleKey, ServerInfo, TableDetails } from './dbapi';
 import { Dialect, dialectOf, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
 import { AdminDialog, AdminRequest } from './AdminDialogs';
-import { dropRequest, ExplorerActions, menuFor, renameRequest } from './explorer-menu';
+import { consoleFor, copyTextFor, dropRequest, ExplorerActions, menuFor, renameRequest } from './explorer-menu';
 import { useExplorerKeys } from './useExplorerKeys';
 import {
   childId,
@@ -332,7 +332,7 @@ export default function Explorer(p: ExplorerProps) {
               ...base,
               data: i,
               label: i.name,
-              hint: `${i.unique ? 'unique · ' : ''}${i.method} (${list(i.columns).join(', ')})`,
+              hint: `${i.unique ? `${t('db.unique_hint')} · ` : ''}${i.method} (${list(i.columns).join(', ')})`,
               title: i.definition,
               leaf: true,
             })),
@@ -380,7 +380,7 @@ export default function Explorer(p: ExplorerProps) {
           return { nodes: [], children: { [n.id]: [] } };
       }
     },
-    [tabId, my],
+    [tabId, my, ora],
   );
 
   const load = useCallback(
@@ -454,14 +454,21 @@ export default function Explorer(p: ExplorerProps) {
     [load],
   );
 
-  p.handleRef.current = {
-    refreshAll,
-    refreshRoles: () => load(ROLES_ID),
-    state: () => ({ expanded: [...expandedRef.current], selected, filter, showSystemSchemas, showSystemRoles }),
-  };
+  // Assigned once committed (a render may be discarded).
+  const handleRef = p.handleRef;
+  useLayoutEffect(() => {
+    handleRef.current = {
+      refreshAll,
+      refreshRoles: () => load(ROLES_ID),
+      state: () => ({ expanded: [...expandedRef.current], selected, filter, showSystemSchemas, showSystemRoles }),
+    };
+  });
 
   // Connection: (re)build the tree.
   useEffect(() => {
+    // The answers still expected belong to the former connection: dropped.
+    for (const id of Object.keys(requests.current)) requests.current[id] += 1;
+    details.current = {};
     const root = serverNode(server);
     const next: Tree = { nodes: { [ROOT_ID]: root }, children: {} };
     treeRef.current = next;
@@ -688,9 +695,8 @@ export default function Explorer(p: ExplorerProps) {
     refreshNode,
     rename: (n) => renameRequest(actions, n),
     drop: (n) => dropRequest(actions, n),
-    qualified,
-    serverDb: () => serverDb(),
-    selectSql,
+    consoleFor: (n) => consoleFor(actions, n),
+    copyTextFor: (n) => copyTextFor(actions, n),
     props: p,
   });
 

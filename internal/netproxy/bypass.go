@@ -43,13 +43,15 @@ func bypassed(list, host string) bool {
 			}
 			continue
 		}
+		e = strings.TrimSuffix(e, ".")
 		d := strings.TrimPrefix(strings.TrimPrefix(e, "*"), ".")
-		d = strings.TrimSuffix(d, ".")
 		if d == "" {
 			continue
 		}
 		if strings.Contains(d, "*") {
-			if wildcard(d, host) {
+			// A pattern ("*.corp.*", "*corp*"): matched whole, its leading
+			// "*" / "." included.
+			if wildcard(e, host) {
 				return true
 			}
 			continue

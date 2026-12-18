@@ -1,8 +1,11 @@
 package app
 
 import (
+	"errors"
+	"slices"
 	"sync"
 
+	"privsock/internal/i18n"
 	"privsock/internal/pam"
 	"privsock/internal/rdpembed"
 	"privsock/internal/sqldb"
@@ -91,7 +94,8 @@ func (r *stageReporter) stage(s string) {
 }
 
 // fail reports err at the stage reached (the first one when none was) and
-// returns it; a nil err reports nothing.
+// returns it; a nil err reports nothing, nor does the end of an attempt
+// whose tab was closed meanwhile (errTabClosed: nobody shows it any more).
 func (r *stageReporter) fail(err error) error {
 	if err == nil {
 		return nil
@@ -102,6 +106,10 @@ func (r *stageReporter) fail(err error) error {
 		return err
 	}
 	r.ended = true
+	if errors.As(err, new(tabClosedError)) {
+		r.mu.Unlock()
+		return err
+	}
 	cur := stageCredentials
 	if r.cur >= 0 {
 		cur = stageOrder[r.cur]
@@ -162,3 +170,88 @@ type secretSource interface {
 
 // pamSecrets returns the secret source of a tenant's client.
 var pamSecrets = func(c *pam.Client) secretSource { return c }
+
+// Tabs being opened. A tab can be closed while its session opens (DBOpen,
+// SSHStart, DBPsqlStart, SFTPOpen, ConnectPSMTicket fetch credentials and
+// probe the gateway before the session exists): its close (DBClose,
+// SSHClose, SFTPClose, PSMClose, or closing every session) finds nothing to
+// close, so it marks the openings of the tab instead; an opening that
+// finishes on a closed tab closes the session it got rather than keeping it,
+// and returns errTabClosed.
+type openings struct {
+	mu   sync.Mutex
+	tabs map[string][]*opening // tab ID → its openings in progress
+}
+
+// opening is one attempt to open the session of a tab.
+type opening struct {
+	tabID  string
+	closed bool // guarded by openings.mu
+}
+
+// beginOpen records that the session of a tab is being opened; endOpen
+// must follow.
+func (a *App) beginOpen(tabID string) *opening {
+	o := &opening{tabID: tabID}
+	a.opens.mu.Lock()
+	defer a.opens.mu.Unlock()
+	if a.opens.tabs == nil {
+		a.opens.tabs = map[string][]*opening{}
+	}
+	a.opens.tabs[tabID] = append(a.opens.tabs[tabID], o)
+	return o
+}
+
+// endOpen forgets an opening.
+func (a *App) endOpen(o *opening) {
+	a.opens.mu.Lock()
+	defer a.opens.mu.Unlock()
+	list := slices.DeleteFunc(a.opens.tabs[o.tabID], func(x *opening) bool { return x == o })
+	if len(list) == 0 {
+		delete(a.opens.tabs, o.tabID)
+	} else {
+		a.opens.tabs[o.tabID] = list
+	}
+}
+
+// markClosed marks the openings in progress of a tab closed; "" marks every
+// opening (every session closes).
+func (a *App) markClosed(tabID string) {
+	a.opens.mu.Lock()
+	defer a.opens.mu.Unlock()
+	for id, list := range a.opens.tabs {
+		if tabID == "" || id == tabID {
+			for _, o := range list {
+				o.closed = true
+			}
+		}
+	}
+}
+
+// openClosed reports whether the tab of an opening was closed since it began.
+func (a *App) openClosed(o *opening) bool {
+	a.opens.mu.Lock()
+	defer a.opens.mu.Unlock()
+	return o.closed
+}
+
+// keepOpened runs keep (which registers the session opened) unless the tab
+// was closed meanwhile, and reports whether it ran. keep runs under the
+// registry's lock: a close cannot come between the check and the
+// registration (it then finds the session registered and closes it).
+func (a *App) keepOpened(o *opening, keep func()) bool {
+	a.opens.mu.Lock()
+	defer a.opens.mu.Unlock()
+	if o.closed {
+		return false
+	}
+	keep()
+	return true
+}
+
+// tabClosedError is the error of an opening whose tab was closed meanwhile.
+type tabClosedError struct{ msg string }
+
+func (e tabClosedError) Error() string { return e.msg }
+
+func errTabClosed() error { return tabClosedError{i18n.T("app.tab_closed_while_connecting")} }

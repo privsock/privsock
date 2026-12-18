@@ -4,7 +4,8 @@ import { ConnectCard } from '../components/ConnectStepper';
 import type { Progress } from '../components/connectStages';
 import { isFileDrag, useFileDrop } from '../filedrop';
 import { t } from '../i18n';
-import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, wheelFlags } from './keymap';
+import { buttonFlags, PTR_FLAGS_DOWN, PTR_FLAGS_MOVE, WheelAccumulator } from './keymap';
+import { EXCHANGE_SHARE } from './exchange';
 import { KeyboardMode, KeyboardSender } from './keyboard';
 import type { ResolutionMode } from './resolution';
 
@@ -165,8 +166,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
       const secs = (performance.now() - statStart) / 1000;
       // Benchmark console report (not shown in the interface).
       callbacks.current.onStats?.(
-        `${Math.round(statFrames / secs)} img/s, ${Math.round(statRects / secs)} rect/s, ` +
-          `${(statBytes / secs / 1e6).toFixed(1)} Mo/s, dessin ${Math.round(statDrawMs / secs)} ms/s`,
+        `${Math.round(statFrames / secs)} frames/s, ${Math.round(statRects / secs)} rect/s, ` +
+          `${(statBytes / secs / 1e6).toFixed(1)} MB/s, drawing ${Math.round(statDrawMs / secs)} ms/s`,
       );
       statFrames = statRects = statBytes = statDrawMs = 0;
       statStart = performance.now();
@@ -323,21 +324,52 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
     if (active && focused) setTimeout(() => canvas.current?.focus(), 30);
   }, [active, state, focused]);
 
+  // Position on the remote desktop (kept inside it: a button may be released outside the view).
   const position = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
+    const clamp = (v: number, max: number) => (max > 0 ? Math.max(0, Math.min(max - 1, v)) : v);
     return {
-      x: Math.round((e.clientX - r.left) / scale.current),
-      y: Math.round((e.clientY - r.top) / scale.current),
+      x: clamp(Math.round((e.clientX - r.left) / scale.current), remote.current.w),
+      y: clamp(Math.round((e.clientY - r.top) / scale.current), remote.current.h),
     };
   };
 
+  // Buttons pressed on the view: released on the server even when the
+  // pointer is released outside it (a drag leaving the view), or when the
+  // window loses the focus.
+  const held = useRef(new Set<number>());
   const onMouseButton = (e: React.MouseEvent, down: boolean) => {
     const flag = buttonFlags[e.button];
     if (flag === undefined) return;
     e.preventDefault();
-    if (down) canvas.current?.focus();
+    if (down) {
+      canvas.current?.focus();
+      held.current.add(e.button);
+    } else held.current.delete(e.button);
     send({ t: 'm', f: flag | (down ? PTR_FLAGS_DOWN : 0), ...position(e) });
   };
+  useEffect(() => {
+    const up = (e: MouseEvent) => {
+      // Released on the view: already sent by its own handler.
+      if (!held.current.delete(e.button)) return;
+      send({ t: 'm', f: buttonFlags[e.button], ...position(e) });
+    };
+    const blur = () => {
+      const r = canvas.current?.getBoundingClientRect();
+      const at = { clientX: r?.left ?? 0, clientY: r?.top ?? 0 };
+      for (const b of held.current) send({ t: 'm', f: buttonFlags[b], ...position(at) });
+      held.current.clear();
+    };
+    window.addEventListener('mouseup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, [send]);
+
+  // Trackpads send many small wheel events: added up into notches.
+  const wheel = useRef(new WheelAccumulator());
 
   const onKey = (e: React.KeyboardEvent, down: boolean) => {
     if (!keys.current.handle(e.nativeEvent, down, keyboard)) return;
@@ -370,7 +402,7 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
               return (
                 <>
                   {before}
-                  <code>\\tsclient\Transferts</code>
+                  <code>{EXCHANGE_SHARE}</code>
                   {after}
                 </>
               );
@@ -390,7 +422,8 @@ const RdpView = forwardRef<RdpViewHandle, Props>(function RdpView({ url, title, 
         onContextMenu={(e) => e.preventDefault()}
         onWheel={(e) => {
           const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
-          send({ t: 'm', f: wheelFlags(horizontal ? -e.deltaX : e.deltaY, horizontal), ...position(e) });
+          const at = position(e);
+          for (const f of wheel.current.push(horizontal ? -e.deltaX : e.deltaY, e.deltaMode, horizontal, e.timeStamp)) send({ t: 'm', f, ...at });
         }}
         onKeyDown={(e) => onKey(e, true)}
         onKeyUp={(e) => onKey(e, false)}

@@ -290,16 +290,32 @@ func partName(dst FS, p string) string {
 
 // replace renames the complete copy tmp to p. Where the rename cannot
 // replace an existing file (SFTP server without posix-rename), the file is
-// removed first; never a folder.
+// moved aside first (never a folder), then removed once the copy is in
+// place; the original is never lost: put back when the copy cannot take its
+// place, or kept aside (and named in the error) when it cannot be put back.
 func replace(dst FS, tmp, p string) error {
 	err := dst.Rename(tmp, p)
 	if err == nil {
 		return nil
 	}
-	if info, serr := dst.Lstat(p); serr != nil || !info.Mode().IsRegular() || dst.RemoveAll(p) != nil {
+	if info, serr := dst.Lstat(p); serr != nil || !info.Mode().IsRegular() {
 		return err
 	}
-	return dst.Rename(tmp, p)
+	old := dst.Join(dst.Dir(p), "."+dst.Base(p)+".old")
+	if _, serr := dst.Lstat(old); !errors.Is(serr, fs.ErrNotExist) {
+		return err // never overwrite a file of that name
+	}
+	if dst.Rename(p, old) != nil {
+		return err
+	}
+	if err := dst.Rename(tmp, p); err != nil {
+		if dst.Rename(old, p) != nil {
+			return i18n.Errorf("files.original_kept_as", p, old, err)
+		}
+		return err
+	}
+	_ = dst.RemoveAll(old)
+	return nil
 }
 
 func copyFile(ctx context.Context, src FS, it item, dst FS, add func(int64)) (err error) {

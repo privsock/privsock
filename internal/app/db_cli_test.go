@@ -47,7 +47,6 @@ func (f *fakeDBCreds) MFACachingOracleWalletFiles() (map[string][]byte, error) {
 	f.count("sso")
 	return map[string][]byte{"cwallet.sso": {1, 2}}, nil
 }
-func (f *fakeDBCreds) OracleTNSAssets() (map[string]string, error) { f.count("tns"); return nil, nil }
 
 // withFakeDBCreds signs in and replaces the platform credentials by a fake.
 func withFakeDBCreds(t *testing.T) (*App, *fakeDBCreds) {

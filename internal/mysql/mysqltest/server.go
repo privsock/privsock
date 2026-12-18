@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net"
-	"time"
 
 	sqle "github.com/dolthub/go-mysql-server"
 	"github.com/dolthub/go-mysql-server/memory"
@@ -27,43 +26,79 @@ var Seed = []string{
 	"CREATE VIEW big_orders AS SELECT * FROM orders WHERE amount > 50",
 }
 
-// Start runs a server on addr ("127.0.0.1:0" for a free port) with a "shop"
-// database filled by Seed; user root without password. It returns the
-// address it listens on.
-func Start(addr string) (string, error) {
-	if addr == "" || addr[len(addr)-2:] == ":0" {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return "", err
-		}
-		addr = l.Addr().String()
-		l.Close()
+// Server is a running test server.
+type Server struct {
+	Addr string // host:port it listens on
+	srv  *server.Server
+}
+
+// StartServer runs a server on addr ("127.0.0.1:0" for a free port: the
+// listener is opened once and handed to the server, so the port cannot be
+// taken meanwhile) with a "shop" database filled by Seed; user root without
+// password.
+func StartServer(addr string) (*Server, error) {
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
 	}
 	pro := memory.NewDBProvider(memory.NewDatabase("shop"))
 	engine := sqle.NewDefault(pro)
-	s, err := server.NewServer(server.Config{Protocol: "tcp", Address: addr}, engine, gsql.NewContext, memory.NewSessionBuilder(pro), nil)
+	s, err := server.NewServer(server.Config{Protocol: "tcp", Address: ln.Addr().String(), Listener: ln}, engine, gsql.NewContext, memory.NewSessionBuilder(pro), nil)
 	if err != nil {
-		return "", err
+		_ = ln.Close()
+		return nil, err
 	}
 	go func() { _ = s.Start() }()
-	for i := 0; i < 250; i++ {
-		if c, err := net.Dial("tcp", addr); err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	srv := &Server{Addr: ln.Addr().String(), srv: s}
+	if err := srv.seed("shop"); err != nil {
+		_ = srv.Stop()
+		return nil, err
 	}
-	db, err := Open(addr, "shop")
+	return srv, nil
+}
+
+// Start runs a server as StartServer does and returns its address; the server
+// runs until the process ends (development mode, tests that never stop it).
+func Start(addr string) (string, error) {
+	s, err := StartServer(addr)
 	if err != nil {
 		return "", err
+	}
+	return s.Addr, nil
+}
+
+// Stop closes the server and its connections.
+func (s *Server) Stop() error { return s.srv.Close() }
+
+// CreateDatabase creates a database filled by Seed, for a test that changes
+// its data (the tests do not share what they modify).
+func (s *Server) CreateDatabase(name string) error {
+	db, err := Open(s.Addr, "")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE DATABASE `" + name + "`"); err != nil {
+		return err
+	}
+	return s.seed(name)
+}
+
+func (s *Server) seed(name string) error {
+	db, err := Open(s.Addr, name)
+	if err != nil {
+		return err
 	}
 	defer db.Close()
 	for _, q := range Seed {
 		if _, err := db.Exec(q); err != nil {
-			return "", fmt.Errorf("%s: %w", q, err)
+			return fmt.Errorf("%s: %w", q, err)
 		}
 	}
-	return addr, nil
+	return nil
 }
 
 // Open connects to the server as root.

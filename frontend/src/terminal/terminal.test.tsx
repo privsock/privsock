@@ -73,6 +73,7 @@ beforeEach(() => {
   mocks.sshStart.mockResolvedValue(undefined);
   mocks.sshWrite.mockResolvedValue(undefined);
   mocks.sshResize.mockResolvedValue(undefined);
+  mocks.sshClose.mockResolvedValue(undefined);
   mocks.settings.mockResolvedValue(settings);
   mocks.setConfirmCloseSession.mockResolvedValue(undefined);
 });

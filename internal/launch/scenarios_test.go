@@ -314,6 +314,7 @@ func TestFreeRDPArgsDrives(t *testing.T) {
 		{Name: "", Path: other},                    // no name
 		{Name: "NoPath", Path: ""},                 // no path
 		{Name: "File", Path: file},                 // not a directory
+		{Name: "Comma", Path: other + ",x"},        // a comma ends FreeRDP's path
 		{Name: "Other", Path: other},
 	}
 	var drives []string
@@ -336,6 +337,12 @@ func TestFreeRDPArgsDrives(t *testing.T) {
 	s.RDPDropDir = filepath.Join(root, "missing")
 	if got := RedirectedDrives(s); len(got) != 0 {
 		t.Fatalf("missing exchange folder redirected: %v", got)
+	}
+	// Exchange folder disabled, no folder: nothing redirected.
+	s.RDPDropDir = drop
+	s.RDPDropFolder = false
+	if got := RedirectedDrives(s); len(got) != 0 {
+		t.Fatalf("disabled exchange folder redirected: %v", got)
 	}
 }
 
@@ -421,6 +428,13 @@ func TestRDPConnectionStringVariants(t *testing.T) {
 			p.TargetUser, p.Port, p.Domain = "adm", 3390, "corp.local"
 		}, "secureaccess /i john@acme /s acme /a srv.CORP.local /u adm /d corp.local /p 3390"},
 		{"network and MFA caching", func(p *RDPConnectionParams) { p.Network, p.MFACaching = "aws", true }, "secureaccess /i john@acme /s acme /a srv.CORP.local /n aws /m"},
+		{"zsp, domain not needed, MFA caching", func(p *RDPConnectionParams) {
+			p.Address, p.Domain, p.MFACaching = "srv01.corp.local", "corp.local", true
+		}, "secureaccess /i john@acme /s acme /a srv01.corp.local /m"},
+		{"zsp, short name, domain and network", func(p *RDPConnectionParams) { p.Address, p.Domain, p.Network = "i-0127", "local", "aws" }, "secureaccess /i john@acme /s acme /a i-0127 /d local /n aws"},
+		{"vaulted, every field", func(p *RDPConnectionParams) {
+			p.Address, p.TargetUser, p.Domain, p.AccountID, p.Elevate, p.MFACaching = "srv01", "Administrator", "corp", "12_34", true, true
+		}, "secureaccess /i john@acme /s acme /a srv01 /u Administrator /d corp /v 12_34 /e /m"},
 	}
 	for _, c := range cases {
 		p := base
@@ -457,7 +471,7 @@ func TestKeyboardArgAndLayouts(t *testing.T) {
 		}
 	}
 	for cfg, want := range map[string]uint32{"none": 0, "0x00000407": 0x407, "garbage": 0} {
-		s := store.DefaultSettings()
+		s := baseSettings()
 		s.RDPKeyboardLayout = cfg
 		if got := AnnouncedKeyboardLayout(s); got != want {
 			t.Errorf("AnnouncedKeyboardLayout(%q) = %#x, want %#x", cfg, got, want)
@@ -518,6 +532,15 @@ func TestSSHAndDBStrings(t *testing.T) {
 	if got := SSHConnectionUser("u@x.1", "acme", "", "h", 0, "net"); got != "u@x.1#acme@h#net" {
 		t.Errorf("network: %q", got)
 	}
+	if got := SSHConnectionUser("u@x.1", "acme", "ec2-user", "10.0.0.1", 0, ""); got != "u@x.1#acme@ec2-user@10.0.0.1" {
+		t.Errorf("target user: %q", got)
+	}
+	if got := SSHConnectionUser("u@x.1", "acme", "root", "srv", 2222, "aws-net"); got != "u@x.1#acme@root@srv:2222#aws-net" {
+		t.Errorf("all parts: %q", got)
+	}
+	if gw := SSHGateway("acme", "example.cloud"); gw != "acme.ssh.example.cloud" {
+		t.Errorf("gateway %q", gw)
+	}
 	if SSHGatewayPort != 22 {
 		t.Errorf("SSHGatewayPort = %d", SSHGatewayPort)
 	}
@@ -529,6 +552,12 @@ func TestSSHAndDBStrings(t *testing.T) {
 	}
 	if got := DBConnectionUser("u@x.1", "acme", "", "db", "net"); got != "u@x.1#acme@db#net" {
 		t.Errorf("DBConnectionUser = %q", got)
+	}
+	if got := DBConnectionUser("u@x.1", "acme", "app", "db.corp", "aws"); got != "u@x.1#acme@app@db.corp#aws" {
+		t.Errorf("DBConnectionUser with account = %q", got)
+	}
+	if got := DBConnectionUser("u@x.1", "acme", "", "db.corp", ""); got != "u@x.1#acme@db.corp" {
+		t.Errorf("DBConnectionUser alone = %q", got)
 	}
 }
 
@@ -544,6 +573,7 @@ func TestSplitArgsEdgeCases(t *testing.T) {
 		`"it's" 'say "hi"'`:       {"it's", `say "hi"`},
 		`/drive:x,"C:\My Dir"`:    {`/drive:x,C:\My Dir`},
 		`--title '{title}' {ssh}`: {"--title", "{title}", "{ssh}"},
+		`/sound /drive:home,"/Users/John Doe" 'a b'  c`: {"/sound", "/drive:home,/Users/John Doe", "a b", "c"},
 	}
 	for in, want := range cases {
 		got, err := SplitArgs(in)
@@ -577,6 +607,12 @@ func TestShellQuoteSafeForShell(t *testing.T) {
 		"a;b", "a&&b", "a|b", "a>b", "a<b", "*", "?", "[x]", "{a,b}", "~", "!", "#c",
 		"john@acme#sub@root@srv:2222#net@acme.ssh.example.cloud", "new\nline", "tab\there",
 		"'; rm -rf / #",
+	}
+	if got := ShellQuote("a#b@c"); got != "'a#b@c'" {
+		t.Errorf("ShellQuote(a#b@c) = %s", got)
+	}
+	if got := ShellQuote("it's"); got != `'it'\''s'` {
+		t.Errorf("ShellQuote(it's) = %s", got)
 	}
 	for _, in := range inputs {
 		q := ShellQuote(in)

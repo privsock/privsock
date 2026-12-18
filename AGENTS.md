@@ -130,7 +130,11 @@ status colours only for status, one `:focus-visible` ring.
   stages only move forward (a skipped stage is implied by the next one, a late event is
   ignored), a failure is reported at the stage reached and ends the attempt; the interface
   resets the progress at each attempt and marks the current step failed when a call fails
-  without event. Progress is kept per tab and per connection: an embedded RDP tab opened
+  without event. A tab closed while connecting (`openings` in `internal/app/stages.go`, marked
+  by `DBClose`, `SSHClose`, `SFTPClose`, `PSMClose` and sign-out / quit) has its session closed
+  as soon as it opens: the open fails with `app.tab_closed_while_connecting`, without stage
+  failure nor toast (the interface also closes a session that resolves after its tab).
+  Progress is kept per tab and per connection: an embedded RDP tab opened
   before its session exists (`pending-…`) follows its connection. A terminal tab keeps the
   card until the stage is done or the session prints something (OpenSSH). The psql / CLI
   tab keeps a simple notice (local program). Hook points:
@@ -144,7 +148,7 @@ status colours only for status, one `:focus-visible` ring.
     failed at the stage reached (`App.rdpStage`). External FreeRDP: done once started.
   - **PSM** (`ConnectPSMTicket`, the tab ID given by the interface): credentials around
     `PSMConnect`, gateway once the gateway URL is checked, done once the session window is
-    open. Stepper labels: Authentication, HTML5 gateway, PSM session.
+    open (builds without session windows: once the request is kept for the browser). Stepper labels: Authentication, HTML5 gateway, PSM session.
   - **SSH** (`SSHStart`; external terminal in `Connect`): credentials around
     `MFACachingSSHKey`, gateway before the dial, then `sshterm.Params.OnStage`: native engine
     session once the gateway accepted the key (after `ssh.Dial`) and ready = done once the
@@ -159,7 +163,8 @@ status colours only for status, one `:focus-visible` ring.
 - **macOS header**: the window uses a hidden-inset title bar with a compact toolbar
   (`macTitleBar` in `internal/app/desktop.go`: 40 pt, the header's height, so the traffic lights are
   centred on the brand; the automatic style is 52 pt or more and put them lower); the header
-  reserves 88 px on the left (the buttons end at 72 px). Windows / Linux unchanged.
+  reserves 88 px on the left (the buttons end at 72 px); a double click on it zooms the
+  window (macOS only). Windows / Linux unchanged.
 
 - **PAM connection string** (`ConnectionInfoDialog`, connection "⋯" menu): the gateway /
   proxy strings, then the connection's **MFA caching secret** (`MfaSecretSection`), by
@@ -173,7 +178,11 @@ status colours only for status, one `:focus-visible` ring.
   `deleteShortcut()` "⌘⌫" / "Del" (the handlers accept ⌘/Ctrl and Delete / Mod+Backspace).
   Never write a key symbol ("⌘", "⌥", "⇧", "↵"…) nor a modifier name in a label by hand,
   nor in a translated text: texts take a `{key}` placeholder filled with `shortcutLabel`
-  (`shortcuts.test.ts` refuses macOS symbols in the catalogs).
+  (`shortcuts.test.ts` refuses macOS symbols in the catalogs, `shortcutLiterals.test.ts` in
+  the sources). `ariaShortcut()` gives the `aria-keyshortcuts` value. Global shortcuts take
+  the platform's modifier only (`isModKey`: ⌘ on macOS, Ctrl elsewhere — macOS Ctrl+F /
+  Ctrl+N stay with the focused element) and yield to a handler that already took the key
+  (`defaultPrevented`, e.g. the SQL editor's search).
 - **Long lists** (`components/useVirtualRows.ts`): the navigation tree (`NavTree`) and a
   folder's connections (dashboard `FolderRows`) render only the rows in view plus a margin
   (10), between two spacers keeping the full height: row heights are fixed (tree row 28 px,
@@ -227,7 +236,10 @@ Shared components: `Modal` (stack: only the top layer handles Escape, focus trap
 sm / md / lg), `Menu` / `MenuButton`, `SessionBar`, `IconButton`, `PopoverButton`,
 `CopyButton`, `ClosedBanner`, `ConnRow`, `useDragResize`, `treeNav` (tree keyboard model
 shared by the navigation tree, the custom views and the database explorer); `Menu` items can
-have a `submenu`, or be radio choices (`checked`: `menuitemradio` with a check mark).
+have a `submenu`, or be radio choices (`checked`: `menuitemradio` with a check mark). A menu
+item whose `onClick` returns a rejected promise shows an error toast titled with its label;
+other user actions use `runAction` / `useRunAction` (`components/runAction.ts`): an action
+that fails always tells the user.
 
 **Custom views**: a view selector above the search: All targets (the tree) or custom views —
 named lists of connections in a manual order, grouped in sections (`frontend/src/app/views`:
@@ -287,7 +299,8 @@ The access portal returns the assets by pages of at most 50 (a larger `limit` is
 with HTTP 400 "The provided input doesn't match the expected schema"; the SDK sends 1000
 and reads one page): `internal/pam/assets_list.go` follows `nextToken`, passed back as the
 `token` parameter. The token is opaque, so the pages are read one after the other; there is
-no total. Inventories of more than 10,000 accounts are read in full (guard: 10,000 pages).
+no total. Inventories of more than 10,000 accounts are read in full (guard: 10,000 pages;
+reaching it, or a token given twice, ends with an error rather than a silently truncated list).
 `ListConnections` reports each page (`pam.Client.ListAssetsProgress` → event
 `inventory:progress` `{tenant, read, done}`: the status bar shows an indeterminate bar
 with the count, bottom right). A **first** fetch of a tenant publishes the assets read so
@@ -322,6 +335,9 @@ through the SDK: `access/assets`, `sia/sso` and token refresh.
   context) and bumps a generation that drops stale poll results. `onSuccess` runs with no
   lock held; the App records the tenant only if the flow is still `a.flow`, then drops the
   flow (the password is cleared at sign-in).
+- Polling (mobile push, federated IdP): up to 3 failed polls in a row are tolerated
+  (`maxPollFailures`); any answer other than "pending" stops the poll, a code typed during a
+  push included.
 - Locking rule of the App: never call another component (flow, network, SDK) while holding
   `App.mu`.
 - `resolveTarget(id)` gives the connection, its tenant's client and claims (Connect,
@@ -357,7 +373,8 @@ Network proxy, `ProxyDialog`: signing in already goes through it). `Settings.Pro
 - **Routing** (`netproxy.RouteFor(host, port)` → `Route{Proxy, Source}`): loopback always
   direct (`local`); `none` direct; `manual` the proxy, except the exceptions (`bypass`,
   curl `NO_PROXY`-like: `*`, domains with their subdomains, `*.domain`, addresses, CIDR —
-  `169.254/16` too —, wildcard patterns, `<local>` = names without a dot); `system`:
+  `169.254/16` too —, wildcard patterns matched whole (`*.corp.*`, `*corp*`), `<local>` =
+  names without a dot; a trailing dot is ignored); `system`:
   - macOS (`system_darwin.go`, cgo): CFNetwork for `https://host:port/`
     (`CFNetworkCopyProxiesForURL`, which applies the exception list and the simple host
     names option, then the automatic configuration script, run on a locked thread with
@@ -377,7 +394,7 @@ Network proxy, `ProxyDialog`: signing in already goes through it). `Settings.Pro
 - **Local relay** (`relay.go`, `127.0.0.1:<random>`, started once by `startNetwork`): an
   HTTP proxy answering `CONNECT` and absolute `http://` requests, each connection routed
   with `RouteFor` (direct or through the proxy). A failure answers 502 with its reason and is
-  remembered per host (`RecentFailure`). The relay never passes a client's half-close on
+  remembered per host (`RecentFailure`, ignoring case, brackets and a trailing dot). The relay never passes a client's half-close on
   (the proxy of a test machine dropped half-closed tunnels and the answer with them): the
   tunnel then has 60 s to end (`halfCloseGrace`).
 - **Per connection**:
@@ -414,7 +431,8 @@ Network proxy, `ProxyDialog`: signing in already goes through it). `Settings.Pro
   time, as some proxies do for the ports they refuse), `netproxy.unreachable`,
   `netproxy.tls_failed`, `netproxy.bad_answer`.
 - **Test** (`CheckProxy(mode, url, bypass, target)`): the unsaved values, a TCP connection
-  to `target` (URL or host, port 443 by default; default target: the first tenant's
+  to `target` (URL or host, IPv6 bracketed or bare, port 443 by default, an invalid port
+  refused; default target: the first tenant's
   platform host, else the identity URL's), the route, its source and the time.
 - Changing the settings applies to new connections; open sessions keep their route.
 - Tests do not follow the proxy of the computer running them (`testProxy` in
@@ -450,10 +468,12 @@ PostgreSQL.
   `SHOW CREATE …` for the DDL. Accounts from `mysql.user`, `USER_PRIVILEGES` and
   `mysql.role_edges` (MySQL 8 roles), shown as `user@host` (`roleKey`).
 - **Consoles**: each console has its own pool of one connection (its session state never
-  goes back to a shared pool); scripts are split client side (`split.go`: backticks, `#` and
-  `-- ` comments, `DELIMITER`), statements without result go through `Exec` (affected
+  goes back to a shared pool); scripts are split client side (`split.go`: backticks, `#`
+  comments, `--` followed by any blank or control character, `DELIMITER` at the start of a
+  statement, first word only), statements without result go through `Exec` (affected
   rows), warnings (`SHOW WARNINGS`) become notices; manual mode = `autocommit = 0`;
-  cancellation = `KILL QUERY` from another connection, the connection dropped after 5 s
+  cancellation = `KILL QUERY` from another connection, sent only while the same statement
+  still runs (a canceled run starts no further statement), the connection dropped after 5 s
   otherwise. In the editor, a statement of a `DELIMITER` block run alone is wrapped with its
   delimiter (`withDelimiter`).
 - **Data editor**: rows identified by the primary key (read-only without one); changes sent
@@ -475,7 +495,12 @@ PostgreSQL.
   administration SQL has `lock_wait_timeout` 30 s and a 30 min deadline. `alter_column`
   keeps character set / collation, ON UPDATE, AUTO_INCREMENT and INVISIBLE and refuses
   unknown EXTRA attributes; CREATE DATABASE character set / collation are validated;
-  grantees are split at the last `@` (proxy user names contain `@`).
+  grantees are split at the last `@` (proxy user names contain `@`). `@@sql_mode` is read at
+  `Open`: with `NO_BACKSLASH_ESCAPES` only `'` is doubled in string literals. Privilege names
+  are validated (`sqldb.Privilege`). Administration statements (`Exec`) discard their
+  connection afterwards (`USE`, `SET`, variables cannot all be reset). Introspection errors
+  are reported, except where a restricted view is expected (database sizes,
+  `CHECK_CONSTRAINTS` on older servers, `mysql.user` / `mysql.role_edges`, `SHOW GRANTS`).
 - **Development without the PAM proxy**: `go run ./tools/devmysql` starts a MySQL-compatible
   server in memory (go-mysql-server, `internal/mysql/mysqltest`) with sample data, then
   `PRIVSOCK_DB_DEV="dialect=mysql host=127.0.0.1 port=33306 user=root"` opens a database tab
@@ -506,12 +531,10 @@ Client needed for the tab).
   (ORA-12564, ORA-03135) and drops its text. `capturingConn` reads the `(CODE=…)` text of
   the proxy's refusal (for example "Failed to connect to target, failed to initialize a
   secure connection to the target" when the proxy cannot reach the database) and the error
-  shown is that text (`proxyRefusedError`).
+  shown is that text (`proxyRefusedError`), captured per connection attempt and only while
+  it connects.
 - **Diagnostics**: `db-trace.log` gets the TCP / TLS stages (with the authorities the proxy
-  accepts and the chain sent), the proxy's refusal text, the wallet certificate subjects and
-  the client configuration generated by the platform for both access methods
-  (`api/adb/guidance/generate`, `oracle_tns_assets`: tnsnames.ora), to compare host, port
-  and service name with ours (`internal/launch/db.go`).
+  accepts and the chain sent), the proxy's refusal text and the wallet certificate subjects.
 - **Service name**: required (Oracle has no default database). Local entries carry it
   (`Entry.Service`); otherwise the tab asks for it (`DBTarget`, then `SetDBService`, kept in
   `Data.DBServices` per connection ID) and checks it before fetching the token; the error
@@ -528,12 +551,15 @@ Client needed for the tab).
   Oracle-maintained ones flagged system). No create / drop / rename database, no create /
   rename schema (a schema is created as a user, dropped with `DROP USER … CASCADE`).
 - **Session**: every connection runs `ALTER SESSION` NLS formats (ISO dates and timestamps,
-  `.` decimal separator) through a connector wrapper; values are sent and shown as text.
+  `.` decimal separator) through a connector wrapper; values are sent and shown as text
+  (`TIMESTAMP WITH TIME ZONE` with its offset, so an edited value keeps its instant).
+  Introspection errors are reported, except `ALL_TAB_IDENTITY_COLS` before 12c, the `DBA_*`
+  views and the NLS parameters shown.
 - **Consoles**: own pool of one connection each; scripts split SQL*Plus-style (`split.go`,
   mirrored by `splitOracle` in `console-split.ts`): `;` ends a SQL statement (dropped, the
   server refuses it), PL/SQL blocks and units (`DECLARE`, `BEGIN`, `CREATE [OR REPLACE]
   FUNCTION | PROCEDURE | PACKAGE | TRIGGER | TYPE…`) keep their `;` and end with a `/` line;
-  `q'[…]'` quotes. `DBMS_OUTPUT` is enabled and read after each statement (notices),
+  `q'[…]'` / `nq'[…]'` quotes, `WITH FUNCTION | PROCEDURE` queries (end at the `/` line). `DBMS_OUTPUT` is enabled and read after each statement (notices),
   compilation errors (ORA-24344) are read from `USER_ERRORS` as notices. Manual mode =
   `sql.Tx`; a `COMMIT` / `ROLLBACK` typed in the console starts a new transaction.
   Cancellation = context cancel (go-ora sends a break). EXPLAIN = `EXPLAIN PLAN FOR …` then
@@ -612,9 +638,10 @@ server).
   ticket)`; `pickPSMComponent` sends it when the account has it (or when its list is
   unknown), the default otherwise (a choice removed since by the administrator). Without
   any list, `pam.Client.PSMComponents(c.PlatformID)` reads the enabled ones of the account's platform
-  (`GET /PasswordVault/API/Platforms/Targets` → numeric ID, then
-  `/Platforms/Targets/{ID}/PrivilegedSessionManagement` → `PSMConnectors`; cached per
-  session; readable with an end-user token on the demo tenant; PSMP-* left out). The
+  (the SDK's target platforms list, `pcloud/targetplatforms`, → numeric ID, then
+  `/Platforms/Targets/{ID}/PrivilegedSessionManagement` → `PSMConnectors`, no SDK equivalent; cached per
+  session; readable with an end-user token on the demo tenant; PSMP-* left out by
+  `pam.Client.PSMComponents` itself). The
   default (`pam.ChoosePSMComponent`) is the configured component when enabled, else
   `PSM-<RDP|SSH>`, else one naming the protocol, else the first; unknown list → the
   configured one. A refusal
@@ -746,14 +773,17 @@ Open (Open stays in the "⋯" menu).
   and the SDK escapes each route segment itself: they are unescaped before going into a route
   (`vaultRouteID`), never escaped by us (a `%2520` gets a bare 404). An error that is a bare HTTP
   status names the request (method + path) to tell a wrong route from a wrong ID.
-- **ZSP machines** (RDP / SSH): the access requests service, host `uar` in production (`ars`
-  does not resolve; list checked with an end-user token): `/api/workflows/requests`
-  (+ `/{id}`, `/{id}/cancel`), form from
-  `/api/workflows/request-forms?targetCategory=VM&requestType=DUAL_CONTROL`; the period goes
-  into `request_details` as UTC date + time with `timezone` GMT.
-- Code: `internal/pam/access.go` (answers read defensively: keys matched ignoring case and
-  `_` / `-`, several date formats, statuses normalized to pending / approved / rejected /
-  expired / canceled / failed / unknown), bindings `internal/app/access.go` (`ListAccessRequests`
+- **ZSP machines** (RDP / SSH): the access requests service through the SDK
+  (`pkg/services/ars/requests`: `ListBy`, `Submit` without polling, `Cancel`,
+  `ListRequestForms`; it picks the host, `uar` in production, `ars` elsewhere; list checked
+  with an end-user token), form for `VM` / `DUAL_CONTROL`; the period goes
+  into `request_details` as UTC date + time with `timezone` GMT. The time zone database is
+  embedded (`internal/pam/tzdata.go`) for Windows machines that have none.
+- Code: `internal/pam/access.go` (vault answers read defensively: keys matched ignoring case
+  and `_` / `-`; ARS answers are the SDK's typed models, only the free `request_details` read
+  defensively; several date formats; statuses normalized to pending / approved / rejected /
+  expired / canceled / failed / unknown; SDK errors turned back into the platform's message,
+  `sdkError`), bindings `internal/app/access.go` (`ListAccessRequests`
   returns the requests plus per-source errors; each service is queried only on tenants with
   machines of its kind; requests matched to connections), UI `frontend/src/access/`. "My
   access requests" (account menu) refreshes every 30 s while open; an approval shows a toast
@@ -781,14 +811,18 @@ interface, dialogs, clipboard, detached RDP windows, system tray. The `App` only
 - **Closing the main window** hides it and the application keeps running in the tray
   ("Closing the window keeps the application…" setting, `Settings.CloseToTray`, on by
   default); Quit (tray, ⌘Q) closes the sessions. On macOS the Dock icon shows the window again.
-  External FreeRDP clients are closed too (`Processes.KillAll` at shutdown). Detaching an
+  Signing out and quitting close every session the same way (`closeAllSessions`: openings in
+  progress, embedded SSH / RDP / SFTP / database sessions, external FreeRDP clients, PSM
+  windows and pending requests). Detaching an
   already detached session brings its window forward (`shell.FocusViewer`).
   Each close then shows a native notice (`backgroundNotice`: still running, reopen / quit
   from the Dock or the tray), on its own after the window is hidden (a window cannot be
   hidden while a dialog is attached to it): OK, "Don't show again"
   (`Settings.TrayNoticeDismissed`, the "Notify…" option of the settings) and "Quit on close"
-  (turns `CloseToTray` off and quits). The interface reloads its settings on
-  `settings:changed`.
+  (turns `CloseToTray` off and quits). The interface (main and detached windows) reloads its
+  settings on `settings:changed`, emitted by every settings change (`SaveSettings` too). Save
+  in the settings dialog writes only the fields edited there, over the settings as saved
+  now (a choice made meanwhile elsewhere is kept).
 - **Single instance**: launching the application again shows the running one.
 - **Unreadable `config.json`**: a native error dialog (path and parse error,
   `showFatalError`) then exit status 1. Settings mutations apply to a copy and are kept in
@@ -865,6 +899,11 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
     when the session opens, if it is installed on the server. It also applies to the
     external client, which has no Unicode mode;
   - the "Type clipboard" button types a text into the session.
+- Mouse: buttons pressed in the view and released outside it (or when the window loses the
+  focus) are released on the server too. The wheel accumulates (`WheelAccumulator`,
+  `rdp/keymap.ts`): lines and pages converted to pixels, one notch per 50 px, the first event
+  of a gesture at least one notch (a slow mouse wheel still scrolls), at most 10 per event —
+  trackpads no longer scroll a notch per pixel event.
 - Session profile (embedded engine **and** external `sdl-freerdp` client, which receive the
   same arguments):
   - graphics pipeline, progressive RemoteFX, **no H.264** (option in the settings);
@@ -904,7 +943,11 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
   with `LOGON_FAILED_OTHER` for the first logon attempt through the PAM gateway, before its
   connector opens the session): written to `rdp-trace.log` only. After the closed state the
   server closes the viewer streams; viewer
-  messages are limited to 4 MB and the stream token is compared in constant time.
+  messages are limited to 4 MB and the stream token is compared in constant time. Each viewer
+  write has a 10 s deadline and at most 256 control messages wait per viewer (the oldest info,
+  cursor, clipboard or ping goes first; state, size and caps are kept); `Stop` closes the
+  viewers still connected after 3 s, also when it comes during `Start`; `Start` with an
+  existing ID stops the old session first.
 - Session bar (`RdpToolbar` on the shared `SessionBar`, tab and detached window):
   Ctrl+Alt+Del, Detach / Reattach and Disconnect as icon buttons; the session options
   (Keyboard submenu with the mode and the server layout, resolution, type clipboard,
@@ -952,7 +995,8 @@ libfreerdp (session thread) ──RGBA frames──▶ Session (screen copy) ─
     `\\tsclient\Transferts`. Files and folders dragged from Finder or Explorer onto a session
     are copied into it (without overwriting: "name (2)"). The other way round, whatever is
     dropped into `\\tsclient\Transferts` on the Windows side arrives in that folder. The
-    "Exchange folder" button of the session bar opens it;
+    "Exchange folder" button of the session bar opens it (the share name is
+    `rdp/exchange.ts`, in sync with `store.DropDriveName`);
   - **shared folders** (RDP settings → Drives and files): each folder is redirected
     (`/drive:<name>,<path>`) and appears in the session's Explorer;
   - the server policy must allow drive redirection;
@@ -987,12 +1031,15 @@ is tried in order: a TCP connection through `netproxy.Dial` and an SSH banner (`
 possibly after other lines) within 6 s (`probeTimeout`), then the probe connection is
 closed. The first that answers is used, and remembered 30 minutes per gateway and route
 (`gatewayKey`: a proxy changed meanwhile may let other ports through), so a blocked port 22
-costs its timeout once; a session that fails to open forgets it
-(`ForgetGatewayPort`: the next attempt probes again). Neither answering:
+costs its timeout once; a session that fails to open forgets it, and so does an OpenSSH
+session ending with exit status 255 (`ForgetGatewayPort`: the next attempt probes again). A
+connection closed before any banner is `ssh.gateway_no_banner`. Neither answering:
 `ssh.gateway_unreachable` with each port's failure (`ssh.gateway_port_failed`,
 `ssh.gateway_no_banner`, `ssh.gateway_not_ssh`, or the proxy's refusal). The connection info
 shows the port in use (`KnownGatewayPort`, `ssh -p 443 …`). Host keys are pinned per port
-(`[host]:443` in `known_hosts`, accepted on first use).
+(`[host]:443` in `known_hosts`, accepted on first use); the native engine asks the server
+only for the key types already pinned for that host and port (OpenSSH pins ed25519 where Go
+would prefer ECDSA: switching engines must not look like a changed key).
 
 ### SFTP
 
@@ -1011,12 +1058,15 @@ shows the port in use (`KnownGatewayPort`, `ssh -p 443 …`). Host keys are pinn
   - before overwriting existing items, the application asks for confirmation.
 - Transfer queue: progress, cancellation, concurrent SFTP requests for throughput.
 - Safety: files are written to a hidden `.name.part` sibling and renamed when complete, so
-  a failed or canceled overwrite keeps the original; symbolic links inside copied folders
+  a failed or canceled overwrite keeps the original (without posix-rename on the server,
+  the original is moved to `.name.old`, removed once the copy is in place, put back on
+  failure, otherwise kept and named in the error); closing the tab ends its queued transfers
+  as canceled; closing an OpenSSH session waits at most 2 s for ssh's output; symbolic links inside copied folders
   are skipped (a chosen link is followed); entry names that are not a single path element
   (`..`, `/`, `\`, NUL) are rejected (`childPath`). A stalled SFTP request cannot be
   interrupted without closing the session (pkg/sftp waits in `File.Close`).
 - Right-click: open, upload / download, open with the default application (local), rename
-  (F2), delete (⌦ or ⌘⌫, with confirmation), new folder, refresh (F5), copy path. ⌫ goes up
+  (F2; a case-only rename of a local item is allowed), delete (⌦ or ⌘⌫, with confirmation), new folder, refresh (F5), copy path. ⌫ goes up
   to the parent folder.
 
 ### PostgreSQL databases
@@ -1049,13 +1099,17 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
 - CLI client: `psql` in a terminal tab ("psql console" context menu or tab button), the
   token passing through `PGPASSWORD`. psql 16 or later for verified TLS
   (`PGSSLROOTCERT=system`); the command shown in the connection info follows `DBSSLMode`.
-- Robustness: administration SQL has `lock_timeout` 30 s and a 30 min deadline; DROP /
-  ALTER DATABASE closes the tab's pools of that database (in the background) and the
-  consoles bound to it, with a notice; going back to auto-commit from a failed transaction
+- Robustness: administration SQL has `lock_timeout` 30 s and a 30 min deadline, and its
+  connection is reset afterwards (`DISCARD ALL`); DROP / ALTER DATABASE (detected on the code
+  alone, comments and strings ignored: `codeOnly`) closes the tab's pools of that database
+  (in the background) and the consoles bound to it, with a notice; a terminated backend
+  (FATAL) counts as a lost connection; the script splitter tracks parentheses and
+  `BEGIN ATOMIC`; the stage tracker is detached once `Open` returns; going back to auto-commit from a failed transaction
   rolls back explicitly and reports it.
 - Shared engine helpers (`internal/sqldb/helpers.go`): `RequireAll` (labels `db.field_*`),
   `NoChanges` (every engine answers "no changes" with the comment `-- <pg.no_changes>`),
-  `FormatValue`, `OrderedKeys`, `IsConnError`. Diagnostic trace: `pg.SetTrace` /
+  `FormatValue`, `OrderedKeys`, `IsConnError`, `Privilege` (privilege names of GRANT /
+  REVOKE: upper-case words, no keyword injection). Diagnostic trace: `pg.SetTrace` /
   `oracle.SetTrace` (atomic), read with `Tracing()`.
 - Development without the PAM proxy: `go run ./tools/devpg` starts a local PostgreSQL with
   sample data, then `PRIVSOCK_DB_DEV="host=127.0.0.1 port=55432 user=postgres
@@ -1067,7 +1121,7 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
 
 | Tool | Version |
 |---|---|
-| Go | ≥ 1.25 |
+| Go | ≥ 1.26 |
 | Node.js | ≥ 20 |
 | Wails CLI | `CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` (same version as `go.mod`; without cgo, otherwise its diagnostics need GTK 4 / WebKitGTK 6 on Linux) |
 | Linux | `libgtk-3-dev libwebkit2gtk-4.1-dev` (build with `-tags gtk3`: Wails v3 targets GTK 4 / WebKitGTK 6 otherwise, missing from Ubuntu 22.04) |
@@ -1250,21 +1304,22 @@ Functional tests, run by the CI `test` job on every push:
 
 | Area | Where | What |
 |---|---|---|
-| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts) |
-| Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
-| Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents, concurrency |
-| Launch | `internal/launch` | FreeRDP arguments for every option, hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
-| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
-| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages; shared clipboard (announcements, change counter, own writes) |
+| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts), App inventory loading (latest answer wins, failed refresh keeps the list, banner and Retry, tray events) and tabs closed while connecting, RDP view (buttons released outside the view, wheel accumulation) and detached viewer settings, SFTP tab (late open after close, selection anchor), terminal lifecycle (ended before start resolves), Login (stale answers after Back, fields prefilled once), custom views saves, failing actions shown (`runAction`), source guard against key symbols (`shortcutLiterals.test.ts`); database UI: data editor (edit back to the original, delete / insert, exact changes, page change while dirty, selection), explorer (dialect labels, stale answers after reconnecting) and its menus per dialect with shortcuts doing what their menu item does, result grid keyboard (Tab leaves it), console durations and output scroll, settings dialog (merged save, Defaults, errors), proxy test (stale result dropped), RDP settings |
+| Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), tabs closed while connecting (database, SSH, CLI, SFTP, PSM), sign-out closing every session, `settings:changed` on save, recents only after a successful connection, SFTP queued transfers canceled with their tab, case-only rename, RDP values refused, detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
+| Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents (the 100 latest kept), concurrency |
+| Launch | `internal/launch` | FreeRDP arguments for every option (exact argv, hermetic settings), RDP connection string values refused (blanks, leading `/`), external terminal command per OS (`terminalCommand`: Windows Terminal escaping, Linux preference order, osascript, `{ssh}` required), hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
+| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service (10 ms polls set by `TestMain`; `insecureTLS` restores certificate checks), transient poll failures, an answer during a push stopping its poll, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination (token cycle, page guard, later page failing), status normalisation (negated words), time zones, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
+| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages, Stop during Start, Start replacing a session, viewers closed by Stop, write timeout, bounded control queue; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
 | Detached windows | `internal/sshterm/scrollback_test.go`, `internal/app/detach_test.go`, `frontend/src/terminal/*.test.*`, `frontend/src/db/DbTabDetach.test.tsx` | output ring buffer (bounded, concurrent writes, offsets), terminal / database detach and re-attach through the fake `shell`, database tab snapshot set / get / dropped on close, `DBInfo`, joining a terminal stream without gap nor duplicate, the detached routes with a mocked API (no reconnection, snapshot restored, Disconnect / Reattach, closed banner), connection MFA secrets per protocol, "Don't ask again" |
-| SSH gateway port | `internal/sshterm/gateway_test.go` | port 22 closed, silent or not SSH → 443; banner after other lines; main port answering → fallback never probed; choice remembered, shown, forgotten; neither answering → one error naming each port |
-| Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops; connection stages of both engines |
-| PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals |
-| Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
-| MySQL | `internal/mysql`, `internal/app/mysql_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server; statement splitting, quoting, error positions; the whole chain through the bindings |
+| SSH gateway port | `internal/sshterm/gateway_test.go`, `internal/app/stages_test.go` | port 22 closed, silent or not SSH → 443; banner after other lines; connection closed before a banner, lines and banners over 512 bytes, concurrent probes; port forgotten after an OpenSSH exit 255; main port answering → fallback never probed; choice remembered, shown, forgotten; neither answering → one error naming each port |
+| Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops, a failing final rename never losing the original; connection stages of both engines; native engine: refused key message, host key types following the pinned key; OpenSSH SFTP close with a lingering child |
+| PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals, connection lost (terminated backend), session reset after administration SQL, database DDL detection ignoring comments and strings, stage tracker detached |
+| Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting (time zone offsets), proxy refusal text per attempt, privilege names, introspection errors reported, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
+| MySQL | `internal/mysql`, `internal/app/mysql_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker; `openFresh` gives a mutating test its own database): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server, cancel (KILL only for the running statement), connection lost, `sql_mode` quoting, privilege names, introspection errors reported; statement splitting, quoting, error positions; the whole chain through the bindings |
 | Network proxy | `internal/netproxy`, `internal/app/proxy_test.go`, `internal/sshterm/proxy_test.go`, `internal/launch` (`/proxy`, `VERIFY_CA`, `HTTPS_PROXY`), `ProxySettings.test.tsx` | proxy URLs and settings, exception lists (curl-like, Windows, short CIDR), proxy lists of the systems and scripts, routing per mode (system answer honoured, environment only without system setting), CONNECT through HTTP and HTTPS proxies (refused, unreachable, no answer, bytes after the answer), the relay (CONNECT, plain HTTP, failures remembered, half-close not passed on), the forwarder, OpenSSH ProxyCommand, `CheckProxy`, CLI clients through a proxy, RDP failure reason, the settings tab |
 | Features | `internal/app/{views,network,access}_test.go`, `internal/store/{views,networks}_test.go`, `internal/pam/{networks,access}_test.go`, `frontend/src/app/views/*.test.*`, `frontend/src/access/*.test.tsx`, `NetworkDialog.test.tsx` | custom views (validation, IDs, persistence, entry deletion, reorder model, drag and drop, submenus), networks (precedence portal / override / default in the SSH, DB and RDP strings, pagination of the list, free text when refused), access requests (vault and ZSP parsing, statuses, dates, errors, merge across tenants, matching, dialog defaults, polling) |
+| SQL splitting | `internal/{pg,mysql,oracle}/testdata/split.json` | shared fixtures read by the Go splitters and `console-split.test.ts` (parity; an optional `"go"` field records where the Go output keeps surrounding comments) |
 | i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
 
 - The PostgreSQL tests start an embedded server (`fergusstrange/embedded-postgres`, binaries
@@ -1273,7 +1328,13 @@ Functional tests, run by the CI `test` job on every push:
   that cannot start into a failure instead of a skip. `PG_TESTS_SKIP=1` skips them locally.
 - On Linux `internal/app` and the main package need the GTK / WebKit headers: `go test -tags gtk3 ./internal/...` (the main package also needs `frontend/dist`, built by `npx vite build`).
 - OpenSSH-based tests are skipped when `ssh` is missing; POSIX-only tests (permissions,
-  symbolic links) are skipped on Windows.
+  symbolic links) are skipped on Windows. The sshterm tests run OpenSSH with `-F none`
+  (`opensshConfigFile`; the application still reads the user's configuration) and sweep a
+  private folder of leftover key files (`keySweepDir`); the `internal/app` tests get a
+  private `HOME` and temporary folder.
+- Frontend test helpers (`frontend/src/test/`): `createFakeApi` (`fakeApi.ts`) and `makeFake`
+  (`fakeDbApi.ts`) build typed fakes of `api` / `dbapi` whose methods not set by the test
+  reject "not mocked: X"; `eventBus.ts` is a multi-listener event bus with real unsubscribe.
 - Frontend tests run on Node 20 (the CI image's): keep vitest 3 / jsdom 26 unless the CI
   image moves to a newer Node.
 - `frontend/src/test-setup.ts` (vitest `setupFiles`) clears, after each test file, the
@@ -1286,7 +1347,8 @@ Functional tests, run by the CI `test` job on every push:
 The interface and messages are available in **French**, **English**, **German**,
 **Spanish** and **Italian**. The language follows the system's (macOS: language
 preferences, Windows: regional settings, Linux: `LANGUAGE` / `LANG`), English otherwise. It
-can be forced in Settings → General → Language.
+can be forced in Settings → General → Language. The interface uses English until the
+backend has given the language.
 
 The code only contains text keys, translated by JSON catalogs, one per language:
 `frontend/src/i18n/<lang>.json` for the interface (`t('…')`) and
@@ -1329,6 +1391,8 @@ To add a language: its code in `Supported` (`internal/i18n/i18n.go`), `LANGS`
     `secureaccess /i <user@suffix> /s <subdomain> /a <target> [/u account /d domain /p port /n network /v account-id /e] /m`;
   - password (`/p`): the MFA caching token. `/m` states that this token is provided instead
     of MFA.
+  - the gateway splits the string on spaces: values with a blank or a leading `/` are
+    refused (`launch.RDPConnectionParams.Validate`, `launch.rdp_value_not_allowed`).
 
   The **"RDP file generated by the PAM"** mode remains available.
 - **PostgreSQL**: see "PostgreSQL databases".
@@ -1371,7 +1435,9 @@ never contains typed characters; the report's `info.txt` and `sftp.log` are in E
     deleted when the session ends (leftover `pam_ssh_key_*` files older than 1 h are
     deleted at startup);
   - **native Go** engine: the key stays in memory;
-  - external terminal: the key is deleted after 2 minutes or when the application quits.
+  - external terminal: the key is deleted after 2 minutes or when the application quits
+    (at once when the terminal cannot start; a custom command must contain `{ssh}`, `;` is
+    escaped for Windows Terminal, started programs are reaped).
 - SSH gateway host keys are pinned (TOFU) in `<config>/privsock/known_hosts`. A key
   change blocks the connection.
 - RDP shared folders: only the exchange folder and the chosen folders are exposed to

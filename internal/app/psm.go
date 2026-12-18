@@ -68,8 +68,13 @@ func (a *App) ConnectPSM(tabID, id, reason, component string) (ConnectResult, er
 // user's platform token (Window true): the request is not kept here. Without
 // session windows, it stays in memory for PSMOpenInBrowser (Window false).
 // Stages: credentials around PSMConnect, gateway once the gateway data is
-// checked, done once the window shows the gateway.
+// checked, done once the window shows the gateway (without session windows:
+// once the request is kept for the browser).
+//
+// A tab closed meanwhile (PSMClose) gets no window nor kept request.
 func (a *App) ConnectPSMTicket(tabID, id, reason, component, machine, ticketingSystem, ticketID string) (res ConnectResult, err error) {
+	op := a.beginOpen(tabID)
+	defer a.endOpen(op)
 	c, err := a.findConnection(id)
 	if err != nil {
 		return ConnectResult{}, err
@@ -119,7 +124,6 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, machine, ticketingS
 	if err := pam.CheckGatewayURL(conn.GatewayURL, claims.PlatformDomain, conn.VaultHost); err != nil {
 		return ConnectResult{}, i18n.Errorf("pam.psm_failed", err)
 	}
-	_ = a.store.Touch(id)
 	st.stage(stageGateway)
 	res = ConnectResult{Action: "psm-tab", URL: conn.GatewayURL, SessionID: tabID, Name: c.Name}
 	title := c.Name + " (PSM)"
@@ -131,16 +135,30 @@ func (a *App) ConnectPSMTicket(tabID, id, reason, component, machine, ticketingS
 		if err != nil {
 			return ConnectResult{}, err
 		}
+		if a.openClosed(op) {
+			return ConnectResult{}, errTabClosed()
+		}
 		if err := openPSMWindow(psmwindow.Session{ID: tabID, Title: title, URL: conn.GatewayURL,
 			Request: conn.GatewayRequest, Bearer: token, Cookies: portalCookies(claims, token), Proxy: relayAddr()}); err != nil {
 			return ConnectResult{}, i18n.Errorf("pam.psm_failed", err)
 		}
+		if !a.keepOpened(op, func() { a.psmOpen.Store(tabID, struct{}{}) }) {
+			// Closed while the window opened: PSMClose found none yet.
+			closePSMWindow(tabID)
+			return ConnectResult{}, errTabClosed()
+		}
+		_ = a.store.Touch(id)
 		st.stage(stageDone)
 		res.Window = true
 		return res, nil
 	}
 	a.prunePSMTickets()
-	a.psmPending.Store(tabID, psmTicket{name: c.Name, url: conn.GatewayURL, request: conn.GatewayRequest, expires: time.Now().Add(psmTicketTTL)})
+	ticket := psmTicket{name: c.Name, url: conn.GatewayURL, request: conn.GatewayRequest, expires: time.Now().Add(psmTicketTTL)}
+	if !a.keepOpened(op, func() { a.psmPending.Store(tabID, ticket) }) {
+		return ConnectResult{}, errTabClosed()
+	}
+	_ = a.store.Touch(id)
+	st.stage(stageDone)
 	return res, nil
 }
 
@@ -207,10 +225,24 @@ func (a *App) PSMOpenInBrowser(tabID string) error {
 }
 
 // PSMClose ends the PSM session of a tab (the tab closed): its window
-// closes, the gateway request kept for the browser is forgotten.
+// closes, the gateway request kept for the browser is forgotten; a tab still
+// connecting gets neither (ConnectPSMTicket).
 func (a *App) PSMClose(tabID string) {
+	a.markClosed(tabID)
 	a.psmPending.Delete(tabID)
+	a.psmOpen.Delete(tabID)
 	closePSMWindow(tabID)
+}
+
+// closeAllPSM closes every PSM session window and forgets the gateway
+// requests kept for the browser.
+func (a *App) closeAllPSM() {
+	a.psmPending.Clear()
+	a.psmOpen.Range(func(k, _ any) bool {
+		a.psmOpen.Delete(k)
+		closePSMWindow(k.(string))
+		return true
+	})
 }
 
 // PSMFocus brings the session window of a tab to the front: false when it is
@@ -219,7 +251,10 @@ func (a *App) PSMFocus(tabID string) bool { return focusPSMWindow(tabID) }
 
 // psmWindowClosed: the user (or the gateway) closed the session window of a
 // tab: the tab shows it.
-func (a *App) psmWindowClosed(tabID string) { a.emit("psm:closed", tabID) }
+func (a *App) psmWindowClosed(tabID string) {
+	a.psmOpen.Delete(tabID)
+	a.emit("psm:closed", tabID)
+}
 
 // prunePSMTickets drops the expired gateway requests.
 func (a *App) prunePSMTickets() {

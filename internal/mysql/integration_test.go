@@ -105,8 +105,8 @@ func TestExplorer(t *testing.T) {
 }
 
 func TestQuery(t *testing.T) {
-	m, tab := openTab(t)
-	res, err := m.Query(context.Background(), tab, "c1", "shop", `
+	m, tab, db := openFresh(t)
+	res, err := m.Query(context.Background(), tab, "c1", db, `
 -- two statements, a comment, a string with ; and a quote
 SELECT name, city FROM customers WHERE name <> 'x;y' ORDER BY id;
 # another comment
@@ -127,7 +127,7 @@ SELECT 'it''s', NULL, 42;`, 100)
 	}
 
 	// Truncation, errors with their position, statements kept before the error.
-	res, _ = m.Query(context.Background(), tab, "c1", "shop", "SELECT * FROM orders;\nSELEC 1;", 2)
+	res, _ = m.Query(context.Background(), tab, "c1", db, "SELECT * FROM orders;\nSELEC 1;", 2)
 	if len(res.Sets) != 1 || !res.Sets[0].Truncated || len(res.Sets[0].Rows) != 2 {
 		t.Fatalf("truncation %+v", res.Sets)
 	}
@@ -136,24 +136,24 @@ SELECT 'it''s', NULL, 42;`, 100)
 	}
 
 	// Statements without rows: affected rows and command tag.
-	res, _ = m.Query(context.Background(), tab, "c1", "shop", "UPDATE orders SET note = 'x' WHERE customer_id = 1", 10)
+	res, _ = m.Query(context.Background(), tab, "c1", db, "UPDATE orders SET note = 'x' WHERE customer_id = 1", 10)
 	if res.Error != nil || len(res.Sets) != 1 || res.Sets[0].Command != "UPDATE 2" || res.Sets[0].RowsAffected != 2 {
 		t.Fatalf("update %+v %+v", res.Sets, res.Error)
 	}
 	// Warnings become notices.
-	res, _ = m.Query(context.Background(), tab, "c1", "shop", "SELECT 1/0", 10)
+	res, _ = m.Query(context.Background(), tab, "c1", db, "SELECT 1/0", 10)
 	if len(res.Notices) == 0 || !strings.Contains(res.Notices[0], "1365") {
 		t.Fatalf("notices %v", res.Notices)
 	}
 }
 
 func TestManualTransactions(t *testing.T) {
-	m, tab := openTab(t)
+	m, tab, db := openFresh(t)
 	ctx := context.Background()
 	if err := m.SetAutoCommit(tab, "tx", false); err != nil {
 		t.Fatal(err)
 	}
-	res, _ := m.Query(ctx, tab, "tx", "shop", "INSERT INTO logbook VALUES ('09:00', 'tx')", 10)
+	res, _ := m.Query(ctx, tab, "tx", db, "INSERT INTO logbook VALUES ('09:00', 'tx')", 10)
 	if res.Error != nil || res.TxStatus != "transaction" {
 		t.Fatalf("in transaction %+v", res)
 	}
@@ -161,15 +161,15 @@ func TestManualTransactions(t *testing.T) {
 	if err != nil || res.TxStatus != "idle" {
 		t.Fatalf("rollback %+v %v", res, err)
 	}
-	res, _ = m.Query(ctx, tab, "other", "shop", "SELECT COUNT(*) FROM logbook WHERE line = 'tx'", 10)
+	res, _ = m.Query(ctx, tab, "other", db, "SELECT COUNT(*) FROM logbook WHERE line = 'tx'", 10)
 	if cell(res.Sets[0].Rows[0][0]) != "0" {
 		t.Fatalf("rolled back row visible: %+v", res.Sets[0].Rows)
 	}
-	_, _ = m.Query(ctx, tab, "tx", "shop", "INSERT INTO logbook VALUES ('09:01', 'kept')", 10)
+	_, _ = m.Query(ctx, tab, "tx", db, "INSERT INTO logbook VALUES ('09:01', 'kept')", 10)
 	if res, err := m.Commit(tab, "tx"); err != nil || res.TxStatus != "idle" {
 		t.Fatalf("commit %+v %v", res, err)
 	}
-	res, _ = m.Query(ctx, tab, "other", "shop", "SELECT COUNT(*) FROM logbook WHERE line = 'kept'", 10)
+	res, _ = m.Query(ctx, tab, "other", db, "SELECT COUNT(*) FROM logbook WHERE line = 'kept'", 10)
 	if cell(res.Sets[0].Rows[0][0]) != "1" {
 		t.Fatalf("committed row missing: %+v", res.Sets[0].Rows)
 	}
@@ -206,24 +206,24 @@ func TestTableData(t *testing.T) {
 }
 
 func TestApplyChanges(t *testing.T) {
-	m, tab := openTab(t)
+	m, tab, db := openFresh(t)
 	str := func(s string) interface{} { return s }
 	changes := []sqldb.RowChange{
 		{Kind: "insert", Values: map[string]interface{}{"name": str("Dan \\ O'Neil"), "city": nil}},
 		{Kind: "update", Key: map[string]interface{}{"id": str("2")}, Values: map[string]interface{}{"city": str("Nice")}},
 	}
-	preview, err := m.ApplyChanges(tab, "shop", "shop", "customers", changes, true)
+	preview, err := m.ApplyChanges(tab, db, db, "customers", changes, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(preview, "INSERT INTO `shop`.`customers` (`name`, `city`)") || !strings.Contains(preview, `'Dan \\ O''Neil'`) ||
+	if !strings.Contains(preview, "INSERT INTO `"+db+"`.`customers` (`name`, `city`)") || !strings.Contains(preview, `'Dan \\ O''Neil'`) ||
 		!strings.Contains(preview, "WHERE `id` = '2'") {
 		t.Fatalf("preview:\n%s", preview)
 	}
-	if _, err := m.ApplyChanges(tab, "shop", "shop", "customers", changes, false); err != nil {
+	if _, err := m.ApplyChanges(tab, db, db, "customers", changes, false); err != nil {
 		t.Fatal(err)
 	}
-	res, _ := m.Query(context.Background(), tab, "c", "shop", "SELECT name, city FROM customers WHERE name LIKE 'Dan%' OR id = 2 ORDER BY id", 10)
+	res, _ := m.Query(context.Background(), tab, "c", db, "SELECT name, city FROM customers WHERE name LIKE 'Dan%' OR id = 2 ORDER BY id", 10)
 	if len(res.Sets[0].Rows) != 2 || cell(res.Sets[0].Rows[0][1]) != "Nice" || cell(res.Sets[0].Rows[1][0]) != `Dan \ O'Neil` {
 		t.Fatalf("after changes %+v", res.Sets[0].Rows)
 	}
@@ -232,58 +232,58 @@ func TestApplyChanges(t *testing.T) {
 		{Kind: "update", Key: map[string]interface{}{"id": str("1")}, Values: map[string]interface{}{"city": str("Rome")}},
 		{Kind: "delete", Key: map[string]interface{}{"id": str("999")}},
 	}
-	if _, err := m.ApplyChanges(tab, "shop", "shop", "customers", bad, false); err == nil {
+	if _, err := m.ApplyChanges(tab, db, db, "customers", bad, false); err == nil {
 		t.Fatal("change of a missing row accepted")
 	}
-	res, _ = m.Query(context.Background(), tab, "c", "shop", "SELECT city FROM customers WHERE id = 1", 10)
+	res, _ = m.Query(context.Background(), tab, "c", db, "SELECT city FROM customers WHERE id = 1", 10)
 	if cell(res.Sets[0].Rows[0][0]) != "Lyon" {
 		t.Fatalf("not rolled back: %+v", res.Sets[0].Rows)
 	}
-	if _, err := m.ApplyChanges(tab, "shop", "shop", "logbook", bad, true); err == nil {
+	if _, err := m.ApplyChanges(tab, db, db, "logbook", bad, true); err == nil {
 		t.Fatal("changes on a table without key")
 	}
 }
 
 func TestDDLAndAdministration(t *testing.T) {
-	m, tab := openTab(t)
-	ddl, err := m.DDL(tab, "shop", "table", "shop", "customers")
+	m, tab, db := openFresh(t)
+	ddl, err := m.DDL(tab, db, "table", db, "customers")
 	if err != nil || !strings.HasPrefix(ddl, "CREATE TABLE `customers`") || !strings.HasSuffix(ddl, ";\n") {
 		t.Fatalf("table DDL %q %v", ddl, err)
 	}
-	if ddl, err := m.DDL(tab, "shop", "view", "shop", "big_orders"); err != nil || !strings.Contains(ddl, "VIEW") {
+	if ddl, err := m.DDL(tab, db, "view", db, "big_orders"); err != nil || !strings.Contains(ddl, "VIEW") {
 		t.Fatalf("view DDL %q %v", ddl, err)
 	}
-	if ddl, err := m.DDL(tab, "shop", "database", "", "shop"); err != nil || !strings.Contains(ddl, "CREATE DATABASE `shop`") {
+	if ddl, err := m.DDL(tab, db, "database", "", db); err != nil || !strings.Contains(ddl, "CREATE DATABASE `"+db+"`") {
 		t.Fatalf("database DDL %q %v", ddl, err)
 	}
-	if ddl, err := m.DDL(tab, "shop", "index", "shop", "orders.idx_customer"); err != nil || ddl != "CREATE INDEX `idx_customer` ON `shop`.`orders` (`customer_id`) USING BTREE;\n" {
+	if ddl, err := m.DDL(tab, db, "index", db, "orders.idx_customer"); err != nil || ddl != "CREATE INDEX `idx_customer` ON `"+db+"`.`orders` (`customer_id`) USING BTREE;\n" {
 		t.Fatalf("index DDL %q %v", ddl, err)
 	}
 
 	// Generated SQL, run on the server.
 	ops := []sqldb.Operation{
-		{Kind: "create_table", Schema: "shop", Name: "products", Comment: "catalog", Columns: []sqldb.ColumnDef{
+		{Kind: "create_table", Schema: db, Name: "products", Comment: "catalog", Columns: []sqldb.ColumnDef{
 			{Name: "sku", Type: "VARCHAR(16)", PrimaryKey: true},
 			{Name: "label", Type: "VARCHAR(80)", Nullable: true, Comment: "shown"},
 			{Name: "price", Type: "DECIMAL(8,2)", Default: "0"},
 		}},
-		{Kind: "add_column", Schema: "shop", Name: "products", Columns: []sqldb.ColumnDef{{Name: "stock", Type: "INT", Nullable: true}}},
-		{Kind: "alter_column", Schema: "shop", Name: "products", Column: "stock", Columns: []sqldb.ColumnDef{{Name: "stock", Type: "BIGINT", Default: "0"}}},
-		{Kind: "rename_column", Schema: "shop", Name: "products", Column: "label", NewName: "title"},
-		{Kind: "create_index", Schema: "shop", Name: "products", IndexColumns: []string{"title"}},
-		{Kind: "rename_table", Schema: "shop", Name: "products", NewName: "items"},
+		{Kind: "add_column", Schema: db, Name: "products", Columns: []sqldb.ColumnDef{{Name: "stock", Type: "INT", Nullable: true}}},
+		{Kind: "alter_column", Schema: db, Name: "products", Column: "stock", Columns: []sqldb.ColumnDef{{Name: "stock", Type: "BIGINT", Default: "0"}}},
+		{Kind: "rename_column", Schema: db, Name: "products", Column: "label", NewName: "title"},
+		{Kind: "create_index", Schema: db, Name: "products", IndexColumns: []string{"title"}},
+		{Kind: "rename_table", Schema: db, Name: "products", NewName: "items"},
 	}
 	for _, op := range ops {
 		q, err := m.BuildSQL(tab, op)
 		if err != nil {
 			t.Fatalf("%s: %v", op.Kind, err)
 		}
-		res, err := m.Exec(tab, "shop", q)
+		res, err := m.Exec(tab, db, q)
 		if err != nil || res.Error != nil {
 			t.Fatalf("%s: %s → %v %+v", op.Kind, q, err, res.Error)
 		}
 	}
-	d, err := m.TableDetails(tab, "shop", "shop", "items")
+	d, err := m.TableDetails(tab, db, db, "items")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,21 +295,21 @@ func TestDDLAndAdministration(t *testing.T) {
 		t.Fatalf("table after administration %+v", d)
 	}
 	// Table comment (not applied by the test server: the SQL is checked).
-	if q, err := m.BuildSQL(tab, sqldb.Operation{Kind: "comment", Target: "table", Schema: "shop", Name: "items", Comment: "the 'catalog'"}); err != nil ||
-		q != "ALTER TABLE `shop`.`items` COMMENT = 'the ''catalog''';\n" {
+	if q, err := m.BuildSQL(tab, sqldb.Operation{Kind: "comment", Target: "table", Schema: db, Name: "items", Comment: "the 'catalog'"}); err != nil ||
+		q != "ALTER TABLE `"+db+"`.`items` COMMENT = 'the ''catalog''';\n" {
 		t.Fatalf("table comment %q %v", q, err)
 	}
 	// Column comment: MODIFY with the current definition.
-	if q, err := m.BuildSQL(tab, sqldb.Operation{Kind: "comment", Target: "column", Schema: "shop", Name: "items", Column: "price", Comment: "net"}); err != nil ||
-		q != "ALTER TABLE `shop`.`items` MODIFY COLUMN `price` decimal(8,2) NOT NULL DEFAULT 0 COMMENT 'net';\n" {
+	if q, err := m.BuildSQL(tab, sqldb.Operation{Kind: "comment", Target: "column", Schema: db, Name: "items", Column: "price", Comment: "net"}); err != nil ||
+		q != "ALTER TABLE `"+db+"`.`items` MODIFY COLUMN `price` decimal(8,2) NOT NULL DEFAULT 0 COMMENT 'net';\n" {
 		t.Fatalf("column comment %q %v", q, err)
 	}
-	q, _ := m.BuildSQL(tab, sqldb.Operation{Kind: "drop_index", Schema: "shop", Table: "items", Name: "idx_products_title"})
-	if res, err := m.Exec(tab, "shop", q); err != nil || res.Error != nil {
+	q, _ := m.BuildSQL(tab, sqldb.Operation{Kind: "drop_index", Schema: db, Table: "items", Name: "idx_products_title"})
+	if res, err := m.Exec(tab, db, q); err != nil || res.Error != nil {
 		t.Fatalf("drop index %s %+v %v", q, res.Error, err)
 	}
-	q, _ = m.BuildSQL(tab, sqldb.Operation{Kind: "drop_table", Schema: "shop", Name: "items"})
-	if res, err := m.Exec(tab, "shop", q); err != nil || res.Error != nil {
+	q, _ = m.BuildSQL(tab, sqldb.Operation{Kind: "drop_table", Schema: db, Name: "items"})
+	if res, err := m.Exec(tab, db, q); err != nil || res.Error != nil {
 		t.Fatalf("drop table %+v %v", res.Error, err)
 	}
 	if _, err := m.BuildSQL(tab, sqldb.Operation{Kind: "create_schema", Name: "x"}); err == nil {

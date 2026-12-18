@@ -1,5 +1,6 @@
 import { scancodes } from './keymap';
 import { Layout, layoutFor } from './layouts';
+import { isMacPlatform } from '../shortcuts';
 
 /**
  * Keyboard modes of an RDP session:
@@ -21,7 +22,6 @@ const CTRL = [scancodes.ControlLeft, scancodes.ControlRight];
 const ALT = [scancodes.AltLeft, scancodes.AltRight];
 const META = [scancodes.MetaLeft, scancodes.MetaRight];
 const MODIFIERS = new Set([...SHIFT, ...CTRL, ...ALT, ...META]);
-const isMac = navigator.platform.toUpperCase().startsWith('MAC');
 
 /** Translates DOM keyboard events into RDP input messages. */
 export class KeyboardSender {
@@ -134,7 +134,7 @@ export class KeyboardSender {
     if (e.getModifierState('AltGraph')) return true; // AltGr on Windows / Linux: Ctrl+Alt
     if (e.ctrlKey || e.metaKey) return false;
     // macOS: Option composes characters (Option+Shift+L = |); elsewhere Alt is a shortcut.
-    return !e.altKey || isMac;
+    return !e.altKey || isMacPlatform();
   }
 
   /** Releases everything (focus lost, mode change): no key stays stuck on the server. */

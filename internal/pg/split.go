@@ -10,14 +10,16 @@ type statement struct {
 
 // splitStatements splits a script on the semicolons that end statements,
 // like psql: quotes ('…', E'…', "…"), dollar quotes ($$…$$, $tag$…$tag$),
-// comments (--, nested /* */) and the BEGIN ATOMIC … END bodies of SQL
-// functions are respected. Statements made only of comments are dropped.
+// comments (--, nested /* */), parentheses (the actions of CREATE RULE … DO
+// ALSO (…; …)) and the BEGIN ATOMIC … END bodies of SQL functions are
+// respected. Statements made only of comments are dropped.
 func splitStatements(s string) []statement {
 	var out []statement
 	start := 0
 	hasCode := false
 	var words []string // first words of the statement, upper case
 	depth := 0         // BEGIN/CASE … END nesting in CREATE FUNCTION/PROCEDURE
+	parens := 0
 	flush := func(end int) {
 		if hasCode {
 			text := s[start:end]
@@ -28,80 +30,29 @@ func splitStatements(s string) []statement {
 		hasCode = false
 		words = nil
 		depth = 0
+		parens = 0
 	}
 	i := 0
 	for i < len(s) {
 		c := s[i]
+		if end, kind := skipLiteral(s, i); kind != notLiteral {
+			hasCode = hasCode || kind != literalComment
+			i = end
+			continue
+		}
 		switch {
-		case c == '-' && i+1 < len(s) && s[i+1] == '-':
-			j := strings.IndexByte(s[i:], '\n')
-			if j < 0 {
-				i = len(s)
-			} else {
-				i += j + 1
-			}
-		case c == '/' && i+1 < len(s) && s[i+1] == '*':
-			nesting := 1
-			i += 2
-			for i < len(s) && nesting > 0 {
-				switch {
-				case s[i] == '/' && i+1 < len(s) && s[i+1] == '*':
-					nesting++
-					i += 2
-				case s[i] == '*' && i+1 < len(s) && s[i+1] == '/':
-					nesting--
-					i += 2
-				default:
-					i++
-				}
-			}
-		case c == '\'':
+		case c == '(':
 			hasCode = true
-			escape := i > 0 && (s[i-1] == 'E' || s[i-1] == 'e') && (i < 2 || !isIdentChar(s[i-2]))
+			parens++
 			i++
-			for i < len(s) {
-				if escape && s[i] == '\\' {
-					i += 2
-					continue
-				}
-				if s[i] == '\'' {
-					if i+1 < len(s) && s[i+1] == '\'' {
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-		case c == '"':
+		case c == ')':
 			hasCode = true
+			if parens > 0 {
+				parens--
+			}
 			i++
-			for i < len(s) {
-				if s[i] == '"' {
-					if i+1 < len(s) && s[i+1] == '"' {
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-		case c == '$':
-			hasCode = true
-			if tag := dollarTag(s[i:]); tag != "" {
-				end := strings.Index(s[i+len(tag):], tag)
-				if end < 0 {
-					i = len(s)
-				} else {
-					i += 2*len(tag) + end
-				}
-			} else {
-				i++
-			}
 		case c == ';':
-			if depth == 0 {
+			if depth == 0 && parens == 0 {
 				flush(i)
 			}
 			i++
@@ -139,6 +90,108 @@ func splitStatements(s string) []statement {
 	}
 	flush(len(s))
 	return out
+}
+
+// Kinds of skipLiteral.
+const (
+	notLiteral = iota
+	literalComment
+	literalString // '…', E'…', U&'…', $$…$$
+	literalIdent  // "…"
+)
+
+// skipLiteral skips the comment, string, dollar-quoted string or quoted
+// identifier starting at s[i]: the index after it and its kind (notLiteral,
+// i unchanged, for anything else). Unterminated ones run to the end.
+func skipLiteral(s string, i int) (int, int) {
+	c := s[i]
+	switch {
+	case c == '-' && i+1 < len(s) && s[i+1] == '-':
+		j := strings.IndexByte(s[i:], '\n')
+		if j < 0 {
+			return len(s), literalComment
+		}
+		return i + j + 1, literalComment
+	case c == '/' && i+1 < len(s) && s[i+1] == '*':
+		nesting := 1
+		i += 2
+		for i < len(s) && nesting > 0 {
+			switch {
+			case s[i] == '/' && i+1 < len(s) && s[i+1] == '*':
+				nesting++
+				i += 2
+			case s[i] == '*' && i+1 < len(s) && s[i+1] == '/':
+				nesting--
+				i += 2
+			default:
+				i++
+			}
+		}
+		return i, literalComment
+	case c == '\'':
+		escape := i > 0 && (s[i-1] == 'E' || s[i-1] == 'e') && (i < 2 || !isIdentChar(s[i-2]))
+		i++
+		for i < len(s) {
+			if escape && s[i] == '\\' {
+				i += 2
+				continue
+			}
+			if s[i] == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i += 2
+					continue
+				}
+				return i + 1, literalString
+			}
+			i++
+		}
+		return len(s), literalString
+	case c == '"':
+		i++
+		for i < len(s) {
+			if s[i] == '"' {
+				if i+1 < len(s) && s[i+1] == '"' {
+					i += 2
+					continue
+				}
+				return i + 1, literalIdent
+			}
+			i++
+		}
+		return len(s), literalIdent
+	case c == '$' && (i == 0 || !isIdentChar(s[i-1])):
+		if tag := dollarTag(s[i:]); tag != "" {
+			end := strings.Index(s[i+len(tag):], tag)
+			if end < 0 {
+				return len(s), literalString
+			}
+			return i + 2*len(tag) + end, literalString
+		}
+	}
+	return i, notLiteral
+}
+
+// codeOnly is s with its comments and strings blanked out (quoted
+// identifiers kept): keyword checks on it do not match a comment or a
+// string ("COMMENT ON DATABASE d IS 'drop database d'").
+func codeOnly(s string) string {
+	b := []byte(s)
+	for i := 0; i < len(s); {
+		end, kind := skipLiteral(s, i)
+		switch kind {
+		case notLiteral:
+			i++
+			continue
+		case literalComment, literalString:
+			for j := i; j < end; j++ {
+				if b[j] != '\n' {
+					b[j] = ' '
+				}
+			}
+		}
+		i = end
+	}
+	return string(b)
 }
 
 // dollarTag returns the opening dollar quote at the start of s ("$$",

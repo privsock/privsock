@@ -36,6 +36,8 @@ export function useViews(initialCurrent: string | undefined, onCurrent: (id: str
   const ask = useAsk();
   const [views, setViews] = useState<CustomView[]>([]);
   const [currentId, setCurrentId] = useState('');
+  const currentIdRef = useRef(currentId);
+  currentIdRef.current = currentId;
   const viewsRef = useRef(views);
   viewsRef.current = views;
   const onCurrentRef = useRef(onCurrent);
@@ -132,9 +134,12 @@ export function useViews(initialCurrent: string | undefined, onCurrent: (id: str
     const ok = await ask.confirm({ title: t('views.delete_view'), message: t('views.delete_view_message', { name: v.name }), confirmLabel: t('common.delete'), danger: true });
     if (!ok) return;
     try {
-      await api.deleteView(id);
+      // After the saves still queued (a save after the deletion would fail: view not found).
+      const deleted = queue.current.then(() => api.deleteView(id));
+      queue.current = deleted.catch(() => {});
+      await deleted;
       setViews((list) => list.filter((x) => x.id !== id));
-      if (currentId === id) {
+      if (currentIdRef.current === id) {
         // The backend went back to the tree by itself.
         setCurrentId('');
         onCurrentRef.current('');

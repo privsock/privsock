@@ -4,6 +4,7 @@ package launch
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,17 @@ func SplitArgs(s string) ([]string, error) {
 		args = append(args, cur.String())
 	}
 	return args, nil
+}
+
+// startDetached starts a program the application does not follow (a
+// terminal, a file opener) and reaps it when it exits, so that it does not
+// stay a zombie process.
+func startDetached(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // ShellQuote quotes s for a POSIX shell.

@@ -1,13 +1,17 @@
 package sshterm
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"privsock/internal/i18n"
 )
 
 // fakeGateway listens on 127.0.0.1 and greets each connection with banner
@@ -39,15 +43,47 @@ func fakeGateway(t *testing.T, banner string) (port int, conns *atomic.Int32) {
 	return ln.Addr().(*net.TCPAddr).Port, conns
 }
 
-// closedPort is a port nothing listens on.
+// closedPort is a port that refuses every connection: held by the test (a
+// port merely closed could be taken by another listener meanwhile), each
+// connection is reset at once.
 func closedPort(t *testing.T) int {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	return port
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.(*net.TCPConn).SetLinger(0) // RST, not FIN
+			c.Close()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// eofGateway accepts each connection and closes it before any banner.
+func eofGateway(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
 }
 
 func shortProbes(t *testing.T) {
@@ -115,5 +151,64 @@ func TestGatewayPortUnreachable(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}
+	}
+}
+
+// Edge cases of the banner: a connection closed before any banner, a line
+// longer than the probe's buffer before the banner (not SSH), a banner
+// longer than it (SSH).
+func TestGatewayPortBannerEdgeCases(t *testing.T) {
+	shortProbes(t)
+	fallback, _ := fakeGateway(t, "SSH-2.0-gateway\r\n")
+	eof := eofGateway(t)
+	longLine, _ := fakeGateway(t, strings.Repeat("x", 600)+"\r\nSSH-2.0-gateway\r\n")
+	longBanner, _ := fakeGateway(t, "SSH-2.0-"+strings.Repeat("g", 600)+"\r\n")
+
+	for name, main := range map[string]int{"eof": eof, "long line": longLine} {
+		ForgetGatewayPort("127.0.0.1", main, fallback)
+		if got, err := GatewayPort("127.0.0.1", main, fallback); err != nil || got != fallback {
+			t.Errorf("%s: port %d %v, want the fallback %d", name, got, err, fallback)
+		}
+	}
+	ForgetGatewayPort("127.0.0.1", longBanner, fallback)
+	if got, err := GatewayPort("127.0.0.1", longBanner, fallback); err != nil || got != longBanner {
+		t.Errorf("long banner: port %d %v", got, err)
+	}
+
+	// Closed before the banner: "no SSH answer", not a bare "EOF".
+	other := eofGateway(t)
+	_, err := GatewayPort("127.0.0.1", eof, other)
+	if err == nil || strings.Contains(err.Error(), "EOF") || !strings.Contains(err.Error(), i18n.T("ssh.gateway_no_banner")) {
+		t.Fatalf("error %v", err)
+	}
+}
+
+// Concurrent sessions to the same gateway all get the same port.
+func TestGatewayPortConcurrent(t *testing.T) {
+	shortProbes(t)
+	fallback, _ := fakeGateway(t, "SSH-2.0-gateway\r\n")
+	main := closedPort(t)
+	ForgetGatewayPort("127.0.0.1", main, fallback)
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for range 16 {
+		wg.Go(func() {
+			got, err := GatewayPort("127.0.0.1", main, fallback)
+			if err == nil && got != fallback {
+				err = fmt.Errorf("port %d", got)
+			}
+			if err != nil {
+				errs <- err
+			}
+			_ = KnownGatewayPort("127.0.0.1", main, fallback)
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if got := KnownGatewayPort("127.0.0.1", main, fallback); got != fallback {
+		t.Fatalf("known port %d", got)
 	}
 }

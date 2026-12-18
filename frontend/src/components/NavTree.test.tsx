@@ -185,4 +185,27 @@ describe('NavTree', () => {
       HTMLElement.prototype.getBoundingClientRect = rect;
     }
   });
+
+  it('opens the menu of the selected row with Shift+F10 when it is scrolled out of view', () => {
+    const many = Array.from({ length: 2000 }, (_, i) => leaf(conn(`m${i}`, `host${i}`)));
+    const big: FolderNode[] = [folder('pam', 'PAM', many)];
+    const onContextMenu = vi.fn();
+    render(
+      <NavTree
+        nodes={big}
+        expanded={new Set(['pam'])}
+        forceOpen={false}
+        selectedId="m1999"
+        activeSessions={new Set()}
+        onToggle={() => {}}
+        onSelect={() => {}}
+        onOpen={() => {}}
+        onContextMenu={onContextMenu}
+      />,
+    );
+    // jsdom has no layout: the selected row is not rendered.
+    expect(screen.queryByText('host1999')).toBeNull();
+    press('F10', { shiftKey: true });
+    expect(onContextMenu).toHaveBeenCalledWith(expect.objectContaining({ clientX: expect.any(Number) }), expect.objectContaining({ id: 'm1999' }));
+  });
 });

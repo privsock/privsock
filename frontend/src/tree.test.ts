@@ -263,3 +263,22 @@ describe('several tenants', () => {
     expect(tree[0].count).toBe(2);
   });
 });
+
+describe('translated tree', () => {
+  it('sorts the names with the collation of the interface language', () => {
+    const list = [conn({ name: 'ñandu' }), conn({ name: 'nzeta' })];
+    setLanguage('es');
+    expect(names(buildTree(list, 'none', 'all', '')[0].children)).toEqual(['nzeta', 'ñandu']);
+    setLanguage('fr');
+    expect(names(buildTree(list, 'none', 'all', '')[0].children)).toEqual(['ñandu', 'nzeta']);
+  });
+
+  it('names the roots and the default platform groups through the catalogs', () => {
+    setLanguage('en');
+    const single = buildTree([conn({ tenant: 'acme', protocol: 'rdp' }), conn({ tenant: 'acme', protocol: 'ssh' })], 'platform', 'all', '');
+    expect(single[0].name).toBe(t('tree.pam_root'));
+    expect(names(single[0].children)).toEqual([`[${t('tree.platform_linux_unix')}]`, `[${t('tree.platform_windows')}]`]);
+    const several = buildTree([conn({ tenant: 'acme' }), conn({ tenant: 'globex' })], 'none', 'all', '');
+    expect(several[0].name).toBe(t('tree.pam_root_tenant', { tenant: 'acme' }));
+  });
+});

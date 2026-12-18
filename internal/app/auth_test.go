@@ -13,7 +13,10 @@ import (
 // fakeIdentityServer accepts the password of a single password challenge;
 // with block, the answer waits for release (arrived tells it came).
 func fakeIdentityServer(t *testing.T, token string, block bool) (srv *httptest.Server, arrived, release chan struct{}) {
-	config.DisableCertificateVerification()
+	if config.IsVerifyingCertificates() {
+		config.DisableCertificateVerification()
+		t.Cleanup(config.EnableCertificateVerification)
+	}
 	arrived, release = make(chan struct{}, 4), make(chan struct{})
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")

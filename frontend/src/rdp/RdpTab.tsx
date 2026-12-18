@@ -11,6 +11,7 @@ import { useTabProgress } from '../components/connectStages';
 import type { KeyboardMode } from './keyboard';
 import { supportedLayouts } from './layouts';
 import type { ResolutionMode } from './resolution';
+import { EXCHANGE_SHARE } from './exchange';
 
 interface ToolbarProps {
   title: string;
@@ -33,7 +34,15 @@ let keyboardInfo: Promise<KeyboardInfo> | null = null;
 export function useKeyboardInfo(): KeyboardInfo | null {
   const [info, setInfo] = useState<KeyboardInfo | null>(null);
   useEffect(() => {
-    (keyboardInfo ??= api.keyboardInfo()).then(setInfo).catch(() => {});
+    let live = true;
+    const p = (keyboardInfo ??= api.keyboardInfo());
+    p.then((k) => live && setInfo(k)).catch(() => {
+      // Asked again by the next one (a failed answer is not kept).
+      if (keyboardInfo === p) keyboardInfo = null;
+    });
+    return () => {
+      live = false;
+    };
   }, []);
   return info;
 }
@@ -59,7 +68,7 @@ export function useServerLayout(setting: string | undefined) {
 
 /**
  * Copies files dropped on a session into the exchange folder, redirected in
- * the session as \\tsclient\Transferts.
+ * the session as EXCHANGE_SHARE.
  */
 export function useDropToSession() {
   const toast = useToast();
@@ -106,7 +115,7 @@ export function RdpToolbar({ title, status, view, keyboard, onKeyboard, serverLa
     view.current?.refreshSize();
     view.current?.focus();
   };
-  const exchangeTitle = t('rdp.open_exchange_folder_in', { share: '\\\\tsclient\\Transferts' });
+  const exchangeTitle = t('rdp.open_exchange_folder_in', { share: EXCHANGE_SHARE });
 
   // Keyboard mode: an explicit choice between the two modes, each with what
   // it means; the server layout next to them in characters mode.

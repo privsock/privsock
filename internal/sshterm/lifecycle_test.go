@@ -130,6 +130,26 @@ func TestSweepStaleKeys(t *testing.T) {
 	}
 }
 
+// NewManager sweeps keySweepDir (a private folder in the tests, see
+// TestMain), not the real temporary folder.
+func TestNewManagerSweepsKeySweepDir(t *testing.T) {
+	stale := filepath.Join(keySweepDir(), "pam_ssh_key_stale")
+	if filepath.Dir(stale) == filepath.Clean(os.TempDir()) {
+		t.Fatal("the tests sweep the real temporary folder")
+	}
+	if err := os.WriteFile(stale, []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, past, past); err != nil {
+		t.Fatal(err)
+	}
+	NewManager(t.TempDir(), &countingEvents{})
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale key kept: %v", err)
+	}
+}
+
 // The key file is created private.
 func TestWriteKeyMode(t *testing.T) {
 	t.Parallel()

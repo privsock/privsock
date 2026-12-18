@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { Connection } from '../../api';
 import { useAsk } from '../../components/Ask';
 import { promptAddSection } from './ViewList';
@@ -16,7 +16,10 @@ export function ViewsBar({ views, connections, unsure }: { views: ViewsState; co
   const known = useMemo(() => new Set(connections.map((c) => c.id)), [connections]);
   const cur = views.current;
   const missing = cur && !unsure ? missingItems(cur, known).length : 0;
-  const byId = (id: string) => views.views.find((v) => v.id === id);
+  // The views as they are now (after a question: a save may have answered meanwhile).
+  const latest = useRef(views.views);
+  latest.current = views.views;
+  const byId = (id: string) => latest.current.find((v) => v.id === id);
   return (
     <ViewSelector
       views={views.views}
@@ -27,10 +30,7 @@ export function ViewsBar({ views, connections, unsure }: { views: ViewsState; co
       onRename={(id) => void views.rename(id)}
       onDuplicate={(id) => void views.duplicate(id)}
       onDelete={(id) => void views.remove(id)}
-      onAddSection={(id) => {
-        const v = byId(id);
-        if (v) void promptAddSection(ask, v, views.update);
-      }}
+      onAddSection={(id) => void promptAddSection(ask, () => byId(id), views.update)}
       onRemoveMissing={(id) => {
         const v = byId(id);
         if (v) views.update(removeMissing(v, known));

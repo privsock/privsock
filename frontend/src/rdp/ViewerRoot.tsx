@@ -22,14 +22,21 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
   const dropFiles = useDropToSession();
   const [serverLayout, setServerLayout] = useServerLayout(settings ? settings.rdpKeyboardLayout || '' : undefined);
 
+  // The settings, then their changes (theme, resolution…: settings:changed);
+  // the keyboard mode is the session's own once chosen.
   useEffect(() => {
-    api
-      .settings()
-      .then((s) => {
-        setSettings(s);
-        setKeyboard(s.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode');
-      })
-      .catch(() => {});
+    let first = true;
+    const load = () =>
+      api
+        .settings()
+        .then((s) => {
+          setSettings(s);
+          if (first) setKeyboard(s.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode');
+          first = false;
+        })
+        .catch(() => {});
+    load();
+    return api.on('settings:changed', load);
   }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = settings?.theme || 'dark';
@@ -50,7 +57,7 @@ export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: 
     return () => window.removeEventListener('resize', sync);
   }, []);
 
-  // Ctrl+Alt+Entrée toggles full screen (caught before the session sees it).
+  // Ctrl+Alt+Enter toggles full screen (caught before the session sees it).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && e.ctrlKey && e.altKey) {

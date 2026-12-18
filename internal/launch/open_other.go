@@ -11,7 +11,7 @@ import (
 // (e.g. a folder in the file manager, a .rdp file in the RDP client).
 func OpenWithSystem(path string) error {
 	if runtime.GOOS == "darwin" {
-		return exec.Command("open", path).Start()
+		return startDetached(exec.Command("open", path))
 	}
-	return exec.Command("xdg-open", path).Start()
+	return startDetached(exec.Command("xdg-open", path))
 }

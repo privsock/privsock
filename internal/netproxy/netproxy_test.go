@@ -69,6 +69,44 @@ func TestBypassed(t *testing.T) {
 	if !bypassed("*", "anything.example") || bypassed("", "a.example") {
 		t.Fatal("star / empty list")
 	}
+
+	// Wildcard patterns keep their leading "*" / "." (the systems' lists);
+	// plain ".domain" / "*.domain" stay curl's (the domain and its subdomains).
+	for _, c := range []struct {
+		list, host string
+		want       bool
+	}{
+		{"*.corp.*", "srv.corp.local", true},
+		{"*.corp.*", "srv.corp.example.org", true},
+		{"*.corp.*", "srv.notcorp.local", false},
+		{"*corp*", "mycorpserver", true},
+		{"*corp*", "a.corp.b", true},
+		{"*corp*", "intranet.example", false},
+		{"a*b*", "axxbyy", true},
+		{"a*b*", "ab", true},
+		{"a*b*", "xab", false},
+		{"a*b*", "axx", false},
+		{".corp.local", "corp.local", true},
+		{"*.corp.local", "corp.local", true},
+		{"*.corp.local", "a.b.corp.local", true},
+		{"*.corp.local", "xcorp.local", false},
+		{"[::1]:443", "::1", true},
+		{"[::1]:443", "[::1]", true},
+		{"[::1]:443", "::2", false},
+		{"fe80::/10", "fe80::1", true},
+		{"fe80::/10", "[fe80::abcd]", true},
+		{"fe80::/10", "fd00::1", false},
+		{"corp.local", "srv.corp.local.", true},
+		{"corp.local.", "srv.corp.local", true},
+		{"<local>", "10.0.0.1", false},
+		{"<local>", "::1", false},
+		{"<local>", "fe80::1", false},
+		{"<local>", "intranet.", true},
+	} {
+		if got := bypassed(c.list, c.host); got != c.want {
+			t.Errorf("bypassed(%q, %q) = %v, want %v", c.list, c.host, got, c.want)
+		}
+	}
 }
 
 func TestProxyLists(t *testing.T) {
@@ -364,6 +402,27 @@ func TestDialKeepsBytesAfterTheAnswer(t *testing.T) {
 	}
 }
 
+// An https:// proxy whose certificate is not trusted (or that speaks plain
+// HTTP): a TLS failure that says why, not "<nil>".
+func TestDialHTTPSProxyTLSFailure(t *testing.T) {
+	p := startFakeProxy(t, echoServer(t), true)
+	proxyRoots = x509.NewCertPool() // trusts nothing; restored by startFakeProxy
+	_, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.url()}, "tcp", "db.acme.example:5432")
+	var pe *Error
+	if !errors.As(err, &pe) || !errors.Is(err, errTLS) {
+		t.Fatalf("err = %v", err)
+	}
+	if msg := err.Error(); strings.Contains(msg, "<nil>") || !strings.Contains(msg, "x509") {
+		t.Fatalf("message %q lacks the cause", msg)
+	}
+
+	plain := startFakeProxy(t, echoServer(t), false)
+	_, err = DialWith(context.Background(), Config{Mode: ModeManual, URL: strings.Replace(plain.url(), "http://", "https://", 1)}, "tcp", "db.acme.example:5432")
+	if !errors.Is(err, errTLS) || strings.Contains(err.Error(), "<nil>") {
+		t.Fatalf("plain HTTP proxy: %v", err)
+	}
+}
+
 func TestDialRefusedAndUnreachable(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
 	p.status = http.StatusForbidden
@@ -440,6 +499,14 @@ func TestRelayConnect(t *testing.T) {
 	}
 	if f := r.RecentFailure("SSH.acme.example", start); f == nil || !strings.Contains(f.Error(), "403") {
 		t.Fatalf("recent failure: %v", f)
+	}
+	// The host as routed: case, a trailing dot and brackets do not matter.
+	if f := r.RecentFailure("ssh.acme.example.", start); f == nil {
+		t.Fatal("recent failure not found with a trailing dot")
+	}
+	_, _ = Through(context.Background(), relayURL, "[fd00::7]:22")
+	if f := r.RecentFailure("[FD00::7]", start); f == nil {
+		t.Fatal("recent failure of an IPv6 target not found")
 	}
 	if f := r.RecentFailure("ssh.acme.example", time.Now().Add(time.Second)); f != nil {
 		t.Fatalf("old failure returned: %v", f)

@@ -33,10 +33,14 @@ func (a *App) detach(info ViewerInfo, attachedEvent string) error {
 		return errNoUI
 	}
 	id := info.SessionID
+	// Each window has its own entry: the closing of a window (reported
+	// once, or late) only ever removes its own, never the one of a window
+	// opened since for the same session.
+	entry := &viewer{info: info}
 	a.viewersMu.Lock()
 	_, open := a.viewers[id]
 	if !open {
-		a.viewers[id] = info
+		a.viewers[id] = entry
 	}
 	a.viewersMu.Unlock()
 	if open {
@@ -44,20 +48,29 @@ func (a *App) detach(info ViewerInfo, attachedEvent string) error {
 		a.ui.FocusViewer(id)
 		return nil
 	}
-	err := a.ui.OpenViewer(info, func() {
+	forget := func() bool {
 		a.viewersMu.Lock()
+		defer a.viewersMu.Unlock()
+		if a.viewers[id] != entry {
+			return false
+		}
 		delete(a.viewers, id)
-		a.viewersMu.Unlock()
-		a.emit(attachedEvent, id)
+		return true
+	}
+	err := a.ui.OpenViewer(info, func() {
+		if forget() {
+			a.emit(attachedEvent, id)
+		}
 	})
 	if err != nil {
-		a.viewersMu.Lock()
-		delete(a.viewers, id)
-		a.viewersMu.Unlock()
+		forget()
 		return i18n.Errorf("app.unable_to_open_detached", err)
 	}
 	return nil
 }
+
+// viewer is the detached window of a session (App.viewers).
+type viewer struct{ info ViewerInfo }
 
 // attach closes the detached window of a session, if any.
 func (a *App) attach(id string) {

@@ -79,9 +79,11 @@ export default function Header(p: HeaderProps) {
     </div>
   );
 
-  // Double-click on the empty part of the bar maximises the window, as a native title bar.
+  // macOS: the header is the title bar (hidden-inset): a double-click on its
+  // empty part maximises the window, as a native one. Elsewhere the system
+  // draws its own title bar.
   const onDoubleClick = (e: ReactMouseEvent) => {
-    if (!(e.target as HTMLElement).closest('button')) Window.ToggleMaximise();
+    if (p.isMac && !(e.target as HTMLElement).closest('button')) Window.ToggleMaximise();
   };
 
   return (

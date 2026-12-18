@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -227,5 +228,64 @@ func TestRDPProxyFailure(t *testing.T) {
 	a.withProxyFailure(rdpembed.StateEvent{ID: "rdp-2", State: rdpembed.StateConnected})
 	if e := a.withProxyFailure(rdpembed.StateEvent{ID: "rdp-2", State: rdpembed.StateClosed, Message: "bye"}); e.Message != "bye" {
 		t.Fatalf("connected session: %q", e.Message)
+	}
+}
+
+// The test target: a host, a host and port, an IPv6 address with or without
+// brackets and port; a port that is not one is refused (not dialled).
+func TestSplitProxyTarget(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		host string
+		port int
+	}{
+		{"gw.acme.example", "gw.acme.example", 443},
+		{"gw.acme.example:8443", "gw.acme.example", 8443},
+		{"[::1]", "::1", 443},
+		{"[::1]:8443", "::1", 8443},
+		{"::1", "::1", 443},
+		{"10.0.0.1:22", "10.0.0.1", 22},
+	} {
+		host, port, err := splitProxyTarget(c.in)
+		if err != nil || host != c.host || port != c.port {
+			t.Errorf("%q: %q %d %v, want %q %d", c.in, host, port, err, c.host, c.port)
+		}
+	}
+	for _, bad := range []string{"gw.acme.example:abc", "gw.acme.example:0", "gw.acme.example:70000", "gw.acme.example:", ":443"} {
+		if host, port, err := splitProxyTarget(bad); err == nil {
+			t.Errorf("%q accepted: %q %d", bad, host, port)
+		}
+	}
+
+	a := newTestApp(t)
+	res, err := a.CheckProxy("none", "", "", "[::1]")
+	if err != nil || res.Target != "[::1]:443" {
+		t.Fatalf("IPv6 target %+v %v", res, err)
+	}
+	_, err = a.CheckProxy("none", "", "", "gw.acme.example:abc")
+	wantErr(t, err, "gw.acme.example:abc")
+}
+
+// An embedded RDP session through the relay that cannot start (no MFA
+// caching password) leaves nothing behind for its state events.
+func TestRDPViaForgottenWhenNotStarted(t *testing.T) {
+	a := newTestApp(t)
+	fakeLogin(t, a)
+	withProxy(t, netproxy.Config{Mode: netproxy.ModeManual, URL: refusingProxy(t)})
+	e, err := a.SaveEntry(store.Entry{Protocol: "rdp", Name: "Win", Address: "win1.corp.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, client, claims, err := a.resolveTarget(e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useSecrets(t, fakeSecrets{err: errors.New("platform down")})
+	_, err = a.connectRDP(client, claims, a.GetSettings(), c, 1280, 800, 100, a.stages("", c.ID))
+	wantErr(t, err, "platform down")
+	n := 0
+	a.rdpVia.Range(func(any, any) bool { n++; return true })
+	if n != 0 {
+		t.Fatalf("%d sessions through the relay kept", n)
 	}
 }

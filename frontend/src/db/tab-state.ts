@@ -5,6 +5,7 @@
 // backend (DBTabStateSet / DBTabStateGet) while it moves.
 import type { DdlTarget, ExplorerState } from './Explorer';
 import type { QueryResult, RelationKind } from './dbapi';
+import type { Dialect } from './dialect';
 
 export type TxStatus = QueryResult['txStatus'];
 
@@ -25,6 +26,9 @@ export type InnerTab =
   | { id: string; kind: 'ddl'; target: DdlTarget }
   | { id: string; kind: 'props'; db: string; schema: string; table: string }
   | { id: string; kind: 'role'; role: string | null };
+
+/** Hint of a data tab: its database, and its schema unless the default one (MySQL has no schema level). */
+export const dataTabHint = (d: Dialect, db: string, schema: string) => (d === 'mysql' || schema === 'public' ? db : `${db}.${schema}`);
 
 /** What a console reports for a snapshot. */
 export interface ConsoleState {
