@@ -128,15 +128,3 @@ end tell`, strings.ReplaceAll(strings.ReplaceAll(line, `\`, `\\`), `"`, `\"`))
 		return i18n.Error("launch.no_terminal_emulator_found")
 	}
 }
-
-// OpenWithSystem opens a file with its default application (e.g. a .rdp file).
-func OpenWithSystem(path string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", path).Start()
-	case "windows":
-		return exec.Command("mstsc.exe", path).Start()
-	default:
-		return exec.Command("xdg-open", path).Start()
-	}
-}
