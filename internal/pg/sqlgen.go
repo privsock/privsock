@@ -51,6 +51,17 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 			return alterColumnSQL(ctx, pool, op)
 		}
 		return alterRoleSQL(ctx, pool, op)
+	case "create_index":
+		// The interface sends the names of the chosen columns: a column of
+		// the table is quoted as a name whatever its characters (spaces,
+		// quotes); anything else stays an expression (indexColumn).
+		if pool, err := m.poolOf(tabID, op.Database); err == nil {
+			ctx, cancel := metaCtx()
+			defer cancel()
+			if info, err := relationInfo(ctx, pool, op.Schema, op.Name); err == nil {
+				op.IndexColumns = sqldb.QuoteColumns(op.IndexColumns, info.Columns, quoteIdent)
+			}
+		}
 	case "drop_table", "drop_function":
 		// The kind of object decides the statement (DROP FOREIGN TABLE,
 		// DROP PROCEDURE…): looked up when possible.

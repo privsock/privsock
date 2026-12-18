@@ -7,6 +7,7 @@ import type { DbApi, Fake } from '../test/fakeDbApi';
 import { plain } from '../testText';
 import DataEditor from './DataEditor';
 import type { TableData } from './dbapi';
+import { tr } from '../test/render';
 
 const fake = vi.hoisted(() => ({ db: undefined as unknown as Fake<DbApi> }));
 vi.mock('./dbapi', async (orig) => {
@@ -116,7 +117,7 @@ describe('DataEditor', () => {
       { kind: 'delete', key: { id: '2' }, values: {} },
       { kind: 'insert', key: {}, values: { name: 'c' } },
     ];
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(t('common.submit')) }));
+    fireEvent.click(screen.getByRole('button', { name: tr('common.submit') }));
     expect(await screen.findByText('-- the SQL')).toBeTruthy();
     expect(applyChanges).toHaveBeenLastCalledWith('tab', 'shop', 'public', 'orders', changes, true);
     const modal = document.querySelector<HTMLElement>('.modal')!;

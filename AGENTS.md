@@ -277,6 +277,9 @@ internal/oracle             Oracle engine (go-ora, pure Go), same API as interna
 frontend/src/db             Database tab: explorer, SQL consoles, data editor, administration
 internal/netproxy           Network proxy: routing, CONNECT tunnels, system settings, local relay
 internal/i18n               Go translations and system language detection
+internal/testutil           Test helpers: in-process SSH / SFTP server (sshtest), fake HTTP CONNECT proxy (proxytest)
+internal/pam/pamtest        Fake PAM platform for tests (identity, portal, SSO, vault, access requests, networks)
+internal/rdpembed/rdptest   Fake embedded RDP engine for tests (rdpembed.SetEngine)
 internal/store              Settings and local entries (JSON in the config folder)
 frontend/                   React + TypeScript + xterm.js + CodeMirror
 ```
@@ -307,8 +310,12 @@ with the count, bottom right). A **first** fetch of a tenant publishes the asset
 far (the first page at once, then every 3 s: `t.assets` partial, event
 `connections:updated`, the interface asks `ListConnections(false)` again) and ends with a
 last `connections:updated`; a refresh keeps the previous list until it is done. A tenant
-being fetched is not fetched twice (`tenant.loading`). The interface applies only the
-answer of its latest request (`listSeq`), so a partial list never replaces the final one.
+being fetched is not fetched twice (`tenant.loading`); a tenant signed out during its fetch
+is dropped from the answer. The interface applies only the answer of its latest request
+(`listSeq`), so a partial list never replaces the final one. Asset → connection: a platform
+name means RDP when one of its words starts with "win" (not "Darwin"); the same target
+listed twice is kept once. A blank MFA caching secret (password, token, key, `.rdp` file) is
+refused (`pam.mfa_caching_secret_empty`).
 
 The platform token lives about 15 minutes. The SDK refreshes it (refresh token) during calls
 in its last minute; `App.watchToken` (every 15 s, `checkToken`) also renews it proactively
@@ -392,7 +399,8 @@ Network proxy, `ProxyDialog`: signing in already goes through it). `Settings.Pro
   database clients and the webviews would otherwise apply them on their own; they follow
   the routing of netproxy only.
 - **Local relay** (`relay.go`, `127.0.0.1:<random>`, started once by `startNetwork`): an
-  HTTP proxy answering `CONNECT` and absolute `http://` requests, each connection routed
+  HTTP proxy answering `CONNECT` and absolute `http://` requests (a malformed request gets
+  400), each connection routed
   with `RouteFor` (direct or through the proxy). A failure answers 502 with its reason and is
   remembered per host (`RecentFailure`, ignoring case, brackets and a trailing dot). The relay never passes a client's half-close on
   (the proxy of a test machine dropped half-closed tunnels and the answer with them): the
@@ -478,7 +486,9 @@ PostgreSQL.
   delimiter (`withDelimiter`).
 - **Data editor**: rows identified by the primary key (read-only without one); changes sent
   as parameters in one transaction, each UPDATE / DELETE must match exactly one row
-  (`ClientFoundRows`).
+  (`ClientFoundRows`). Binary columns (BINARY, VARBINARY, BLOB…) are shown as hex literals
+  (`0x48690A`, in consoles too) and a hex literal written into one is stored as bytes
+  (`internal/mysql/binary.go`): bytes that are not UTF-8 survive an edit.
 - **Administration** (`sqlgen.go`): databases (character set, collation), tables, columns
   (`MODIFY` / `CHANGE` with the full definition, `AUTO_INCREMENT` kept), indexes (`DROP
   INDEX … ON table`), comments (tables, columns, routines), accounts (`CREATE USER`, `ALTER
@@ -579,8 +589,8 @@ Client needed for the tab).
 - **CLI**: `sqlplus -L /@PRIVSOCK` (or SQLcl, `sql`; setting `OraclePath`): the
   auto-login form of the wallet (`SSO`, cwallet.sso) is written with a `sqlnet.ora` and a
   `tnsnames.ora` (alias `PRIVSOCK` = descriptor of the proxy, `launch.OracleDescriptor`) to a
-  private temporary folder (`TNS_ADMIN`, 0700 / 0600), removed when the session ends
-  (`Command.Cleanup`). On a development server: user and password, the password typed at
+  private temporary folder (`TNS_ADMIN`, 0700 / 0600; wallet entries that are not plain file
+  names are skipped), removed when the session ends (`Command.Cleanup`). On a development server: user and password, the password typed at
   the prompt (`sshterm.Command.Prompt` / `Answer`).
 - **Development without the PAM proxy**: a local Oracle Free container, e.g.
   `docker run -d -p 1521:1521 -e ORACLE_PASSWORD=x -e APP_USER=shop -e APP_USER_PASSWORD=shop gvenzl/oracle-free:23-slim-faststart`
@@ -677,7 +687,8 @@ server).
 - **Gateway URL check** (`pam.CheckGatewayURL`, in `ConnectPSMTicket`): https, no
   credentials, no IP address, host equal to or under the tenant's platform domain
   (`claims.PlatformDomain`) or under the vault host's parent domain (`PSMConnection.VaultHost`,
-  from the vault client's base URL; never a bare top-level domain); otherwise
+  from the vault client's base URL; never a bare top-level domain nor a public suffix such as
+  `co.uk`); otherwise
   `pam.psm_gateway_not_allowed`. A gateway hosted on another domain (self-hosted on a
   customer domain) is therefore refused.
 - **The gateway needs the user's platform token** (checked on the demo tenant, gateway
@@ -1061,7 +1072,8 @@ would prefer ECDSA: switching engines must not look like a changed key).
   a failed or canceled overwrite keeps the original (without posix-rename on the server,
   the original is moved to `.name.old`, removed once the copy is in place, put back on
   failure, otherwise kept and named in the error); closing the tab ends its queued transfers
-  as canceled; closing an OpenSSH session waits at most 2 s for ssh's output; symbolic links inside copied folders
+  as canceled, after up to 2 s for the running one to delete its partial file; closing an
+  OpenSSH session waits at most 2 s for ssh's output; symbolic links inside copied folders
   are skipped (a chosen link is followed); entry names that are not a single path element
   (`..`, `/`, `\`, NUL) are rejected (`childPath`). A stalled SFTP request cannot be
   interrupted without closing the session (pkg/sftp waits in `File.Close`).
@@ -1304,20 +1316,20 @@ Functional tests, run by the CI `test` job on every push:
 
 | Area | Where | What |
 |---|---|---|
-| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts), App inventory loading (latest answer wins, failed refresh keeps the list, banner and Retry, tray events) and tabs closed while connecting, RDP view (buttons released outside the view, wheel accumulation) and detached viewer settings, SFTP tab (late open after close, selection anchor), terminal lifecycle (ended before start resolves), Login (stale answers after Back, fields prefilled once), custom views saves, failing actions shown (`runAction`), source guard against key symbols (`shortcutLiterals.test.ts`); database UI: data editor (edit back to the original, delete / insert, exact changes, page change while dirty, selection), explorer (dialect labels, stale answers after reconnecting) and its menus per dialect with shortcuts doing what their menu item does, result grid keyboard (Tab leaves it), console durations and output scroll, settings dialog (merged save, Defaults, errors), proxy test (stale result dropped), RDP settings |
-| Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), tabs closed while connecting (database, SSH, CLI, SFTP, PSM), sign-out closing every session, `settings:changed` on save, recents only after a successful connection, SFTP queued transfers canceled with their tab, case-only rename, RDP values refused, detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`) |
-| Settings | `internal/store` | defaults, persistence, old configs, corrupted files, entries, favorites, recents (the 100 latest kept), concurrency |
-| Launch | `internal/launch` | FreeRDP arguments for every option (exact argv, hermetic settings), RDP connection string values refused (blanks, leading `/`), external terminal command per OS (`terminalCommand`: Windows Terminal escaping, Linux preference order, osascript, `{ssh}` required), hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
-| PAM | `internal/pam` | authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service (10 ms polls set by `TestMain`; `insecureTLS` restores certificate checks), transient poll failures, an answer during a push stopping its poll, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination (token cycle, page guard, later page failing), status normalisation (negated words), time zones, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
-| Embedded RDP | `internal/rdpembed` | the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages, Stop during Start, Start replacing a session, viewers closed by Stop, write timeout, bounded control queue; shared clipboard (announcements, change counter, own writes) |
+| Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts), App inventory loading (latest answer wins, failed refresh keeps the list, banner and Retry, tray events) and tabs closed while connecting, RDP view (buttons released outside the view, wheel accumulation) and detached viewer settings, SFTP tab (late open after close, selection anchor), terminal lifecycle (ended before start resolves), Login (stale answers after Back, fields prefilled once), custom views saves, failing actions shown (`runAction`), source guard against key symbols (`shortcutLiterals.test.ts`); database UI: data editor (edit back to the original, delete / insert, exact changes, page change while dirty, selection), explorer (dialect labels, stale answers after reconnecting) and its menus per dialect with shortcuts doing what their menu item does, result grid keyboard (Tab leaves it), console durations and output scroll, settings dialog (merged save, Defaults, errors), proxy test (stale result dropped), RDP settings; use-case flows (`*.flows.test.tsx`, `App.shell.test.tsx`): sign-in by every step, opening each protocol from the tree (RDP, SSH, SFTP, database, PSM with component / machine / justification), close confirmations, sign-out and per-tenant sign-out, tray, SFTP (out-of-order listings, drops, overwrite confirmation, rename, delete, keyboard), SQL console with a real CodeMirror (one file per platform: CodeMirror reads it when it loads), database tab (stepper, Oracle service name, data editor), file drops, access requests, notifications |
+| Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), tabs closed while connecting (database, SSH, CLI, SFTP, PSM), sign-out closing every session, `settings:changed` on save, recents only after a successful connection, SFTP queued transfers canceled with their tab, case-only rename, RDP values refused, detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`); use cases end to end (`*_scenarios_test.go`, `platform_*_test.go`): SSH with both engines against `sshtest` (stages, output offsets, input, resize, scrollback, close, port 443 fallback, host key pinning, external terminal), SFTP (homes, tree transfers with times, close during a transfer), SSH / SFTP / OpenSSH ProxyCommand through a fake proxy, embedded RDP with the `rdptest` engine (stages, viewer protocol, detach, failures, proxy reason, no secret in events or logs), the `.rdp` file mode, domain machines, external FreeRDP, databases across engines (`db_scenarios_test.go`: data editor with composite keys, binary, time zones, hostile values; consoles; administration with hostile names) and their CLIs (wallet folder, missing client, service name), sign-in, inventory, renewal, PSM and access requests against the `pamtest` platform |
+| Settings | `internal/store` | defaults, persistence, old configs (`testdata/configs/`: what each past version wrote), corrupted files, a leftover `config.json.tmp`, entries, favorites, recents (the 100 latest kept), concurrency |
+| Launch | `internal/launch` | `FindFreeRDP` order (configured, next to the executable, standard locations, PATH; isolated folders), `KillAll`, `CleanupTempFiles`, FreeRDP arguments for every option (exact argv, hermetic settings), RDP connection string values refused (blanks, leading `/`), external terminal command per OS (`terminalCommand`: Windows Terminal escaping, Linux preference order, osascript, `{ssh}` required), hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
+| PAM | `internal/pam` | every SDK-wired client method against the fake platform (`pamtest`: success, 401 refresh, 403 / 500 / malformed / empty answers, pagination, renewal), the identity error table, authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service (10 ms polls set by `TestMain`; `insecureTLS` restores certificate checks), transient poll failures, an answer during a push stopping its poll, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination (token cycle, page guard, later page failing), status normalisation (negated words), time zones, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
+| Embedded RDP | `internal/rdpembed`, `rdpembed/rdptest` | manager start / stop (unique tokens, nothing left after a failed start, 403 after Stop), messages of 4 MB and one byte more, malformed messages, ack timeout; the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages, Stop during Start, Start replacing a session, viewers closed by Stop, write timeout, bounded control queue; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |
 | Detached windows | `internal/sshterm/scrollback_test.go`, `internal/app/detach_test.go`, `frontend/src/terminal/*.test.*`, `frontend/src/db/DbTabDetach.test.tsx` | output ring buffer (bounded, concurrent writes, offsets), terminal / database detach and re-attach through the fake `shell`, database tab snapshot set / get / dropped on close, `DBInfo`, joining a terminal stream without gap nor duplicate, the detached routes with a mocked API (no reconnection, snapshot restored, Disconnect / Reattach, closed banner), connection MFA secrets per protocol, "Don't ask again" |
 | SSH gateway port | `internal/sshterm/gateway_test.go`, `internal/app/stages_test.go` | port 22 closed, silent or not SSH → 443; banner after other lines; connection closed before a banner, lines and banners over 512 bytes, concurrent probes; port forgotten after an OpenSSH exit 255; main port answering → fallback never probed; choice remembered, shown, forgotten; neither answering → one error naming each port |
 | Files | `internal/files`, `internal/sshterm` | transfers through a real SFTP server (in-process and OpenSSH): trees, times, unicode, large files, cancellation without partial file, conflicts, permissions, symlink loops, a failing final rename never losing the original; connection stages of both engines; native engine: refused key message, host key types following the pinned key; OpenSSH SFTP close with a lingering child |
-| PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals, connection lost (terminated backend), session reset after administration SQL, database DDL detection ignoring comments and strings, stage tracker detached |
-| Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | statement splitting (Go and TypeScript), quoting, value formatting (time zone offsets), proxy refusal text per attempt, privilege names, introspection errors reported, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
-| MySQL | `internal/mysql`, `internal/app/mysql_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker; `openFresh` gives a mutating test its own database): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server, cancel (KILL only for the running statement), connection lost, `sql_mode` quoting, privilege names, introspection errors reported; statement splitting, quoting, error positions; the whole chain through the bindings |
-| Network proxy | `internal/netproxy`, `internal/app/proxy_test.go`, `internal/sshterm/proxy_test.go`, `internal/launch` (`/proxy`, `VERIFY_CA`, `HTTPS_PROXY`), `ProxySettings.test.tsx` | proxy URLs and settings, exception lists (curl-like, Windows, short CIDR), proxy lists of the systems and scripts, routing per mode (system answer honoured, environment only without system setting), CONNECT through HTTP and HTTPS proxies (refused, unreachable, no answer, bytes after the answer), the relay (CONNECT, plain HTTP, failures remembered, half-close not passed on), the forwarder, OpenSSH ProxyCommand, `CheckProxy`, CLI clients through a proxy, RDP failure reason, the settings tab |
+| PostgreSQL | `internal/pg` | the engine against an embedded server: explorer, queries, cancel, transactions, data editing, DDL, non-UTF-8 databases, proxy refusals, connection lost (terminated backend), session reset after administration SQL, database DDL detection ignoring comments and strings, stage tracker detached, a late proxy refusal on a host with two addresses (one attempt) |
+| Oracle | `internal/oracle`, `internal/app/oracle_test.go`, `frontend/src/db/oracle.test.ts` | without a server (fake driver): data editor SQL and binds by ROWID and primary key, paging, `DBMS_OUTPUT`, compile errors, transactions; statement splitting (Go and TypeScript), quoting, value formatting (time zone offsets), proxy refusal text per attempt, privilege names, introspection errors reported, generated SQL, ROWID conditions, connection URL; service name flow through the bindings; against a real server when `PRIVSOCK_ORACLE_TEST` is set: explorer, queries, `DBMS_OUTPUT`, compile errors, cancel, transactions, ROWID editing, administration |
+| MySQL | `internal/mysql`, `internal/app/mysql_test.go` | the engine against go-mysql-server (in the test process: nothing to download, no Docker; `openFresh` gives a mutating test its own database): explorer, queries, warnings, transactions, data editing, DDL, administration SQL run on the server, cancel (KILL only for the running statement), connection lost, `sql_mode` quoting, privilege names, introspection errors reported, binary columns as hex, every call through a relay refusing server-side prepared statements (`mysqltest.StartNoPrepare`, as the PAM proxy), the clear-text password only over TLS, accounts (`mysqltest.StartWithAccounts`); statement splitting, quoting, error positions; the whole chain through the bindings |
+| Network proxy | `internal/netproxy` (with `internal/testutil/proxytest`; `RunConnect` as a subprocess, `ClearEnvironment`, system cache reset, 400 on a malformed request), `internal/app/proxy_test.go`, `internal/sshterm/proxy_test.go`, `internal/launch` (`/proxy`, `VERIFY_CA`, `HTTPS_PROXY`), `ProxySettings.test.tsx` | proxy URLs and settings, exception lists (curl-like, Windows, short CIDR), proxy lists of the systems and scripts, routing per mode (system answer honoured, environment only without system setting), CONNECT through HTTP and HTTPS proxies (refused, unreachable, no answer, bytes after the answer), the relay (CONNECT, plain HTTP, failures remembered, half-close not passed on), the forwarder, OpenSSH ProxyCommand, `CheckProxy`, CLI clients through a proxy, RDP failure reason, the settings tab |
 | Features | `internal/app/{views,network,access}_test.go`, `internal/store/{views,networks}_test.go`, `internal/pam/{networks,access}_test.go`, `frontend/src/app/views/*.test.*`, `frontend/src/access/*.test.tsx`, `NetworkDialog.test.tsx` | custom views (validation, IDs, persistence, entry deletion, reorder model, drag and drop, submenus), networks (precedence portal / override / default in the SSH, DB and RDP strings, pagination of the list, free text when refused), access requests (vault and ZSP parsing, statuses, dates, errors, merge across tenants, matching, dialog defaults, polling) |
 | SQL splitting | `internal/{pg,mysql,oracle}/testdata/split.json` | shared fixtures read by the Go splitters and `console-split.test.ts` (parity; an optional `"go"` field records where the Go output keeps surrounding comments) |
 | i18n | `internal/i18n` | language resolution, catalog consistency (same keys, placeholders preserved) |
@@ -1332,6 +1344,10 @@ Functional tests, run by the CI `test` job on every push:
   (`opensshConfigFile`; the application still reads the user's configuration) and sweep a
   private folder of leftover key files (`keySweepDir`); the `internal/app` tests get a
   private `HOME` and temporary folder.
+- Frontend coverage: `npm run coverage` (v8, report in `frontend/coverage/`). `src/test/render.tsx`:
+  `renderUI` (providers, language, platform), `eachLanguage` / `eachPlatform`, and `tr` /
+  `textRe` to match translated texts (never build a regular expression from a translated text
+  by hand: special characters and French no-break spaces).
 - Frontend test helpers (`frontend/src/test/`): `createFakeApi` (`fakeApi.ts`) and `makeFake`
   (`fakeDbApi.ts`) build typed fakes of `api` / `dbapi` whose methods not set by the test
   reject "not mocked: X"; `eventBus.ts` is a multi-listener event bus with real unsubscribe.
@@ -1392,7 +1408,8 @@ To add a language: its code in `Supported` (`internal/i18n/i18n.go`), `LANGS`
   - password (`/p`): the MFA caching token. `/m` states that this token is provided instead
     of MFA.
   - the gateway splits the string on spaces: values with a blank or a leading `/` are
-    refused (`launch.RDPConnectionParams.Validate`, `launch.rdp_value_not_allowed`).
+    refused, and control characters (`launch.RDPConnectionParams.Validate`,
+    `launch.rdp_value_not_allowed`).
 
   The **"RDP file generated by the PAM"** mode remains available.
 - **PostgreSQL**: see "PostgreSQL databases".
@@ -1427,7 +1444,8 @@ never contains typed characters; the report's `info.txt` and `sftp.log` are in E
 - Embedded RDP: the display stream only listens on `127.0.0.1` and requires a random
   per-session token.
 - MFA caching secrets shown to the user (connection info dialog): only on an explicit click,
-  never logged, dropped when the dialog closes; the exported SSH key file is 0600.
+  never logged, dropped when the dialog closes; the exported SSH key file is 0600 (also when
+  it replaces an existing file).
 - The MFA caching password is passed to FreeRDP through `/p:` (FreeRDP hides it from the
   process list after reading it). It is never written to disk.
 - MFA caching SSH key:

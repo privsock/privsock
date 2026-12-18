@@ -453,6 +453,10 @@ func (f *Flow) nextChallengeLocked() (Step, error) {
 			}
 		}
 	}
+	// No mechanism of this challenge is chosen yet: an answer typed now must
+	// not go to the previous challenge's mechanism (the password).
+	f.stopPollLocked()
+	f.mech = nil
 	step := Step{Kind: StepMechanisms, Prompt: i18n.T("pam.choose_authentication_method")}
 	for i := range mechs {
 		step.Mechanisms = append(step.Mechanisms, toUIMechanism(&mechs[i]))

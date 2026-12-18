@@ -36,13 +36,18 @@ var (
 	openPSMWindow      = psmwindow.Open
 	focusPSMWindow     = psmwindow.Focus
 	closePSMWindow     = psmwindow.Close
-	// openWithSystem opens the browser fallback page (replaced in the tests).
+	// openWithSystem opens the browser fallback page, and the .rdp files
+	// when there is no FreeRDP client (replaced in the tests).
 	openWithSystem = launch.OpenWithSystem
 )
 
 // psmTicketTTL is how long the request of a tab without session window is
 // kept for "Open in browser" (the vault's tokens are short-lived anyway).
 const psmTicketTTL = 5 * time.Minute
+
+// psmPageTTL is how long the browser fallback page stays on disk (a variable
+// for the tests).
+var psmPageTTL = 2 * time.Minute
 
 // psmTicket is a gateway request kept in memory for the browser fallback.
 type psmTicket struct {
@@ -217,7 +222,7 @@ func (a *App) PSMOpenInBrowser(tabID string) error {
 	if err != nil {
 		return err
 	}
-	path, err := launch.WriteSecretFile("privsock-psm-*.html", page, 2*time.Minute)
+	path, err := launch.WriteSecretFile("privsock-psm-*.html", page, psmPageTTL)
 	if err != nil {
 		return err
 	}

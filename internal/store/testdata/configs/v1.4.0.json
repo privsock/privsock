@@ -1,0 +1,100 @@
+{
+  "settings": {
+    "lastUsername": "alice@corp.example",
+    "tenantSubdomain": "acme",
+    "identityUrl": "",
+    "rdpMode": "password",
+    "rdpClient": "embedded",
+    "freerdpPath": "",
+    "freerdpExtraArgs": "",
+    "rdpGatewayHost": "{subdomain}.rdp.{platformDomain}",
+    "rdpFullscreen": false,
+    "rdpWidth": 1600,
+    "rdpHeight": 900,
+    "rdpDynamicResolution": true,
+    "rdpClipboard": true,
+    "rdpIgnoreCert": false,
+    "rdpElevated": false,
+    "rdpCodec": "rfx",
+    "rdpNla": false,
+    "rdpLightProfile": false,
+    "rdpDropFolder": true,
+    "rdpDropDir": "",
+    "rdpDrives": null,
+    "rdpKeyboard": "scancode",
+    "rdpKeyboardLayout": "",
+    "rdpResolution": "",
+    "rdpNoHiDpi": false,
+    "sshMode": "embedded",
+    "sshEngine": "openssh",
+    "sshPath": "ssh",
+    "sshTerminal": "",
+    "terminalFontSize": 14,
+    "terminalFont": "Menlo, Consolas, 'DejaVu Sans Mono', monospace",
+    "terminalTheme": "",
+    "terminalThemes": null,
+    "dbDefaultDatabase": "postgres",
+    "dbSslMode": "verify-full",
+    "dbMaxRows": 500,
+    "psqlPath": "psql",
+    "mysqlPath": "/opt/mysql/bin/mysql",
+    "oraclePath": "sql",
+    "psmMode": "rdpfile",
+    "psmComponentRdp": "PSM-RDP-LA",
+    "psmComponentSsh": "PSM-SSH",
+    "diagnostics": false,
+    "language": "",
+    "theme": "dark",
+    "groupBy": "domain",
+    "closeToTray": false,
+    "trayNoticeDismissed": true,
+    "currentView": "v1",
+    "defaultNetworks": {
+      "acme": "corp"
+    }
+  },
+  "entries": [
+    {
+      "id": "local-1",
+      "name": "Jump host",
+      "folder": "",
+      "protocol": "ssh",
+      "address": "jump.corp",
+      "port": 0,
+      "targetUser": "",
+      "domain": "",
+      "networkName": "",
+      "description": "",
+      "tenant": "acme"
+    }
+  ],
+  "favorites": [
+    "12_3"
+  ],
+  "recents": {
+    "local-1": "2026-11-02T09:30:00+01:00"
+  },
+  "dbServices": {
+    "local-ora": "ORCL"
+  },
+  "networkOverrides": {
+    "pam:acme:12_3": "lab"
+  },
+  "views": [
+    {
+      "id": "v1",
+      "name": "Daily",
+      "sections": [
+        {
+          "id": "s1",
+          "name": "",
+          "collapsed": false,
+          "items": [
+            "local-1",
+            "pam:acme:12_3"
+          ]
+        }
+      ]
+    }
+  ]
+}

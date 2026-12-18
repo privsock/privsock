@@ -148,6 +148,13 @@ export default function App() {
   const detachers = useRef(new Map<string, () => void>());
   const tabsRef = useRef<SessionTab[]>([]);
   tabsRef.current = tabs;
+  // Tabs added or closed change tabsRef at once: an opening answered before
+  // the next render must find its tab (not take it for one closed meanwhile),
+  // and one closed must be seen as closed.
+  const addTab = (tab: SessionTab) => {
+    tabsRef.current = [...tabsRef.current, tab];
+    setTabs((list) => [...list, tab]);
+  };
 
   // ------------------------------------------------------------ bootstrap
   const [bootError, setBootError] = useState('');
@@ -348,6 +355,7 @@ export default function App() {
       if (!(await confirmSignOut(tabs.length))) return;
       await api.logout();
       dirtyTabs.current.clear();
+      tabsRef.current = [];
       setTabs([]);
       tiles.reset();
       setConnections([]);
@@ -467,10 +475,7 @@ export default function App() {
           ? `pending-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
           : '';
       if (pending) {
-        setTabs((list) => [
-          ...list,
-          { kind: 'rdp', tabId: pending, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), targetMachine: machine },
-        ]);
+        addTab({ kind: 'rdp', tabId: pending, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), targetMachine: machine });
         setActiveTab(pending);
       }
       const dropPending = () => {
@@ -562,10 +567,7 @@ export default function App() {
     } else {
       const via = component || 'PSM';
       const title = machine ? machineTitle(machine, via) : `${c.name} (${via})`;
-      setTabs((list) => [
-        ...list,
-        { kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), psmComponent: component, targetMachine: machine },
-      ]);
+      addTab({ kind: 'psm', tabId, connectionId: c.id, protocol: c.protocol, title, status: 'connecting', tenant: tenantOf(c), psmComponent: component, targetMachine: machine });
     }
     setActiveTab(tabId);
     try {
@@ -699,6 +701,7 @@ export default function App() {
     dirtyTabs.current.delete(tabId);
     connectStages.reset({ tabId });
     // Its tile shows another tab, or collapses when it was the last one.
+    tabsRef.current = tabsRef.current.filter((x) => x.tabId !== tabId);
     setTabs((list) => list.filter((x) => x.tabId !== tabId));
   };
 

@@ -3,7 +3,6 @@ package netproxy
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -13,9 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"privsock/internal/testutil/proxytest"
 )
 
 func TestParseProxyURL(t *testing.T) {
@@ -231,118 +231,20 @@ func TestReadEnv(t *testing.T) {
 
 // ------------------------------------------------------------------ fake proxy
 
-// fakeProxy is an HTTP proxy taking CONNECT: it records the targets asked
-// and connects them all to backend (or refuses with status).
-type fakeProxy struct {
-	ln      net.Listener
-	backend string
-	status  int    // != 0: refuse with it
-	early   string // sent right after the 200, before the backend's bytes
-	tls     bool
-	mu      sync.Mutex
-	targets []string
-}
-
-func startFakeProxy(t *testing.T, backend string, useTLS bool) *fakeProxy {
+// startFakeProxy starts a proxy connecting every target to backend, its
+// certificate trusted when it is reached over TLS.
+func startFakeProxy(t *testing.T, backend string, useTLS bool) *proxytest.Proxy {
 	t.Helper()
-	var ln net.Listener
-	var err error
+	p := proxytest.Start(t, proxytest.Options{TLS: useTLS, Default: backend})
 	if useTLS {
-		// The test server's certificate (for 127.0.0.1), trusted for the proxy.
-		srv := httptest.NewTLSServer(nil)
-		cfg := &tls.Config{Certificates: srv.TLS.Certificates}
-		pool := x509.NewCertPool()
-		pool.AddCert(srv.Certificate())
-		srv.Close()
 		old := proxyRoots
-		proxyRoots = pool
+		proxyRoots = p.Roots
 		t.Cleanup(func() { proxyRoots = old })
-		ln, err = tls.Listen("tcp", "127.0.0.1:0", cfg)
-	} else {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &fakeProxy{ln: ln, backend: backend, tls: useTLS}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go p.handle(c)
-		}
-	}()
 	return p
 }
 
-func (p *fakeProxy) handle(c net.Conn) {
-	defer c.Close()
-	br := bufio.NewReader(c)
-	req, err := http.ReadRequest(br)
-	if err != nil || req.Method != http.MethodConnect {
-		return
-	}
-	p.mu.Lock()
-	p.targets = append(p.targets, req.RequestURI)
-	status := p.status
-	p.mu.Unlock()
-	if status != 0 {
-		fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\n\r\n", status, http.StatusText(status))
-		return
-	}
-	up, err := net.Dial("tcp", p.backend)
-	if err != nil {
-		fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
-		return
-	}
-	defer up.Close()
-	io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"+p.early)
-	go io.Copy(up, br)
-	io.Copy(c, up)
-}
-
-func (p *fakeProxy) url() string {
-	scheme := "http"
-	if p.tls {
-		scheme = "https"
-	}
-	return scheme + "://" + p.ln.Addr().String()
-}
-
-func (p *fakeProxy) asked() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]string(nil), p.targets...)
-}
-
-// echoServer answers each line with "echo: " + the line.
-func echoServer(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				s := bufio.NewScanner(c)
-				for s.Scan() {
-					fmt.Fprintf(c, "echo: %s\n", s.Text())
-				}
-			}()
-		}
-	}()
-	return ln.Addr().String()
-}
+func echoServer(t *testing.T) string { return proxytest.Echo(t) }
 
 func roundTrip(t *testing.T, c net.Conn, line string) string {
 	t.Helper()
@@ -357,8 +259,7 @@ func roundTrip(t *testing.T, c net.Conn, line string) string {
 
 func TestDialThroughHTTPProxy(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
-	p.early = ""
-	cfg := Config{Mode: ModeManual, URL: p.url()}
+	cfg := Config{Mode: ModeManual, URL: p.URL}
 	c, err := DialWith(context.Background(), cfg, "tcp", "gw.acme.example:22")
 	if err != nil {
 		t.Fatal(err)
@@ -367,17 +268,17 @@ func TestDialThroughHTTPProxy(t *testing.T) {
 	if got := roundTrip(t, c, "hello"); got != "echo: hello" {
 		t.Fatalf("got %q", got)
 	}
-	if a := p.asked(); len(a) != 1 || a[0] != "gw.acme.example:22" {
+	if a := p.Targets(); len(a) != 1 || a[0] != "gw.acme.example:22" {
 		t.Fatalf("targets %v", a)
 	}
 }
 
 func TestDialThroughHTTPSProxy(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), true)
-	if !strings.HasPrefix(p.url(), "https://") {
-		t.Fatalf("not a TLS proxy: %s", p.url())
+	if !strings.HasPrefix(p.URL, "https://") {
+		t.Fatalf("not a TLS proxy: %s", p.URL)
 	}
-	c, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.url()}, "tcp", "db.acme.example:5432")
+	c, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.URL}, "tcp", "db.acme.example:5432")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,8 +290,8 @@ func TestDialThroughHTTPSProxy(t *testing.T) {
 
 func TestDialKeepsBytesAfterTheAnswer(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
-	p.early = "banner\n"
-	c, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.url()}, "tcp", "ssh.acme.example:22")
+	p.SetEarly("banner\n")
+	c, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.URL}, "tcp", "ssh.acme.example:22")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +308,7 @@ func TestDialKeepsBytesAfterTheAnswer(t *testing.T) {
 func TestDialHTTPSProxyTLSFailure(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), true)
 	proxyRoots = x509.NewCertPool() // trusts nothing; restored by startFakeProxy
-	_, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.url()}, "tcp", "db.acme.example:5432")
+	_, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.URL}, "tcp", "db.acme.example:5432")
 	var pe *Error
 	if !errors.As(err, &pe) || !errors.Is(err, errTLS) {
 		t.Fatalf("err = %v", err)
@@ -417,7 +318,7 @@ func TestDialHTTPSProxyTLSFailure(t *testing.T) {
 	}
 
 	plain := startFakeProxy(t, echoServer(t), false)
-	_, err = DialWith(context.Background(), Config{Mode: ModeManual, URL: strings.Replace(plain.url(), "http://", "https://", 1)}, "tcp", "db.acme.example:5432")
+	_, err = DialWith(context.Background(), Config{Mode: ModeManual, URL: strings.Replace(plain.URL, "http://", "https://", 1)}, "tcp", "db.acme.example:5432")
 	if !errors.Is(err, errTLS) || strings.Contains(err.Error(), "<nil>") {
 		t.Fatalf("plain HTTP proxy: %v", err)
 	}
@@ -425,8 +326,8 @@ func TestDialHTTPSProxyTLSFailure(t *testing.T) {
 
 func TestDialRefusedAndUnreachable(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
-	p.status = http.StatusForbidden
-	_, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.url()}, "tcp", "gw.acme.example:22")
+	p.SetStatus(0, http.StatusForbidden)
+	_, err := DialWith(context.Background(), Config{Mode: ModeManual, URL: p.URL}, "tcp", "gw.acme.example:22")
 	var pe *Error
 	if !errors.As(err, &pe) || pe.Status != "403 Forbidden" || pe.Target != "gw.acme.example:22" || !strings.Contains(err.Error(), "gw.acme.example:22") {
 		t.Fatalf("refusal: %v", err)
@@ -467,7 +368,7 @@ func useConfig(t *testing.T, c Config) {
 
 func TestRelayConnect(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
-	useConfig(t, Config{Mode: ModeManual, URL: p.url()})
+	useConfig(t, Config{Mode: ModeManual, URL: p.URL})
 	r, err := StartRelay()
 	if err != nil {
 		t.Fatal(err)
@@ -483,14 +384,12 @@ func TestRelayConnect(t *testing.T) {
 	if got := roundTrip(t, c, "via relay"); got != "echo: via relay" {
 		t.Fatalf("got %q", got)
 	}
-	if a := p.asked(); len(a) != 1 || a[0] != "rdp.acme.example:443" {
+	if a := p.Targets(); len(a) != 1 || a[0] != "rdp.acme.example:443" {
 		t.Fatalf("targets %v", a)
 	}
 
 	// The proxy refuses: 502 with the reason, kept for the caller.
-	p.mu.Lock()
-	p.status = http.StatusForbidden
-	p.mu.Unlock()
+	p.SetStatus(0, http.StatusForbidden)
 	start := time.Now()
 	_, err = Through(context.Background(), relayURL, "ssh.acme.example:22")
 	var pe *Error
@@ -555,7 +454,7 @@ func TestRelayPlainHTTPAndRefusals(t *testing.T) {
 
 func TestForwarder(t *testing.T) {
 	p := startFakeProxy(t, echoServer(t), false)
-	useConfig(t, Config{Mode: ModeManual, URL: p.url()})
+	useConfig(t, Config{Mode: ModeManual, URL: p.URL})
 	f, err := Forward("mysql.acme.example:3306")
 	if err != nil {
 		t.Fatal(err)
@@ -569,7 +468,7 @@ func TestForwarder(t *testing.T) {
 	if got := roundTrip(t, c, "select 1"); got != "echo: select 1" {
 		t.Fatalf("got %q", got)
 	}
-	if a := p.asked(); len(a) != 1 || a[0] != "mysql.acme.example:3306" {
+	if a := p.Targets(); len(a) != 1 || a[0] != "mysql.acme.example:3306" {
 		t.Fatalf("targets %v", a)
 	}
 }

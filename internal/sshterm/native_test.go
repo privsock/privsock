@@ -1,12 +1,6 @@
 package sshterm
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/pem"
 	"errors"
 	"net"
 	"os"
@@ -19,18 +13,10 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"privsock/internal/i18n"
+	"privsock/internal/testutil/sshtest"
 )
 
-func testKey(t *testing.T) (keyPEM []byte, pub ssh.PublicKey) {
-	t.Helper()
-	p, priv, _ := ed25519.GenerateKey(rand.Reader)
-	block, err := ssh.MarshalPrivateKey(priv, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, _ = ssh.NewPublicKey(p)
-	return pem.EncodeToMemory(block), pub
-}
+func testKey(t *testing.T) (keyPEM []byte, pub ssh.PublicKey) { return sshtest.NewClientKey(t) }
 
 // The gateway refusing the key (or the user of the connection string) must
 // give the refused-key message, whatever x/crypto's own wording is ("unable
@@ -40,9 +26,9 @@ func TestNativeRefusedKey(t *testing.T) {
 	keyPEM, pub := testKey(t)
 	otherPEM, _ := testKey(t)
 	for _, gatewayStyle := range []bool{false, true} {
-		gatewayStyleAuth.Store(gatewayStyle)
-		host, portStr, _ := net.SplitHostPort(startServer(t, pub, "u"))
-		port, _ := strconv.Atoi(portStr)
+		srv := startServer(t, pub, "u", gatewayStyle)
+		host, port := srv.Host, srv.Port
+		portStr := strconv.Itoa(port)
 		m := NewManager(t.TempDir(), &recorder{closed: make(chan string, 1)})
 		for name, p := range map[string]Params{
 			"wrong user": {Engine: EngineNative, Host: host, Port: port, User: "nobody", PrivateKey: keyPEM},
@@ -55,57 +41,20 @@ func TestNativeRefusedKey(t *testing.T) {
 			}
 		}
 	}
-	gatewayStyleAuth.Store(false)
 }
 
 // startMultiKeyServer runs an SSH server presenting several host keys (no
 // client authentication); it returns its port.
 func startMultiKeyServer(t *testing.T, hostKeys ...ssh.Signer) int {
 	t.Helper()
-	cfg := &ssh.ServerConfig{NoClientAuth: true}
-	for _, k := range hostKeys {
-		cfg.AddHostKey(k)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				sc, chans, reqs, err := ssh.NewServerConn(c, cfg)
-				if err != nil {
-					return
-				}
-				go ssh.DiscardRequests(reqs)
-				for nc := range chans {
-					_ = nc.Reject(ssh.Prohibited, "")
-				}
-				sc.Close()
-			}()
-		}
-	}()
-	return ln.Addr().(*net.TCPAddr).Port
+	return sshtest.Start(t, sshtest.Options{HostKeys: hostKeys, Auth: sshtest.AuthNone}).Port
 }
 
 // A host key pinned with one type (OpenSSH prefers ed25519) must not look
 // changed when the native engine would prefer another type the server also
 // has: the native engine asks for the pinned types.
 func TestNativeHostKeyAlgorithmsFollowPinnedKey(t *testing.T) {
-	_, edPriv, _ := ed25519.GenerateKey(rand.Reader)
-	edSigner, _ := ssh.NewSignerFromKey(edPriv)
-	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rsaSigner, _ := ssh.NewSignerFromKey(rsaPriv)
-	ecPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	ecSigner, _ := ssh.NewSignerFromKey(ecPriv)
+	edSigner, rsaSigner, ecSigner := sshtest.NewHostKey(t, "ed25519"), sshtest.NewHostKey(t, "rsa"), sshtest.NewHostKey(t, "ecdsa")
 	port := startMultiKeyServer(t, rsaSigner, ecSigner, edSigner)
 	keyPEM, _ := testKey(t)
 

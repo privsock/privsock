@@ -28,6 +28,9 @@ var probeTimeout = 6 * time.Second
 // gatewayTTL is how long a port found stays chosen.
 const gatewayTTL = 30 * time.Minute
 
+// now is the clock of the choices (replaced in the tests).
+var now = time.Now
+
 type gatewayChoice struct {
 	port int
 	at   time.Time
@@ -54,7 +57,7 @@ func KnownGatewayPort(host string, ports ...int) int {
 	key := gatewayKey(host, ports) // not under the lock: the route may ask the system
 	gatewayMu.Lock()
 	defer gatewayMu.Unlock()
-	if c, ok := gatewayPorts[key]; ok && time.Since(c.at) < gatewayTTL {
+	if c, ok := gatewayPorts[key]; ok && now().Sub(c.at) < gatewayTTL {
 		return c.port
 	}
 	return ports[0]
@@ -71,7 +74,7 @@ func GatewayPort(host string, ports ...int) (int, error) {
 	gatewayMu.Lock()
 	c, ok := gatewayPorts[key]
 	gatewayMu.Unlock()
-	if ok && time.Since(c.at) < gatewayTTL {
+	if ok && now().Sub(c.at) < gatewayTTL {
 		return c.port, nil
 	}
 	var failures []string
@@ -82,7 +85,7 @@ func GatewayPort(host string, ports ...int) (int, error) {
 				log.Printf("ssh gateway %s: port %d (%s), not %d", host, port, strings.Join(failures, "; "), ports[0])
 			}
 			gatewayMu.Lock()
-			gatewayPorts[key] = gatewayChoice{port: port, at: time.Now()}
+			gatewayPorts[key] = gatewayChoice{port: port, at: now()}
 			gatewayMu.Unlock()
 			return port, nil
 		}

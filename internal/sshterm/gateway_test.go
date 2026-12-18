@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"privsock/internal/i18n"
+	"privsock/internal/testutil/sshtest"
 )
 
 // fakeGateway listens on 127.0.0.1 and greets each connection with banner
@@ -43,28 +44,8 @@ func fakeGateway(t *testing.T, banner string) (port int, conns *atomic.Int32) {
 	return ln.Addr().(*net.TCPAddr).Port, conns
 }
 
-// closedPort is a port that refuses every connection: held by the test (a
-// port merely closed could be taken by another listener meanwhile), each
-// connection is reset at once.
-func closedPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.(*net.TCPConn).SetLinger(0) // RST, not FIN
-			c.Close()
-		}
-	}()
-	return ln.Addr().(*net.TCPAddr).Port
-}
+// closedPort is a port that refuses every connection.
+func closedPort(t *testing.T) int { return sshtest.ClosedPort(t) }
 
 // eofGateway accepts each connection and closes it before any banner.
 func eofGateway(t *testing.T) int {

@@ -598,8 +598,9 @@ func (a *App) dbCLICommand(connectionID, db string) (*sshterm.Command, error) {
 type cliForward struct{ f *netproxy.Forwarder }
 
 // cliForwarder starts a local forwarder to host:port when the connection
-// goes through a network proxy (nil when it goes directly).
-func cliForwarder(host string, port int) (*cliForward, error) {
+// goes through a network proxy (nil when it goes directly). A variable for
+// the tests.
+var cliForwarder = func(host string, port int) (*cliForward, error) {
 	if netproxy.RouteFor(host, port).Direct() {
 		return nil, nil
 	}
@@ -698,7 +699,10 @@ func writeOracleWallet(files map[string][]byte, descriptor string, verify bool) 
 	}
 	_ = os.Chmod(dir, 0o700)
 	for name, data := range files {
-		if name == "sqlnet.ora" || name == "tnsnames.ora" || strings.ContainsAny(name, `/\`) {
+		// Plain file names only: ours replace sqlnet.ora / tnsnames.ora, and
+		// "", ".", "..", a path or a reserved Windows name would name the
+		// folder, leave it or a device.
+		if name == "sqlnet.ora" || name == "tnsnames.ora" || name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
 			continue
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {

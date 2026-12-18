@@ -27,35 +27,54 @@ func freerdpNames() []string {
 	return []string{"sdl-freerdp3", "sdl-freerdp", "xfreerdp3", "xfreerdp"}
 }
 
-// searchDirs returns the directories inspected besides PATH: next to the
-// executable (bundled FreeRDP), inside the macOS bundle, and the usual
-// package manager prefixes (GUI apps on macOS do not inherit the shell PATH).
-func searchDirs() []string {
-	var dirs []string
-	if exe, err := os.Executable(); err == nil {
-		d := filepath.Dir(exe)
-		dirs = append(dirs, d, filepath.Join(d, "freerdp"), filepath.Join(d, "freerdp", "bin"))
-		if runtime.GOOS == "darwin" {
-			res := filepath.Join(d, "..", "Resources")
-			dirs = append(dirs, filepath.Join(res, "freerdp"), filepath.Join(res, "freerdp", "bin"))
-		}
+// bundledDirs returns the folders of a FreeRDP client shipped with the
+// application: next to the executable, and inside the macOS bundle.
+func bundledDirs() []string {
+	exe, err := executable()
+	if err != nil {
+		return nil
 	}
-	switch runtime.GOOS {
-	case "darwin":
-		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin")
-	case "linux":
-		dirs = append(dirs, "/usr/bin", "/usr/local/bin", "/snap/bin", "/var/lib/flatpak/exports/bin")
-	case "windows":
-		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
-			if p := os.Getenv(env); p != "" {
-				dirs = append(dirs, filepath.Join(p, "FreeRDP"), filepath.Join(p, "FreeRDP", "bin"))
-			}
-		}
+	d := filepath.Dir(exe)
+	dirs := []string{d, filepath.Join(d, "freerdp"), filepath.Join(d, "freerdp", "bin")}
+	if runtime.GOOS == "darwin" {
+		res := filepath.Join(d, "..", "Resources")
+		dirs = append(dirs, filepath.Join(res, "freerdp"), filepath.Join(res, "freerdp", "bin"))
 	}
 	return dirs
 }
 
-// FindFreeRDP locates the FreeRDP client to use.
+// Replaced in the tests (the machine running them may have a FreeRDP client).
+var (
+	executable = os.Executable
+	// standardDirs are the usual package manager prefixes, inspected besides
+	// PATH (GUI apps on macOS do not inherit the shell PATH).
+	standardDirs = func() []string {
+		switch runtime.GOOS {
+		case "darwin":
+			return []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+		case "linux":
+			return []string{"/usr/bin", "/usr/local/bin", "/snap/bin", "/var/lib/flatpak/exports/bin"}
+		case "windows":
+			var dirs []string
+			for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+				if p := os.Getenv(env); p != "" {
+					dirs = append(dirs, filepath.Join(p, "FreeRDP"), filepath.Join(p, "FreeRDP", "bin"))
+				}
+			}
+			return dirs
+		}
+		return nil
+	}
+)
+
+func isFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// FindFreeRDP locates the FreeRDP client to use: the configured one, else a
+// client shipped next to the executable, else the first of freerdpNames found
+// in the standard locations or the PATH.
 func FindFreeRDP(custom string) (string, error) {
 	if custom != "" {
 		if _, err := os.Stat(custom); err == nil {
@@ -66,10 +85,18 @@ func FindFreeRDP(custom string) (string, error) {
 		}
 		return "", i18n.Errorf("launch.freerdp_client_not_found", custom)
 	}
+	// The bundled client wins over an installed one, whatever its name: it is
+	// the one shipped (and tested) with the application.
 	for _, name := range freerdpNames() {
-		for _, dir := range searchDirs() {
-			p := filepath.Join(dir, name)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		for _, dir := range bundledDirs() {
+			if p := filepath.Join(dir, name); isFile(p) {
+				return p, nil
+			}
+		}
+	}
+	for _, name := range freerdpNames() {
+		for _, dir := range standardDirs() {
+			if p := filepath.Join(dir, name); isFile(p) {
 				return p, nil
 			}
 		}
@@ -188,11 +215,13 @@ type RDPConnectionParams struct {
 // Validate checks that each value can go into the connection string: the
 // gateway splits it on blanks, so a value with a blank would be cut ("John
 // Smith") or add a field of its own ("srv /a other" overrides the address),
-// and a value starting with "/" would be read as a field. Call it before
-// RDPConnectionString, which does not check.
+// and a value starting with "/" would be read as a field. Control characters
+// are refused too: a NUL would cut the string where libfreerdp reads it (C
+// string), dropping the fields after it. Call it before RDPConnectionString,
+// which does not check.
 func (p RDPConnectionParams) Validate() error {
 	for _, v := range []string{p.Identity, p.Subdomain, p.Address, p.TargetUser, p.Domain, p.Network, p.AccountID} {
-		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.HasPrefix(v, "/") {
+		if strings.IndexFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 || strings.HasPrefix(v, "/") {
 			return i18n.Errorf("launch.rdp_value_not_allowed", v)
 		}
 	}

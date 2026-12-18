@@ -11,6 +11,7 @@ import { IconButton } from '../components/IconButton';
 import { PopoverButton } from '../components/Popover';
 import SessionBar from '../components/SessionBar';
 import { useToast } from '../components/Toasts';
+import { useRunAction } from '../components/runAction';
 import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
 import { shortcutLabel } from '../shortcuts';
@@ -65,6 +66,7 @@ const windowSeed = Math.random().toString(36).slice(2, 7);
 
 export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql: openCli, onDirty, detached, onDetach, onAttach, registerDetach, window: inWindow }: DbTabProps) {
   const toast = useToast();
+  const runAction = useRunAction();
   const initial = inWindow?.snapshot ?? null;
   // From a detached window, the command-line client opens in the main window.
   const onOpenPsql = (db: string) =>
@@ -664,7 +666,12 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         {status === 'closed' && (
           <ConnectCard title={title} kind="db" progress={progress} error={error || t('db.database_connection_closed')} onRetry={retry}>
             {protocol === 'oracle' && (
-              <button className="btn small ghost" onClick={async () => (await askService(service)) && retry()} title={service ? t('db.oracle_service_current', { s: service }) : undefined}>
+              <button
+                className="btn small ghost"
+                // Saving the name can fail: told, the tab stays as it was.
+                onClick={() => runAction(t('db.oracle_change_service'), async () => (await askService(service)) && retry())}
+                title={service ? t('db.oracle_service_current', { s: service }) : undefined}
+              >
                 <KeyRound size={14} /> {t('db.oracle_change_service')}
               </button>
             )}

@@ -3,6 +3,7 @@ package netproxy
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -31,6 +32,7 @@ const relayAnswerTimeout = 30 * time.Second
 type Relay struct {
 	ln        net.Listener
 	transport *http.Transport
+	grace     time.Duration // halfCloseGrace when the relay started
 
 	mu       sync.Mutex
 	failures map[string]relayFailure // by host, the last refusal
@@ -59,7 +61,7 @@ func StartRelay() (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{ln: ln, failures: map[string]relayFailure{}}
+	r := &Relay{ln: ln, grace: halfCloseGrace, failures: map[string]relayFailure{}}
 	r.transport = &http.Transport{
 		Proxy: func(req *http.Request) (*url.URL, error) {
 			port, _ := strconv.Atoi(req.URL.Port())
@@ -126,6 +128,13 @@ func (r *Relay) handle(c net.Conn) {
 	br := bufio.NewReader(c)
 	req, err := http.ReadRequest(br)
 	if err != nil {
+		// A request that cannot be read (e.g. a CONNECT target with a
+		// port that is not a number) gets an answer; a client gone or
+		// silent does not.
+		var ne net.Error
+		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !(errors.As(err, &ne) && ne.Timeout()) {
+			reply(c, http.StatusBadRequest, "")
+		}
 		return
 	}
 	if req.Method == http.MethodConnect {
@@ -165,7 +174,7 @@ func (r *Relay) tunnel(c net.Conn, br *bufio.Reader, req *http.Request) {
 	if br.Buffered() > 0 {
 		client = &bufferedConn{Conn: c, r: br}
 	}
-	pipe(client, up)
+	pipe(client, up, r.grace)
 }
 
 // forward sends a plain http:// request (one per connection) and its answer.
@@ -194,14 +203,15 @@ func reply(c net.Conn, status int, text string) {
 }
 
 // halfCloseGrace bounds how long a tunnel stays open for the answer once
-// its client has finished sending (a variable for the tests).
+// its client has finished sending (a variable for the tests: read when a
+// relay or a forwarder starts).
 var halfCloseGrace = 60 * time.Second
 
 // pipe copies a client and its tunnel both ways until the tunnel ends. The
 // end of the client's data is not passed on (no half-close towards the
 // proxy: some proxies drop a half-closed tunnel and the answer with it);
-// the tunnel then has halfCloseGrace to finish.
-func pipe(client, up net.Conn) {
+// the tunnel then has grace (halfCloseGrace) to finish.
+func pipe(client, up net.Conn, grace time.Duration) {
 	sent := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(up, client)
@@ -212,7 +222,7 @@ func pipe(client, up net.Conn) {
 		select {
 		case <-sent:
 			select {
-			case <-time.After(halfCloseGrace):
+			case <-time.After(grace):
 				_ = up.Close()
 			case <-stop:
 			}

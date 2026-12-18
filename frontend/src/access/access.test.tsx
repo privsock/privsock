@@ -8,6 +8,7 @@ import { approvalState, defaultPeriod, formatDetails, humanizeKey, needsAccessRe
 import { accessGated, AccessNotices } from './AccessParts';
 import AccessRequestDialog from './AccessRequestDialog';
 import AccessRequestsPanel from './AccessRequestsPanel';
+import { tr } from '../test/render';
 
 const mocks = vi.hoisted(() => ({
   accessRequestForm: vi.fn(),
@@ -198,13 +199,13 @@ describe('AccessRequestsPanel', () => {
     expect(within(rows[0]).getByText('Bob')).toBeTruthy();
     expect(within(rows[0]).getByText(/→/)).toBeTruthy();
     expect(within(rows[1]).getByText(t('access.status_rejected'))).toBeTruthy();
-    expect(within(rows[1]).queryByRole('button', { name: new RegExp(t('access.cancel_request')) })).toBeNull();
+    expect(within(rows[1]).queryByRole('button', { name: tr('access.cancel_request') })).toBeNull();
     expect(screen.getByText(/service unavailable/)).toBeTruthy();
 
     await user.click(within(rows[0]).getByRole('button', { name: 'web01' }));
     expect(onOpen).toHaveBeenCalledWith('pam:acme:z');
 
-    await user.click(within(rows[0]).getByRole('button', { name: new RegExp(t('access.cancel_request')) }));
+    await user.click(within(rows[0]).getByRole('button', { name: tr('access.cancel_request') }));
     const dialog = await screen.findByRole('dialog', { name: t('access.cancel_request') });
     await user.type(within(dialog).getByLabelText(t('access.cancel_reason')), 'not needed');
     await user.click(within(dialog).getByRole('button', { name: t('access.cancel_request') }));
@@ -215,7 +216,7 @@ describe('AccessRequestsPanel', () => {
     const onRefresh = vi.fn();
     render(<AccessRequestsPanel list={list([])} loading={false} updatedAt={null} connections={[]} onRefresh={onRefresh} onCancel={async () => {}} onClose={() => {}} />);
     expect(screen.getByText(t('access.empty'))).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('common.refresh')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.refresh') }));
     expect(onRefresh).toHaveBeenCalledOnce();
   });
 });
@@ -239,7 +240,7 @@ describe('detail panel', () => {
     const until = t('access.status_approved_until', { date: '' }).trim();
     expect(screen.getByText((text) => text.startsWith(until))).toBeTruthy();
     expect(screen.getByText(t('access.reason_notice_title'))).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('app.open_through_psm')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('app.open_through_psm') }));
     expect(a.psm).toHaveBeenCalledOnce();
   });
 
@@ -248,10 +249,10 @@ describe('detail panel', () => {
     render(<AccessNotices c={conn({ requireReason: true, accessMethod: 'zsp', assetId: 'z', protocol: 'ssh', approvalStatus: 'Rejected' })} a={a} />);
     expect(screen.getByText(t('access.status_rejected'))).toBeTruthy();
     // Gated: the request is the primary action, not repeated in the notice.
-    expect(screen.queryByRole('button', { name: new RegExp(t('access.request_access')) })).toBeNull();
+    expect(screen.queryByRole('button', { name: tr('access.request_access') })).toBeNull();
     cleanup();
     render(<AccessNotices c={conn({ requireReason: true, accessMethod: 'zsp', assetId: 'z', protocol: 'ssh', approvalStatus: 'Approved' })} a={a} />);
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('access.request_access')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('access.request_access') }));
     expect(a.request).toHaveBeenCalledOnce();
   });
 });
@@ -299,11 +300,11 @@ describe('Dashboard with access requests', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: t('common.open') })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('access.request_access')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('access.request_access') }));
     expect(a.request).toHaveBeenCalledWith(c);
     expect(screen.getByText(t('access.status_required'))).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: t('dashboard.more_actions') }));
-    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('common.open_session')) }));
+    await userEvent.click(screen.getByRole('menuitem', { name: tr('common.open_session') }));
     expect(onConnect).toHaveBeenCalledWith(c);
   });
 });
@@ -348,9 +349,9 @@ describe('Dashboard with a vaulted account requiring an approval', () => {
     expect(screen.getByText(t('access.status_required'))).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: t('common.open') }));
     expect(onConnect).toHaveBeenCalledWith(c);
-    expect(screen.queryByRole('button', { name: new RegExp(t('access.request_access')) })).toBeNull();
+    expect(screen.queryByRole('button', { name: tr('access.request_access') })).toBeNull();
     rerender(<Dashboard {...props} errors={{ [c.id]: 'approval required' }} />);
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('access.request_access')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('access.request_access') }));
     expect(a.request).toHaveBeenCalledWith(c);
   });
 });

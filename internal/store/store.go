@@ -286,6 +286,14 @@ func (s *Store) write(d Data) error {
 		return err
 	}
 	tmp := s.path + ".tmp"
+	// A file left by an interrupted save would keep its mode (read-only:
+	// every save fails; readable by others: so is the configuration).
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_ = os.Chmod(tmp, 0o600) // Windows does not remove read-only files
+		if err := os.Remove(tmp); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}

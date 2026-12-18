@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import Header from './Header';
 import StatusBar from './StatusBar';
 import { tokenText } from './tokens';
+import { tr } from '../test/render';
 
 vi.mock('@wailsio/runtime', () => ({ Window: { ToggleMaximise: vi.fn() } }));
 afterEach(cleanup);
@@ -32,7 +33,7 @@ describe('Header', () => {
     const p = header([tenant('acme', inMin(120))]);
     await userEvent.click(screen.getByRole('button', { name: t('common.refresh') }));
     await userEvent.click(screen.getByRole('button', { name: t('common.settings') }));
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('app.new_entry')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('app.new_entry') }));
     expect(p.onRefresh).toHaveBeenCalledOnce();
     expect(p.onSettings).toHaveBeenCalledOnce();
     expect(p.onNew).toHaveBeenCalledOnce();
@@ -56,10 +57,10 @@ describe('Header', () => {
   it('offers a sign-out per tenant, warning only about an expired session, when several are signed in', async () => {
     const p = header([tenant('acme', inMin(5)), tenant('beta', inMin(-1), { sessionExpired: true })]);
     await userEvent.click(screen.getByRole('button', { name: t('app.account') }));
-    const acme = screen.getByRole('menuitem', { name: new RegExp(t('app.sign_out_of_tenant', { tenant: 'acme.example.com' })) });
+    const acme = screen.getByRole('menuitem', { name: tr('app.sign_out_of_tenant', { tenant: 'acme.example.com' }) });
     expect(acme.textContent).toContain(t('app.token_renewed_automatically'));
     expect(acme.textContent).not.toContain('5');
-    const beta = screen.getByRole('menuitem', { name: new RegExp(t('app.sign_out_of_tenant', { tenant: 'beta.example.com' })) });
+    const beta = screen.getByRole('menuitem', { name: tr('app.sign_out_of_tenant', { tenant: 'beta.example.com' }) });
     expect(beta.textContent).toContain(t('app.pam_session_expired'));
     await userEvent.click(beta);
     expect(p.onSignOutTenant).toHaveBeenCalledWith('beta');

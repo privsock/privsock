@@ -1,0 +1,46 @@
+{
+  "settings": {
+    "lastUsername": "alice@corp.example",
+    "tenantSubdomain": "acme",
+    "identityUrl": "",
+    "rdpMode": "rdpfile",
+    "freerdpPath": "",
+    "freerdpExtraArgs": "",
+    "rdpGatewayHost": "{subdomain}.rdp.{platformDomain}",
+    "rdpFullscreen": false,
+    "rdpWidth": 1920,
+    "rdpHeight": 1080,
+    "rdpDynamicResolution": true,
+    "rdpClipboard": true,
+    "rdpIgnoreCert": false,
+    "rdpElevated": false,
+    "sshMode": "external",
+    "sshEngine": "openssh",
+    "sshPath": "ssh",
+    "sshTerminal": "",
+    "terminalFontSize": 14,
+    "terminalFont": "Menlo, Consolas, 'DejaVu Sans Mono', monospace",
+    "theme": "light",
+    "groupBy": "domain"
+  },
+  "entries": [
+    {
+      "id": "local-1",
+      "name": "Jump host",
+      "folder": "",
+      "protocol": "ssh",
+      "address": "jump.corp",
+      "port": 0,
+      "targetUser": "",
+      "domain": "",
+      "networkName": "",
+      "description": ""
+    }
+  ],
+  "favorites": [
+    "12_3"
+  ],
+  "recents": {
+    "local-1": "2026-11-02T09:30:00+01:00"
+  }
+}

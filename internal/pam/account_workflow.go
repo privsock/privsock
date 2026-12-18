@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
+
+	"privsock/internal/i18n"
 )
 
 // The portal says only whether an approval (dual control) is required for a
@@ -131,6 +133,10 @@ func (w AccountDetails) Scope() string {
 
 // AccountDetails reads a vaulted account's details from the vault.
 func (c *Client) AccountDetails(accountID string) (AccountDetails, error) {
+	// The ID goes into the route as one segment.
+	if accountID == "" || accountID == "." || accountID == ".." || strings.ContainsAny(accountID, "/\\?#%") {
+		return AccountDetails{}, i18n.Errorf("pam.invalid_account_id", accountID)
+	}
 	if _, err := c.currentToken(); err != nil {
 		return AccountDetails{}, err
 	}

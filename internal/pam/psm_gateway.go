@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
+
 	"privsock/internal/i18n"
 )
 
@@ -26,8 +28,12 @@ func CheckGatewayURL(raw, platformDomain, vaultHost string) error {
 	}
 	for _, d := range []string{platformDomain, parentDomain(vaultHost)} {
 		d = strings.ToLower(strings.Trim(d, "."))
-		// At least two labels: never a whole top-level domain.
+		// At least two labels, and never a public suffix ("co.uk", "com.au"):
+		// under it, any domain of anyone.
 		if strings.Count(d, ".") < 1 {
+			continue
+		}
+		if _, err := publicsuffix.EffectiveTLDPlusOne(d); err != nil {
 			continue
 		}
 		if host == d || strings.HasSuffix(host, "."+d) {

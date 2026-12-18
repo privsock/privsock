@@ -12,6 +12,7 @@ import (
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/server"
 	gsql "github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -36,7 +37,14 @@ type Server struct {
 // listener is opened once and handed to the server, so the port cannot be
 // taken meanwhile) with a "shop" database filled by Seed; user root without
 // password.
-func StartServer(addr string) (*Server, error) {
+func StartServer(addr string) (*Server, error) { return startServer(addr, false) }
+
+// StartWithAccounts is StartServer with the privilege system enabled (the
+// "mysql" database: accounts, CREATE USER, GRANT…); root@'%' without password
+// is a superuser.
+func StartWithAccounts(addr string) (*Server, error) { return startServer(addr, true) }
+
+func startServer(addr string, accounts bool) (*Server, error) {
 	if addr == "" {
 		addr = "127.0.0.1:0"
 	}
@@ -46,6 +54,13 @@ func StartServer(addr string) (*Server, error) {
 	}
 	pro := memory.NewDBProvider(memory.NewDatabase("shop"))
 	engine := sqle.NewDefault(pro)
+	if accounts {
+		mdb := engine.Analyzer.Catalog.MySQLDb
+		mdb.SetPersister(&mysql_db.NoopPersister{}) // in memory only
+		ed := mdb.Editor()
+		mdb.AddSuperUser(ed, "root", "%", "")
+		ed.Close()
+	}
 	s, err := server.NewServer(server.Config{Protocol: "tcp", Address: ln.Addr().String(), Listener: ln}, engine, gsql.NewContext, memory.NewSessionBuilder(pro), nil)
 	if err != nil {
 		_ = ln.Close()

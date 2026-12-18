@@ -128,3 +128,23 @@ func Privilege(p string) (string, error) {
 	}
 	return strings.Join(words, " "), nil
 }
+
+// QuoteColumns quotes, with quote, the entries of an index column list that
+// are columns of the table (columns: their names), so that a name with
+// spaces, quotes or parentheses is not taken for an expression; the other
+// entries (expressions, "col DESC", prefixes) are kept as written.
+func QuoteColumns(list, columns []string, quote func(string) string) []string {
+	known := make(map[string]bool, len(columns))
+	for _, c := range columns {
+		known[c] = true
+	}
+	out := make([]string, len(list))
+	for i, c := range list {
+		if known[c] {
+			out[i] = quote(c)
+		} else {
+			out[i] = c
+		}
+	}
+	return out
+}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthStep, Settings } from '../api';
 import Login from './Login';
 import { t } from '../i18n';
+import { tr } from '../test/render';
 
 const mocks = vi.hoisted(() => ({
   authStart: vi.fn(),
@@ -44,7 +45,7 @@ describe('Login', () => {
 
   it('disables the login button until a user name is typed', async () => {
     render(<Login settings={null} onLoggedIn={() => {}} />);
-    const button = screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }) as HTMLButtonElement;
+    const button = screen.getByRole('button', { name: tr('login.sign_in_2') }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     await userEvent.type(screen.getByPlaceholderText(t('login.username_placeholder')), 'jane');
     expect(button.disabled).toBe(false);
@@ -67,7 +68,7 @@ describe('Login', () => {
     const { container } = render(<Login settings={null} onLoggedIn={onLoggedIn} />);
     await user.type(screen.getByPlaceholderText(t('login.username_placeholder')), 'jane@corp');
     await user.type(container.querySelector('input[type=password]')!, 's3cret');
-    await user.click(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }));
+    await user.click(screen.getByRole('button', { name: tr('login.sign_in_2') }));
     // Advanced options closed: no tenant nor identity URL sent.
     expect(mocks.authStart).toHaveBeenCalledWith('jane@corp', 's3cret', '', '');
 
@@ -75,7 +76,7 @@ describe('Login', () => {
     expect(mocks.authSelect).toHaveBeenCalledWith('m2');
 
     expect(await screen.findByText('Saisissez le code')).toBeTruthy();
-    const validate = screen.getByRole('button', { name: new RegExp(`^\\s*${t('common.submit')}$`) }) as HTMLButtonElement;
+    const validate = screen.getByRole('button', { name: tr('common.submit', undefined, { whole: true }) }) as HTMLButtonElement;
     expect(validate.disabled).toBe(true);
     await user.type(container.querySelector('input.code-input')!, '123456');
     await user.click(validate);
@@ -87,7 +88,7 @@ describe('Login', () => {
     const user = userEvent.setup();
     mocks.authStart.mockResolvedValue({ kind: 'waiting', prompt: '' } satisfies AuthStep);
     render(<Login settings={settings({ lastUsername: 'jane', tenantSubdomain: 'acme', identityUrl: 'https://id.example' })} onLoggedIn={() => {}} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }));
+    await user.click(screen.getByRole('button', { name: tr('login.sign_in_2') }));
     expect(mocks.authStart).toHaveBeenCalledWith('jane', '', 'acme', 'https://id.example');
   });
 
@@ -95,9 +96,9 @@ describe('Login', () => {
     const user = userEvent.setup();
     mocks.authStart.mockRejectedValue(new Error('Identifiants invalides'));
     render(<Login settings={settings({ lastUsername: 'jane' })} onLoggedIn={() => {}} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }));
+    await user.click(screen.getByRole('button', { name: tr('login.sign_in_2') }));
     expect(await screen.findByText('Identifiants invalides')).toBeTruthy();
-    expect(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) })).toBeTruthy();
+    expect(screen.getByRole('button', { name: tr('login.sign_in_2') })).toBeTruthy();
   });
 
   it('follows asynchronous authentication events (push approved)', async () => {
@@ -121,7 +122,7 @@ describe('Login', () => {
     const name = screen.getByPlaceholderText(t('login.username_placeholder')) as HTMLInputElement;
     expect(name.value).toBe('');
     await user.type(name, 'bob@globex');
-    await user.click(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }));
+    await user.click(screen.getByRole('button', { name: tr('login.sign_in_2') }));
     expect(mocks.authStart).toHaveBeenCalledWith('bob@globex', '', '', '');
     expect(onLoggedIn).toHaveBeenCalledTimes(1);
   });
@@ -162,7 +163,7 @@ describe('Login', () => {
     mocks.authStart.mockResolvedValueOnce({ kind: 'mechanisms', prompt: '', mechanisms: [{ id: 'm1', name: 'push', label: 'Push' }] } satisfies AuthStep);
     mocks.authSelect.mockReturnValue(new Promise((_, rej) => (rejectSelect = rej)));
     render(<Login settings={settings({ lastUsername: 'jane' })} onLoggedIn={() => {}} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }));
+    await user.click(screen.getByRole('button', { name: tr('login.sign_in_2') }));
     await user.click(await screen.findByRole('button', { name: /Push/ }));
     // Back while the choice is being sent.
     await user.click(screen.getByTitle(t('common.cancel')));
@@ -170,7 +171,7 @@ describe('Login', () => {
     // A new sign-in starts, still running when the canceled request fails.
     let resolveStart!: (s: AuthStep) => void;
     mocks.authStart.mockReturnValueOnce(new Promise((res) => (resolveStart = res)));
-    const signIn = screen.getByRole('button', { name: new RegExp(t('login.sign_in_2')) }) as HTMLButtonElement;
+    const signIn = screen.getByRole('button', { name: tr('login.sign_in_2') }) as HTMLButtonElement;
     await user.click(signIn);
     await act(async () => rejectSelect(new Error('context canceled')));
     expect(screen.queryByText('context canceled')).toBeNull();

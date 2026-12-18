@@ -10,6 +10,7 @@ import { canDetach, detachUnavailable, tabMenuItems } from '../app/tiles/tabMenu
 import { initialLayout, insertTab } from '../app/tiles/layout';
 import type { SessionTab } from '../sessions';
 import PsmTab, { PsmTabProps } from './PsmTab';
+import { tr } from '../test/render';
 
 const mocks = vi.hoisted(() => ({ psmOpenInBrowser: vi.fn(), psmFocus: vi.fn(), setConfirmCloseSession: vi.fn() }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), api: mocks }));
@@ -99,22 +100,22 @@ describe('PsmTab', () => {
     const user = userEvent.setup();
     render(<PsmTab {...props({ window: false, status: 'closed' })} />);
     expect(notice()).toBe(t('psm.browser_only'));
-    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    await user.click(screen.getByRole('button', { name: tr('psm.open_in_browser') }));
     expect(mocks.psmOpenInBrowser).toHaveBeenCalledWith('psm-1');
     expect(screen.getByText(t('psm.opened_in_browser'))).toBeTruthy();
-    expect(screen.queryByRole('button', { name: new RegExp(t('psm.open_in_browser')) })).toBeNull();
+    expect(screen.queryByRole('button', { name: tr('psm.open_in_browser') })).toBeNull();
   });
 
   it('offers the browser again after Reload (a new one-time request)', async () => {
     const user = userEvent.setup();
     const p = props({ window: false, status: 'closed' });
     const { rerender } = render(<PsmTab {...p} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    await user.click(screen.getByRole('button', { name: tr('psm.open_in_browser') }));
     expect(screen.getByText(t('psm.opened_in_browser'))).toBeTruthy();
     // Reload: the same tab connects again, and gets a new request for the same gateway.
     rerender(<PsmTab {...p} status="connecting" url={undefined} window={undefined} />);
     rerender(<PsmTab {...p} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    await user.click(screen.getByRole('button', { name: tr('psm.open_in_browser') }));
     expect(mocks.psmOpenInBrowser).toHaveBeenCalledTimes(2);
   });
 
@@ -123,9 +124,9 @@ describe('PsmTab', () => {
     mocks.psmOpenInBrowser.mockRejectedValue(new Error('expired'));
     const p = props({ window: false, status: 'closed' });
     render(<PsmTab {...p} />);
-    await user.click(screen.getByRole('button', { name: new RegExp(t('psm.open_in_browser')) }));
+    await user.click(screen.getByRole('button', { name: tr('psm.open_in_browser') }));
     expect(screen.getByText('expired')).toBeTruthy();
-    await user.click(screen.getAllByRole('button', { name: new RegExp(t('psm.reload').replace(/[()]/g, '\\$&')) }).at(-1)!);
+    await user.click(screen.getAllByRole('button', { name: tr('psm.reload') }).at(-1)!);
     expect(p.onReload).toHaveBeenCalled();
   });
 
@@ -136,7 +137,7 @@ describe('PsmTab', () => {
     const p = props({ url: undefined, window: undefined, status: 'error' });
     render(<PsmTab {...p} />);
     expect(screen.getByText('no gateway')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: new RegExp(t('common.reconnect')) }));
+    await user.click(screen.getByRole('button', { name: tr('common.reconnect') }));
     expect(p.onReload).toHaveBeenCalledOnce();
     await user.click(screen.getByRole('button', { name: t('rdp.disconnect') }));
     expect(p.onClose).toHaveBeenCalledOnce();

@@ -53,7 +53,9 @@ func TestMain(m *testing.M) {
 		os.Setenv("TMP", dir)
 		os.Setenv("TEMP", dir)
 	}
+	stopPlatform := startFakePlatform()
 	code := m.Run()
+	stopPlatform()
 	stopPG()
 	os.RemoveAll(tmp)
 	os.Exit(code)

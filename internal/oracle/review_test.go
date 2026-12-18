@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sijms/go-ora/v2/network"
@@ -90,32 +91,127 @@ func TestStoreClosesReplacedTab(t *testing.T) {
 	}
 }
 
-// fakeDriver stands for go-ora in the console tests: statements and COMMIT
-// answer what the test says.
+// fakeDriver stands for go-ora in the console and data editor tests:
+// statements, queries and COMMIT answer what the test says; every call is
+// recorded with its arguments (fake_test.go).
 type fakeDriver struct {
 	exec      func(query string) error
 	commitErr error
+
+	// query answers the queries (nil: no rows); affected is the row count
+	// of the statements (1 when nil); output is the DBMS_OUTPUT buffer.
+	query    func(query string, args []any) ([]string, [][]driver.Value, error)
+	affected func(query string) int64
+
+	mu       sync.Mutex
+	output   []string
+	calls    []fakeCall
+	begins   int
+	commits  int
+	rollback int
+}
+
+// fakeCall is a statement or query received by the driver.
+type fakeCall struct {
+	query string
+	args  []any
 }
 
 func (d *fakeDriver) Connect(context.Context) (driver.Conn, error) { return &fakeConn{d}, nil }
 func (d *fakeDriver) Driver() driver.Driver                        { return nil }
 
+func (d *fakeDriver) record(q string, nv []driver.NamedValue) []any {
+	args := make([]any, len(nv))
+	for i, v := range nv {
+		args[i] = v.Value
+	}
+	d.mu.Lock()
+	d.calls = append(d.calls, fakeCall{q, args})
+	d.mu.Unlock()
+	return args
+}
+
 type fakeConn struct{ d *fakeDriver }
 
 func (c *fakeConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("no prepare") }
 func (c *fakeConn) Close() error                        { return nil }
-func (c *fakeConn) Begin() (driver.Tx, error)           { return fakeTx{c.d}, nil }
-func (c *fakeConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
-	if err := c.d.exec(q); err != nil {
-		return nil, err
+func (c *fakeConn) Begin() (driver.Tx, error) {
+	c.d.mu.Lock()
+	c.d.begins++
+	c.d.mu.Unlock()
+	return fakeTx{c.d}, nil
+}
+
+// CheckNamedValue takes every argument as it is (sql.Out included).
+func (c *fakeConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
+func (c *fakeConn) ExecContext(_ context.Context, q string, nv []driver.NamedValue) (driver.Result, error) {
+	args := c.d.record(q, nv)
+	if strings.Contains(q, "DBMS_OUTPUT.GET_LINE") {
+		c.d.mu.Lock()
+		defer c.d.mu.Unlock()
+		line, status := args[0].(sql.Out).Dest.(*sql.NullString), args[1].(sql.Out).Dest.(*int64)
+		if len(c.d.output) == 0 {
+			*status = 1
+			return driver.RowsAffected(0), nil
+		}
+		*line, *status = sql.NullString{String: c.d.output[0], Valid: true}, 0
+		c.d.output = c.d.output[1:]
+		return driver.RowsAffected(0), nil
+	}
+	if c.d.exec != nil {
+		if err := c.d.exec(q); err != nil {
+			return nil, err
+		}
+	}
+	if c.d.affected != nil {
+		return driver.RowsAffected(c.d.affected(q)), nil
 	}
 	return driver.RowsAffected(1), nil
 }
 
+func (c *fakeConn) QueryContext(_ context.Context, q string, nv []driver.NamedValue) (driver.Rows, error) {
+	args := c.d.record(q, nv)
+	if c.d.query == nil {
+		return &fakeRows{}, nil
+	}
+	cols, rows, err := c.d.query(q, args)
+	if err != nil {
+		return nil, err
+	}
+	return &fakeRows{cols: cols, rows: rows}, nil
+}
+
+type fakeRows struct {
+	cols []string
+	rows [][]driver.Value
+}
+
+func (r *fakeRows) Columns() []string { return r.cols }
+func (r *fakeRows) Close() error      { return nil }
+func (r *fakeRows) Next(dest []driver.Value) error {
+	if len(r.rows) == 0 {
+		return io.EOF
+	}
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
+	return nil
+}
+
 type fakeTx struct{ d *fakeDriver }
 
-func (t fakeTx) Commit() error   { return t.d.commitErr }
-func (t fakeTx) Rollback() error { return nil }
+func (t fakeTx) Commit() error {
+	t.d.mu.Lock()
+	t.d.commits++
+	t.d.mu.Unlock()
+	return t.d.commitErr
+}
+func (t fakeTx) Rollback() error {
+	t.d.mu.Lock()
+	t.d.rollback++
+	t.d.mu.Unlock()
+	return nil
+}
 
 // fakeConsole is a console of tab "t" connected through d.
 func fakeConsole(t *testing.T, d *fakeDriver) (*Manager, *console) {

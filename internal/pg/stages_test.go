@@ -2,13 +2,18 @@ package pg
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"privsock/internal/netproxy"
+	"privsock/internal/sqldb"
 )
 
 // A proxy that accepts the connection and the credentials but never answers
@@ -141,5 +146,71 @@ func TestStagesDetachedAfterOpen(t *testing.T) {
 	defer mu.Unlock()
 	if len(lines) > 0 {
 		t.Fatalf("later connection traced as Open's:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// A refusal of the proxy that comes late (it first tries to reach the
+// target): reported as the proxy's refusal, after the session stage, and the
+// other addresses of the host are not tried.
+func TestLateProxyRefusal(t *testing.T) {
+	defer func(d time.Duration, l func(context.Context, string) ([]string, error)) {
+		connectTimeout, lookupHost = d, l
+	}(connectTimeout, lookupHost)
+	// Hermetic: never the proxy of the machine for the name below.
+	old := netproxy.Current()
+	if err := netproxy.Configure(netproxy.Config{Mode: netproxy.ModeNone}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = netproxy.Configure(old) }()
+	connectTimeout = 20 * time.Second
+	delay := 2 * time.Second // the proxy's answer, well within connectTimeout
+	// The host has two addresses.
+	lookupHost = func(context.Context, string) ([]string, error) { return []string{"127.0.0.1", "127.0.0.1"}, nil }
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var attempts atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			attempts.Add(1)
+			go func() {
+				defer c.Close()
+				buf := make([]byte, 1024)
+				_, _ = c.Read(buf) // startup message
+				time.Sleep(delay)
+				msg := "SFATAL\x00C08001\x00MDPA_CREATE_TUNNEL_TARGET_UNREACHABLE - The target could not be reached.\x00\x00"
+				out := append([]byte{'E', 0, 0, 0, 0}, msg...)
+				binary.BigEndian.PutUint32(out[1:5], uint32(len(out)-1))
+				_, _ = c.Write(out)
+			}()
+		}
+	}()
+	var stages []string
+	var mu sync.Mutex
+	m := NewManager()
+	defer m.CloseAll()
+	start := time.Now()
+	_, err = m.Open("t", ConnParams{Host: "proxy.test", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable",
+		OnStage: func(s string) { mu.Lock(); stages = append(stages, s); mu.Unlock() }})
+	if err == nil || err.Error() != "connexion PostgreSQL refusée\u00a0: DPA_CREATE_TUNNEL_TARGET_UNREACHABLE - The target could not be reached." {
+		t.Fatalf("err = %v", err)
+	}
+	if took := time.Since(start); took < delay || took > delay+10*time.Second {
+		t.Fatalf("took %s", took)
+	}
+	if n := attempts.Load(); n != 1 {
+		t.Fatalf("%d attempts, want 1", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stages) != 1 || stages[0] != sqldb.StageSession {
+		t.Fatalf("stages %v", stages)
 	}
 }

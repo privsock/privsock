@@ -5,42 +5,30 @@ package sshterm
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/pem"
 	"errors"
 	"io"
 	"io/fs"
 	mrand "math/rand"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"privsock/internal/files"
+	"privsock/internal/testutil/sshtest"
 )
 
 // openTestSFTP opens an SFTP session on a fresh test server.
 func openTestSFTP(t *testing.T, engine string) *SFTP {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	block, err := ssh.MarshalPrivateKey(priv, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sshPub, _ := ssh.NewPublicKey(pub)
+	keyPEM, sshPub := sshtest.NewClientKey(t)
 	user := "john@example.cloud.1#acme@ec2-user@10.0.0.1"
-	host, portStr, _ := net.SplitHostPort(startServer(t, sshPub, user))
-	port, _ := strconv.Atoi(portStr)
+	srv := startServer(t, sshPub, user, false)
 	m := NewManager(t.TempDir(), &recorder{closed: make(chan string, 1)})
-	s, err := m.OpenSFTP(Params{Engine: engine, Host: host, Port: port, User: user, PrivateKey: pem.EncodeToMemory(block)})
+	s, err := m.OpenSFTP(Params{Engine: engine, Host: srv.Host, Port: srv.Port, User: user, PrivateKey: keyPEM})
 	if err != nil {
 		t.Fatal(err)
 	}

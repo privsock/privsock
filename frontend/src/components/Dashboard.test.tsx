@@ -5,6 +5,7 @@ import type { Connection } from '../api';
 import { t } from '../i18n';
 import Dashboard from './Dashboard';
 import { shortcutLabel } from '../shortcuts';
+import { tr } from '../test/render';
 
 afterEach(cleanup);
 
@@ -25,8 +26,8 @@ function dashboard(extra: Partial<React.ComponentProps<typeof Dashboard>> = {}) 
 describe('Dashboard home', () => {
   it('shows an empty state with search, new entry and the shortcuts', async () => {
     const p = dashboard();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('dashboard.search_machines')) }));
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('app.new_entry')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('dashboard.search_machines') }));
+    await userEvent.click(screen.getByRole('button', { name: tr('app.new_entry') }));
     expect(p.onFocusSearch).toHaveBeenCalledOnce();
     expect(p.onNewEntry).toHaveBeenCalledOnce();
     expect(screen.getByText(shortcutLabel('Mod+F'))).toBeTruthy();
@@ -55,7 +56,7 @@ describe('Connection detail', () => {
   it('has one Open button and the other actions in the "⋯" menu', async () => {
     const c = conn('srv01');
     const p = dashboard({ selectedConn: c, connections: [c] });
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(`^\\s*${t('common.open')}$`) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.open', undefined, { whole: true }) }));
     expect(p.onConnect).toHaveBeenCalledWith(c);
     await userEvent.click(screen.getByRole('button', { name: t('dashboard.more_actions') }));
     expect(p.menuFor).toHaveBeenCalledWith(c);
@@ -72,13 +73,13 @@ describe('Connection detail', () => {
   it('shows the progress, then a persistent error with Retry', async () => {
     const c = conn('srv01');
     const busy = dashboard({ selectedConn: c, connections: [c], connecting: new Set(['srv01']) });
-    expect((screen.getByRole('button', { name: new RegExp(t('dashboard.connecting')) }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: tr('dashboard.connecting') }) as HTMLButtonElement).disabled).toBe(true);
     expect(busy.onConnect).not.toHaveBeenCalled();
     cleanup();
 
     const p = dashboard({ selectedConn: c, connections: [c], errors: { srv01: 'gateway refused' } });
     expect(screen.getByRole('alert').textContent).toContain('gateway refused');
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('common.retry')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.retry') }));
     expect(p.onConnect).toHaveBeenCalledWith(c);
     await userEvent.click(screen.getByRole('button', { name: t('common.close') }));
     expect(p.onDismissError).toHaveBeenCalledWith('srv01');

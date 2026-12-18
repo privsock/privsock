@@ -32,17 +32,6 @@ func sleeper(cleaned *atomic.Int64) *Command {
 	return &Command{Path: "sh", Args: []string{"-c", "sleep 30"}, Cleanup: func() { cleaned.Add(1) }}
 }
 
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // A session closed while its backend is being created must not leak it
 // (process, key file, Command.Cleanup such as a temporary wallet).
 // Not parallel: testHookOpened is global.

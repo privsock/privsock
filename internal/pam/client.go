@@ -4,11 +4,14 @@ package pam
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	jwt "github.com/golang-jwt/jwt/v5"
 
@@ -245,6 +248,8 @@ func (c *Client) ListAssetsProgress(progress func(read int, snapshot func() []As
 // are skipped; the list is sorted by name.
 func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 	out := make([]Asset, 0, len(list))
+	seen := map[string]assetKey{}  // connection IDs given so far
+	targets := map[assetKey]bool{} // targets listed so far
 	for _, a := range list {
 		if a == nil {
 			continue
@@ -271,6 +276,16 @@ func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 		if id == "" {
 			id = proto + ":" + a.Username + "@" + address
 		}
+		key := assetKey{proto, strings.ToLower(address), a.Username, a.NetworkName}
+		prev, taken := seen[id]
+		switch {
+		case taken && prev == key, a.AssetID == "" && targets[key]:
+			continue // the same target listed twice
+		case taken:
+			id = uniqueID(id, key, prev, seen)
+		}
+		seen[id] = key
+		targets[key] = true
 		out = append(out, Asset{
 			ID:           id,
 			Name:         name,
@@ -292,6 +307,34 @@ func portalAssets(list []*assetsmodels.IdsecAccessAssetsAsset) []Asset {
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
+}
+
+// assetKey is what tells two targets of the portal apart.
+type assetKey struct{ protocol, address, user, network string }
+
+// uniqueID gives a target whose ID is already taken by another one (two ZSP
+// entries of the same user and address without asset ID, through different
+// networks or protocols) an ID of its own, stable across fetches: the ID
+// followed by its network, else its protocol, else a number.
+func uniqueID(id string, key, taken assetKey, seen map[string]assetKey) string {
+	var candidates []string
+	if key.network != "" && key.network != taken.network {
+		candidates = append(candidates, id+"#"+key.network)
+	}
+	if key.protocol != taken.protocol {
+		candidates = append(candidates, id+"~"+key.protocol)
+	}
+	for _, c := range candidates {
+		if _, used := seen[c]; !used {
+			return c
+		}
+	}
+	for n := 2; ; n++ {
+		c := fmt.Sprintf("%s~%d", id, n)
+		if _, used := seen[c]; !used {
+			return c
+		}
+	}
 }
 
 func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
@@ -322,7 +365,7 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 	}
 	hint := strings.ToLower(a.PlatformType + " " + a.OsType + " " + a.PlatformID + " " + a.AssetType)
 	switch {
-	case strings.Contains(hint, "windows") || strings.Contains(hint, "win"):
+	case windowsHint(a.PlatformType, a.OsType, a.PlatformID, a.AssetType):
 		return "rdp"
 	case strings.Contains(hint, "unix") || strings.Contains(hint, "linux") || strings.Contains(hint, "ssh"):
 		return "ssh"
@@ -336,13 +379,58 @@ func inferProtocol(a *assetsmodels.IdsecAccessAssetsAsset) string {
 	return ""
 }
 
+// windowsHint tells whether a platform / OS name designates Windows: one of
+// its words starts with "win" (Windows, WinServerLocal, WinDomain, Win2019,
+// JCORP-WindowsDomainAccount), not merely contains it (Darwin, Twin).
+// Words are split on non-alphanumerics and on lower-to-upper case changes.
+func windowsHint(names ...string) bool {
+	for _, name := range names {
+		start := 0
+		for i, r := range name {
+			boundary := !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			if !boundary && i > 0 && unicode.IsUpper(r) {
+				prev, _ := utf8.DecodeLastRuneInString(name[:i])
+				boundary = unicode.IsLower(prev)
+			}
+			if boundary {
+				if hasWinPrefix(name[start:i]) {
+					return true
+				}
+				start = i
+				if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+					start = i + utf8.RuneLen(r)
+				}
+			}
+		}
+		if hasWinPrefix(name[start:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWinPrefix(word string) bool { return len(word) >= 3 && strings.EqualFold(word[:3], "win") }
+
 // MFACachingDBPassword returns an MFA caching (short-lived) password for the
 // database proxy.
 func (c *Client) MFACachingDBPassword() (string, error) {
 	if _, err := c.currentToken(); err != nil {
 		return "", err
 	}
-	return c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-DB"})
+	return secret(c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-DB"}))
+}
+
+// secret refuses an empty MFA caching secret: the SDK takes a blank answer
+// of the platform for a password or a key, which would only fail later at
+// the gateway with a misleading message.
+func secret(s string, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(s) == "" {
+		return "", i18n.Error("pam.mfa_caching_secret_empty")
+	}
+	return s, nil
 }
 
 // MFACachingPassword returns an MFA caching (short-lived) password for RDP.
@@ -350,7 +438,7 @@ func (c *Client) MFACachingPassword() (string, error) {
 	if _, err := c.currentToken(); err != nil {
 		return "", err
 	}
-	return c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-RDP"})
+	return secret(c.sso.ShortLivedPassword(&ssomodels.IdsecSIASSOGetShortLivedPassword{Service: "DPA-RDP"}))
 }
 
 // MFACachingSSHKey returns the MFA caching SSH private key (OpenSSH format).
@@ -358,10 +446,10 @@ func (c *Client) MFACachingSSHKey() (string, error) {
 	if _, err := c.currentToken(); err != nil {
 		return "", err
 	}
-	return c.sso.ShortLivedSshKey(&ssomodels.IdsecSIASSOGetSSHKey{
+	return secret(c.sso.ShortLivedSshKey(&ssomodels.IdsecSIASSOGetSSHKey{
 		Format:       ssomodels.OpenSSH,
 		OutputFormat: ssomodels.SSHKeyOutputFormatRaw,
-	})
+	}))
 }
 
 // RDPFileRequest describes the target of a generated .rdp file.
@@ -395,11 +483,17 @@ func (c *Client) RDPFile(req RDPFileRequest) (string, error) {
 		return "", err
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.rdp"))
-	if len(matches) == 0 {
+	if len(matches) == 0 || emptyFile(matches[0]) {
 		_ = os.RemoveAll(dir)
 		return "", i18n.Error("pam.pam_returned_no_rdp")
 	}
 	return matches[0], nil
+}
+
+// emptyFile tells whether a file holds nothing but blanks (or cannot be read).
+func emptyFile(path string) bool {
+	data, err := os.ReadFile(path)
+	return err != nil || strings.TrimSpace(string(data)) == ""
 }
 
 // withWorkflow reads the access workflow of an asset: whether a reason is

@@ -168,6 +168,9 @@ export function createEditor(parent: HTMLElement, doc: string, cmds: { current: 
   return view;
 }
 
+/** Range of the execution mark now (it follows the edits made while the statement runs). */
+export const execRange = (view: EditorView): MarkRange | null => view.state.field(marks).exec;
+
 /** Marks an error at a document offset (the word starting there) and moves the cursor to it. */
 export function markError(view: EditorView, offset: number) {
   const doc = view.state.doc;

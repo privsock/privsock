@@ -376,6 +376,9 @@ func quoteString(s string, noBackslash bool) string {
 // literal is the SQL literal of a cell value (string, nil, JSON number or
 // boolean: sqldb.FormatValue).
 func literal(v interface{}, noBackslash bool) string {
+	if b, ok := v.([]byte); ok {
+		return hexLiteral(b) // binary column (decodeBinary)
+	}
 	if s, ok := sqldb.FormatValue(v, true); ok {
 		return quoteString(s, noBackslash)
 	}

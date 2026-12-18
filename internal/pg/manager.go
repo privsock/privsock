@@ -348,6 +348,9 @@ func metaCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), metaTimeout)
 }
 
+// lookupHost resolves the name of a direct route (a variable for the tests).
+var lookupHost = net.DefaultResolver.LookupHost
+
 // throughNetworkProxy routes the connections with the network proxy
 // configuration (netproxy): through a proxy, the name is not resolved here
 // (the proxy does it; the local DNS may not know it) and the tunnel is opened
@@ -358,7 +361,7 @@ func throughNetworkProxy(cfg *pgconn.Config) {
 		if !netproxy.RouteFor(host, port).Direct() {
 			return []string{host}, nil
 		}
-		return net.DefaultResolver.LookupHost(ctx, host)
+		return lookupHost(ctx, host)
 	}
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if h, _, err := net.SplitHostPort(addr); err == nil && net.ParseIP(h) != nil {

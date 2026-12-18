@@ -35,6 +35,17 @@ func TestCheckGatewayURL(t *testing.T) {
 	if err := CheckGatewayURL("https://gw.vault.corp.test/", "", "acme.vault.corp.test"); err != nil {
 		t.Errorf("vault domain refused: %v", err)
 	}
+	// Never a public suffix: a vault host "vault.co.uk" does not allow every
+	// domain under co.uk, nor a platform domain "com.au" every one under it.
+	if err := CheckGatewayURL("https://evil.co.uk/", "", "vault.co.uk"); err == nil {
+		t.Error("public suffix of the vault host accepted")
+	}
+	if err := CheckGatewayURL("https://evil.com.au/", "com.au", ""); err == nil {
+		t.Error("public suffix as platform domain accepted")
+	}
+	if err := CheckGatewayURL("https://gw.vault.co.uk/", "", "acme.vault.co.uk"); err != nil {
+		t.Errorf("registrable vault domain refused: %v", err)
+	}
 	// Never a whole top-level domain (platform "cloud", vault "acme.cloud").
 	if err := CheckGatewayURL("https://evil.cloud/", "cloud", "acme.cloud"); err == nil {
 		t.Error("top-level domain accepted")

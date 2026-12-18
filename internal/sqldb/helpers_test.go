@@ -99,3 +99,17 @@ func TestPrivilege(t *testing.T) {
 		}
 	}
 }
+
+// Index columns that are columns of the table are quoted as names, whatever
+// their characters; expressions and unknown entries are kept.
+func TestQuoteColumns(t *testing.T) {
+	q := func(s string) string { return "[" + s + "]" }
+	got := QuoteColumns([]string{"a b", `x"y`, "lower(a b)", "id DESC", "id", "b(10)"}, []string{"id", "a b", `x"y`}, q)
+	want := []string{"[a b]", `[x"y]`, "lower(a b)", "id DESC", "[id]", "b(10)"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if got := QuoteColumns(nil, nil, q); len(got) != 0 {
+		t.Fatalf("%q", got)
+	}
+}

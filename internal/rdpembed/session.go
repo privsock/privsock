@@ -6,6 +6,7 @@ package rdpembed
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -109,6 +110,7 @@ type viewer struct {
 	buf        []byte // output buffer of the bundles, reused (written by the viewer's writer only)
 	acked      atomic.Int64
 	ackCh      chan struct{} // capacity 1
+	ackTimeout time.Duration // Session.ackTimeout when registered
 }
 
 // Pacing of the bundles sent to a viewer (see serveViewer).
@@ -171,7 +173,7 @@ func essentialText(payload []byte) bool {
 
 // waitWindow blocks until the viewer has drawn enough of what was sent.
 func (v *viewer) waitWindow() bool {
-	timeout := time.NewTimer(ackTimeout)
+	timeout := time.NewTimer(v.ackTimeout)
 	defer timeout.Stop()
 	// One bundle may be in flight while the viewer draws the previous one
 	// (a full HiDPI frame is ~20 MB, more than flowWindow).
@@ -246,6 +248,8 @@ type Session struct {
 
 	clipboard Clipboard // nil: no shared clipboard
 	clip      clipState
+
+	ackTimeout time.Duration // guarded by mu; 0: the ackTimeout constant (tests set it)
 }
 
 // ---------------------------------------------------------------- engine callbacks
@@ -870,6 +874,7 @@ func (s *Session) serveViewer(w http.ResponseWriter, r *http.Request) {
 func (s *Session) registerViewer(conn *websocket.Conn) *viewer {
 	v := &viewer{conn: conn, wake: make(chan struct{}, 1), done: make(chan struct{}), ackCh: make(chan struct{}, 1)}
 	s.mu.Lock()
+	v.ackTimeout = cmp.Or(s.ackTimeout, ackTimeout)
 	v.texts = append(v.texts, s.stateMessageLocked())
 	if s.capsKnownLocked() {
 		v.texts = append(v.texts, s.capsMessageLocked())

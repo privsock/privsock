@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"privsock/internal/files"
 	"privsock/internal/launch"
@@ -54,7 +55,15 @@ type sftpTab struct {
 	end   func() // ends the session: s.Close (the tests: their in-memory connection)
 	queue chan *transferJob
 	stop  chan struct{}
+	// done is closed when the transfer runner has returned (nil: not
+	// waited for).
+	done chan struct{}
 }
+
+// sftpCloseGrace bounds how long closing a tab waits for its transfers to
+// end (a canceled copy removes its partial file through the session) before
+// ending the session (which interrupts a stalled request).
+const sftpCloseGrace = 2 * time.Second
 
 type transferJob struct {
 	t       Transfer
@@ -122,7 +131,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 	}
 	s := a.store.Settings()
 	st.stage(stageGateway)
-	gateway := launch.SSHGateway(claims.Subdomain, claims.PlatformDomain)
+	gateway := sshGatewayHost(claims)
 	port, err := sshGatewayPort(gateway)
 	if err != nil {
 		return SFTPInfo{}, err
@@ -148,7 +157,7 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 		remoteHome = "/"
 	}
 	localHome, _ := os.UserHomeDir()
-	tab := &sftpTab{s: sess, end: sess.Close, queue: make(chan *transferJob, 256), stop: make(chan struct{})}
+	tab := &sftpTab{s: sess, end: sess.Close, queue: make(chan *transferJob, 256), stop: make(chan struct{}), done: make(chan struct{})}
 	var old *sftpTab
 	kept := a.keepOpened(op, func() {
 		a.fx.mu.Lock()
@@ -199,10 +208,17 @@ func (a *App) dropSFTPTabLocked(tabID string) {
 	}
 }
 
-// close stops the transfer runner (the transfers still queued end as
-// canceled) and ends the session.
+// close stops the transfer runner (the transfers, canceled by the caller,
+// end as canceled), lets the running one remove its partial file, and ends
+// the session.
 func (t *sftpTab) close() {
 	close(t.stop)
+	if t.done != nil {
+		select {
+		case <-t.done:
+		case <-time.After(sftpCloseGrace):
+		}
+	}
 	t.end()
 }
 
@@ -397,6 +413,9 @@ func (a *App) forgetJob(j *transferJob) {
 // is closed, the transfers still queued (canceled by the close) end as
 // canceled.
 func (a *App) runTransfers(tab *sftpTab) {
+	if tab.done != nil {
+		defer close(tab.done)
+	}
 	for {
 		select {
 		case <-tab.stop:

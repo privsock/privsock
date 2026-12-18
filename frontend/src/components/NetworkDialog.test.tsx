@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import { connectionMenu } from '../app/treeMenus';
 import NetworkDialog, { NetworkValue } from './NetworkDialog';
 import { plain } from '../testText';
+import { tr } from '../test/render';
 
 const mocks = vi.hoisted(() => ({
   listNetworks: vi.fn(),
@@ -92,18 +93,18 @@ describe('network of a connection', () => {
     const onEdit = vi.fn();
     render(<NetworkValue c={conn({ networkName: 'dmz', networkSource: 'override' })} onEdit={onEdit} />);
     expect(screen.getByText('dmz')).toBeTruthy();
-    expect(screen.getByText(new RegExp(t('network.from_override')))).toBeTruthy();
+    expect(screen.getByText(tr('network.from_override'))).toBeTruthy();
     await act(() => userEvent.click(screen.getByRole('button', { name: t('network.edit') })));
     expect(onEdit).toHaveBeenCalledOnce();
     cleanup();
 
     render(<NetworkValue c={conn({ networkName: 'dmz', networkSource: 'portal' })} onEdit={onEdit} />);
-    expect(screen.getByText(new RegExp(t('network.from_portal')))).toBeTruthy();
+    expect(screen.getByText(tr('network.from_portal'))).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();
 
     render(<NetworkValue c={conn({ source: 'local', networkName: 'own', networkSource: 'portal' })} onEdit={onEdit} />);
-    expect(screen.getByText(new RegExp(t('network.from_entry')))).toBeTruthy();
+    expect(screen.getByText(tr('network.from_entry'))).toBeTruthy();
     expect(screen.getByRole('button', { name: t('network.edit') })).toBeTruthy();
   });
 

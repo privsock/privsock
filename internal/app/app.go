@@ -272,8 +272,9 @@ func (a *App) start(ui shell) {
 	}
 }
 
-// tokenWatchInterval is how often the platform token's expiry is checked.
-const tokenWatchInterval = 15 * time.Second
+// tokenWatchInterval is how often the platform token's expiry is checked
+// (a variable for the tests).
+var tokenWatchInterval = 15 * time.Second
 
 // watchToken tells the UI when the platform token's expiry changes: the SDK
 // refreshes the token by itself (refresh token) during calls, without the UI
@@ -294,8 +295,9 @@ func (a *App) watchToken(ctx context.Context) {
 
 // tokenRenewAhead: the platform token (about 15 minutes) is renewed when it
 // expires within this delay, longer than the watch interval so that a tick
-// always falls inside the SDK's refresh window (its last minute).
-const tokenRenewAhead = tokenWatchInterval + time.Minute
+// always falls inside the SDK's refresh window (its last minute). A
+// variable for the tests.
+var tokenRenewAhead = tokenWatchInterval + time.Minute
 
 // checkToken renews the tokens about to expire, then emits "auth:tenants"
 // (the signed-in tenants with their token state) if it changed since last,
@@ -507,7 +509,7 @@ func (a *App) resolveTarget(id string) (Connection, *pam.Client, *pam.Claims, er
 
 // sshEndpoint returns the PAM SSH gateway and the connection user of a target.
 func sshEndpoint(claims *pam.Claims, c Connection) (gateway, user string) {
-	return launch.SSHGateway(claims.Subdomain, claims.PlatformDomain),
+	return sshGatewayHost(claims),
 		launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName)
 }
 
@@ -864,9 +866,21 @@ func (a *App) ListConnections(refresh bool) ([]Connection, error) {
 	}
 	wg.Wait()
 
+	// A tenant signed out (or signed in again) during its fetch is left out.
+	a.mu.Lock()
+	for i, t := range list {
+		if !slices.Contains(a.tenants, t) {
+			list[i] = nil
+		}
+	}
+	a.mu.Unlock()
+
 	var fetchErr error
 	var out []Connection
 	for i, t := range list {
+		if t == nil {
+			continue
+		}
 		if errs[i] != nil && fetchErr == nil {
 			if len(list) > 1 {
 				fetchErr = i18n.Errorf("app.unable_to_retrieve_pam_tenant", t.key, errs[i])
@@ -1082,7 +1096,7 @@ func (a *App) ConnectTo(id, machine string, width, height, scale int) (res Conne
 // rdpEmbedding returns the size of an embedded RDP tab (0×0: the external
 // client) and the scale of the session.
 func rdpEmbedding(s store.Settings, width, height, scale int) (int, int, int) {
-	if !rdpembed.Available() || s.RDPClient == "external" || width <= 0 || height <= 0 {
+	if !rdpembed.EngineAvailable() || s.RDPClient == "external" || width <= 0 || height <= 0 {
 		width, height = 0, 0
 	}
 	if s.Resolution() == "logical" || scale < 100 {
@@ -1173,7 +1187,7 @@ func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Setting
 		}()
 	}
 	if s.RDPMode == "rdpfile" {
-		path, err := client.RDPFile(pam.RDPFileRequest{
+		path, err := rdpFiles(client).RDPFile(pam.RDPFileRequest{
 			Address: targetWithPort(c.Address, c.Port, 3389), Domain: c.Domain, TargetUser: c.TargetUser,
 			VaultedAccountID: vaultedAccountID(c), Elevated: s.RDPElevated,
 		})
@@ -1223,12 +1237,12 @@ func (a *App) startRDP(sessionID string, c Connection, s store.Settings, target 
 	st.stage(stageGateway)
 	var freerdp string
 	if !embedded {
-		p, err := launch.FindFreeRDP(s.FreeRDPPath)
+		p, err := findFreeRDP(s.FreeRDPPath)
 		if err != nil && target.RDPFile != "" {
 			// No FreeRDP: hand the file to the system client (mstsc,
 			// Windows App...); it is removed later (launch.RemoveLater).
 			owned = false
-			if err := launch.OpenWithSystem(target.RDPFile); err != nil {
+			if err := openWithSystem(target.RDPFile); err != nil {
 				return "", err
 			}
 			st.stage(stageDone)
@@ -1308,7 +1322,7 @@ func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) (Conne
 func sshInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	gateway, user := sshEndpoint(claims, c)
 	// The port the sessions use lately (443 when 22 did not answer).
-	port := sshterm.KnownGatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
+	port := sshterm.KnownGatewayPort(gateway, sshGatewayPorts...)
 	cmd := fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gateway)
 	if port != launch.SSHGatewayPort {
 		cmd = fmt.Sprintf("ssh -p %d %s@%s", port, launch.ShellQuote(user), gateway)
@@ -1427,7 +1441,26 @@ func (a *App) SaveConnectionMFASSHKey(connectionID string) (string, error) {
 	if err != nil {
 		return "", i18n.Errorf("common.mfa_caching_ssh_key", err)
 	}
-	return path, os.WriteFile(path, []byte(key), 0o600)
+	return path, writePrivateFile(path, []byte(key))
+}
+
+// writePrivateFile writes a secret to path, readable by the user only: an
+// existing file keeps its mode with os.WriteFile (a 0644 one would expose
+// the secret), so its mode is set before the secret goes in.
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // ---------------------------------------------------------------- embedded SSH
@@ -1493,13 +1526,13 @@ func (a *App) SSHStart(tabID, connectionID string, cols, rows int) (err error) {
 // does not answer (blocked by the network or the proxy), remembered a while.
 // Replaced in the tests.
 var sshGatewayPort = func(gateway string) (int, error) {
-	return sshterm.GatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
+	return sshterm.GatewayPort(gateway, sshGatewayPorts...)
 }
 
 // forgetSSHGatewayPort makes the next session probe the gateway's ports
 // again (replaced in the tests).
 var forgetSSHGatewayPort = func(gateway string) {
-	sshterm.ForgetGatewayPort(gateway, launch.SSHGatewayPort, launch.SSHGatewayFallbackPort)
+	sshterm.ForgetGatewayPort(gateway, sshGatewayPorts...)
 }
 
 // SSHWrite forwards keyboard input.

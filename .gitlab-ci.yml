@@ -63,7 +63,7 @@ test:
     paths: [frontend/node_modules]
   before_script:
     - >
-      apt-get update -qq && apt-get install -y -qq nodejs npm openssh-client python3
+      apt-get update -qq && apt-get install -y -qq nodejs npm openssh-client openssh-sftp-server python3
       libgtk-3-dev libwebkit2gtk-4.1-dev >/dev/null
   script:
     # Every text of the interface and of the Go messages must be translated.
@@ -83,11 +83,12 @@ test:
     - GOOS=windows CGO_ENABLED=0 go vet . ./internal/... # Windows code, without waiting for a release
     # PostgreSQL (embedded server of the database tests) refuses to run as
     # root: the tests run as an unprivileged user, and fail instead of
-    # skipping when the server cannot start.
+    # skipping when the server cannot start. With the race detector: the
+    # sessions, transfers and engines are concurrent.
     - useradd -m tester && chown -R tester "$CI_PROJECT_DIR"
     - >
       runuser -u tester -- env HOME=/home/tester PATH="$PATH" PG_TESTS_REQUIRED=1
-      go test -count=1 -tags gtk3 . ./internal/...
+      go test -race -count=1 -tags gtk3 . ./internal/...
 
 # ---------------------------------------------------------------- build
 

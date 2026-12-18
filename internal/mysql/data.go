@@ -138,8 +138,12 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 		return "", i18n.Errorf("pg.not_editable_no_primary", schema, table)
 	}
 	columns := make([]string, len(info.Columns))
+	binary := map[string]bool{}
 	for i, c := range info.Columns {
 		columns[i] = c.Name
+		if isBinaryType(c.Type) {
+			binary[c.Name] = true
+		}
 	}
 	qname := qualify(schema, table)
 	type stmt struct {
@@ -150,6 +154,7 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	}
 	var stmts []stmt
 	for _, ch := range changes {
+		ch.Key, ch.Values = decodeBinary(ch.Key, binary), decodeBinary(ch.Values, binary)
 		switch ch.Kind {
 		case "insert":
 			cols := sqldb.OrderedKeys(ch.Values, columns)
@@ -234,8 +239,11 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 }
 
 // arg is the driver argument of a cell value (string, nil, JSON number or
-// boolean: sqldb.FormatValue), sent as text.
+// boolean: sqldb.FormatValue, sent as text; bytes of a binary column).
 func arg(v interface{}) any {
+	if b, ok := v.([]byte); ok {
+		return b // binary column (decodeBinary)
+	}
 	if s, ok := sqldb.FormatValue(v, true); ok {
 		return s
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"time"
 )
 
 // Forwarder listens on 127.0.0.1 and connects each client to a target with
@@ -12,6 +13,7 @@ import (
 type Forwarder struct {
 	ln     net.Listener
 	target string
+	grace  time.Duration // halfCloseGrace when the forwarder started
 	once   sync.Once
 }
 
@@ -21,7 +23,7 @@ func Forward(target string) (*Forwarder, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &Forwarder{ln: ln, target: target}
+	f := &Forwarder{ln: ln, target: target, grace: halfCloseGrace}
 	go f.serve()
 	return f, nil
 }
@@ -50,7 +52,7 @@ func (f *Forwarder) serve() {
 				return
 			}
 			defer up.Close()
-			pipe(c, up)
+			pipe(c, up, f.grace)
 		}()
 	}
 }

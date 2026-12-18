@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
 import { RdpToolbar } from './RdpTab';
 import type { RdpViewHandle } from './RdpView';
+import { escapeRegExp, tr } from '../test/render';
 
 const mocks = vi.hoisted(() => ({
   keyboardInfo: vi.fn(),
@@ -45,7 +46,6 @@ function setup(
   return handle;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const openMenu = () => userEvent.click(screen.getByRole('button', { name: t('rdp.session_options') }));
 
 describe('RdpToolbar', () => {
@@ -71,9 +71,9 @@ describe('RdpToolbar', () => {
     const view = setup({ onKeyboard });
     await openMenu();
     // The item says the current mode; its submenu holds the two choices.
-    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(`${t('rdp.keyboard')}.*${t('rdp.keyboard_mode_physical')}`) }));
-    const physical = screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_physical_keys'))) });
-    const typed = screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_typed_characters'))) });
+    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(`${escapeRegExp(t('rdp.keyboard'))}.*${escapeRegExp(t('rdp.keyboard_mode_physical'))}`) }));
+    const physical = screen.getByRole('menuitemradio', { name: tr('rdp.keyboard_physical_keys') });
+    const typed = screen.getByRole('menuitemradio', { name: tr('rdp.keyboard_typed_characters') });
     expect(physical.getAttribute('aria-checked')).toBe('true');
     expect(typed.getAttribute('aria-checked')).toBe('false');
     expect(physical.textContent).toContain(t('rdp.keyboard_physical_keys_hint'));
@@ -90,8 +90,8 @@ describe('RdpToolbar', () => {
     const onKeyboard = vi.fn();
     setup({ onKeyboard });
     await openMenu();
-    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('rdp.keyboard')) }));
-    await userEvent.click(screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_physical_keys'))) }));
+    await userEvent.click(screen.getByRole('menuitem', { name: tr('rdp.keyboard') }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: tr('rdp.keyboard_physical_keys') }));
     expect(onKeyboard).not.toHaveBeenCalled();
   });
 
@@ -99,8 +99,8 @@ describe('RdpToolbar', () => {
     const onServerLayout = vi.fn();
     setup({ keyboard: 'unicode', serverLayout: 0x40c, onServerLayout });
     await openMenu();
-    await userEvent.click(screen.getByRole('menuitem', { name: new RegExp(t('rdp.keyboard_mode_characters')) }));
-    expect(screen.getByRole('menuitemradio', { name: new RegExp(escape(t('rdp.keyboard_typed_characters'))) }).getAttribute('aria-checked')).toBe('true');
+    await userEvent.click(screen.getByRole('menuitem', { name: tr('rdp.keyboard_mode_characters') }));
+    expect(screen.getByRole('menuitemradio', { name: tr('rdp.keyboard_typed_characters') }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(t('rdp.server_layout_heading'))).toBeTruthy();
     expect(screen.getByRole('menuitemradio', { name: 'French' }).getAttribute('aria-checked')).toBe('true');
     await userEvent.click(screen.getByRole('menuitemradio', { name: 'US' }));
@@ -110,7 +110,7 @@ describe('RdpToolbar', () => {
   it('disables Resolution when the server has no dynamic resolution', async () => {
     setup({ display: false });
     await openMenu();
-    const item = screen.getByRole('menuitem', { name: new RegExp(t('rdp.refresh_resolution')) }) as HTMLButtonElement;
+    const item = screen.getByRole('menuitem', { name: tr('rdp.refresh_resolution') }) as HTMLButtonElement;
     expect(item.disabled).toBe(true);
   });
 

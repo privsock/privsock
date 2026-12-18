@@ -9,6 +9,7 @@ import { connectStages } from './components/connectStages';
 import { ToastProvider } from './components/Toasts';
 import { t } from './i18n';
 import { asFake, deferred } from './test/fakeApi';
+import { tr } from './test/render';
 
 vi.mock('./api', async (orig) => {
   const actual = await orig<typeof import('./api')>();
@@ -169,7 +170,7 @@ describe('App remote desktop reconnection', () => {
     // The session ends; Reconnect fails before any connection step.
     await act(async () => FakeSocket.last!.onmessage?.({ data: JSON.stringify({ t: 'state', s: 'closed', msg: '' }) }));
     fake.connect.mockRejectedValueOnce(new Error('token refused'));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: new RegExp(t('common.reconnect')) })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: tr('common.reconnect') })));
     expect(fake.rdpClose).toHaveBeenCalledWith('s1');
     expect(connectStages.tab('s1')?.error).toBe('token refused');
     // The error card of the tab, not the plain closed banner.

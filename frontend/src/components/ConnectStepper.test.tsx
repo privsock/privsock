@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
 import { ConnectCard, ConnectStepper } from './ConnectStepper';
 import { advance, connectStages, Progress, useConnProgress, useTabProgress } from './connectStages';
+import { tr } from '../test/render';
 
 vi.mock('@wailsio/runtime', () => ({ Events: { On: vi.fn(() => () => {}) }, Clipboard: {} }));
 afterEach(cleanup);
@@ -128,7 +129,7 @@ describe('ConnectCard', () => {
     expect(alert.textContent).toContain('connection refused');
     expect(states()).toEqual(['done', 'failed', 'todo']);
     expect(screen.getByRole('button', { name: 'extra' })).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: new RegExp(t('common.retry')) }));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.retry') }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
 

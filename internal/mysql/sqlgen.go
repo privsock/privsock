@@ -40,6 +40,17 @@ import (
 func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 	nb := m.noBackslash(tabID)
 	switch op.Kind {
+	case "create_index":
+		// The interface sends the names of the chosen columns: a column of
+		// the table is quoted as a name whatever its characters; anything
+		// else stays an expression or a prefix (indexColumn).
+		if pool, err := m.poolOf(tabID, ""); err == nil {
+			ctx, cancel := metaCtx()
+			defer cancel()
+			if d, err := tableDetails(ctx, pool, op.Schema, op.Name, nb); err == nil {
+				op.IndexColumns = sqldb.QuoteColumns(op.IndexColumns, columnNames(d), QuoteIdent)
+			}
+		}
 	case "alter_column", "alter_role", "comment":
 		pool, err := m.poolOf(tabID, "")
 		if err != nil {
@@ -627,4 +638,13 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash b
 		return sqldb.NoChanges(), nil
 	}
 	return strings.Join(out, "\n") + "\n", nil
+}
+
+// columnNames lists the column names of a table.
+func columnNames(d TableDetails) []string {
+	names := make([]string, len(d.Columns))
+	for i, c := range d.Columns {
+		names[i] = c.Name
+	}
+	return names
 }

@@ -178,7 +178,10 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const sqlText = prefix + text + (opts.suffix || '');
     runningRef.current = true;
     setRunning(true);
-    v.dispatch({ effects: [m.setErrorMark.of(null), m.setExecMark.of({ from: base, to: base + text.length })] });
+    // The statement in the editor (a DELIMITER block statement is sent with
+    // text the editor does not have there: the mark stays within the document).
+    const mark = { from: Math.max(0, base), to: Math.min(v.state.doc.length, base + text.length) };
+    v.dispatch({ effects: [m.setErrorMark.of(null), m.setExecMark.of(mark)] });
     const t0 = performance.now();
     let r: QueryResult;
     try {
@@ -192,11 +195,15 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     setLastMs(ms);
     const sets = r.sets || [];
 
-    // Error position: 1-based character position in the executed text.
+    // Error position: 1-based character position in the executed text. Text
+    // typed meanwhile moved the statement: the execution mark followed it (an
+    // edit inside it leaves no reliable position).
     let errorOffset = -1;
-    if (r.error && r.error.position > 0) {
+    if (r.error && r.error.position > 0 && view.current) {
       const off = charPosToOffset(sqlText, r.error.position) - prefix.length;
-      if (off >= 0 && off <= text.length) errorOffset = base + off;
+      const ran = m.execRange(view.current);
+      const shift = !ran ? 0 : ran.to - ran.from === mark.to - mark.from ? ran.from - mark.from : null;
+      if (shift !== null && off >= 0 && off <= text.length) errorOffset = base + shift + off;
     }
     const run: RunResult = { id: outputId++, sets, error: r.error, errorOffset, table: guessTable(text) };
     setResult(run);

@@ -319,6 +319,10 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 			break
 		}
 		set := ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
+		binary := make([]bool, len(cols))
+		for i, c := range set.Columns {
+			binary[i] = isBinaryType(c.Type)
+		}
 		vals := make([]sql.RawBytes, len(cols))
 		ptrs := make([]any, len(cols))
 		for i := range vals {
@@ -336,6 +340,9 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 			for i, v := range vals {
 				if v != nil {
 					s := string(v)
+					if binary[i] {
+						s = hexLiteral(v)
+					}
 					row[i] = &s
 				}
 			}

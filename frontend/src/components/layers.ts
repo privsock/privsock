@@ -67,10 +67,14 @@ export function focusables(root: HTMLElement): HTMLElement[] {
  * back to the previous element when the dialog closes.
  */
 export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, layer: object) {
+  // The element focused before the dialog, read at its first render: an
+  // autoFocus button of the dialog already has the focus when effects run.
+  const before = useRef<HTMLElement | null | undefined>(undefined);
+  if (before.current === undefined) before.current = document.activeElement as HTMLElement | null;
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = before.current;
     if (!root.contains(document.activeElement)) {
       // The content first: the header only holds the close button.
       const body = root.querySelector<HTMLElement>('.modal-body');
