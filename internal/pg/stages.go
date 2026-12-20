@@ -21,29 +21,15 @@ import (
 // and connects to the target database (which can take a while, or never end
 // when the target is unreachable from the proxy).
 
-// trace receives the diagnostic lines of the connections (nil = none): set
-// by the application when diagnostics are enabled, read by the connection
-// goroutines (hence atomic).
-var trace atomic.Pointer[func(format string, args ...any)]
+// trace receives the diagnostic lines of the connections.
+var trace sqldb.Trace
 
 // SetTrace installs the receiver of the diagnostic lines of the connections
 // (nil = none).
-func SetTrace(f func(format string, args ...any)) {
-	if f == nil {
-		trace.Store(nil)
-		return
-	}
-	trace.Store(&f)
-}
+func SetTrace(f func(format string, args ...any)) { trace.Set(f) }
 
 // Tracing reports whether a trace receiver is installed.
-func Tracing() bool { return trace.Load() != nil }
-
-func tracef(format string, args ...any) {
-	if t := trace.Load(); t != nil {
-		(*t)(format, args...)
-	}
-}
+func Tracing() bool { return trace.On() }
 
 type stageTracker struct {
 	mu       sync.Mutex
@@ -71,7 +57,7 @@ func (s *stageTracker) mark(d *time.Duration, what string) {
 	*d = time.Since(s.start)
 	at := *d
 	s.mu.Unlock()
-	tracef("pg %s %s after %s", s.host, what, at.Round(time.Millisecond))
+	trace.Printf("pg %s %s after %s", s.host, what, at.Round(time.Millisecond))
 }
 
 // hook installs the stage callbacks on a connection configuration.
@@ -95,7 +81,7 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 		if err == nil {
 			s.mark(&s.tcp, "tcp connected")
 		} else {
-			tracef("pg %s tcp failed: %v", s.host, err)
+			trace.Printf("pg %s tcp failed: %v", s.host, err)
 		}
 		return c, err
 	}
@@ -124,7 +110,7 @@ func (s *stageTracker) hook(cfg *pgconn.Config) {
 
 // explain turns a connection error into a message saying where it stopped.
 func (s *stageTracker) explain(err error) error {
-	tracef("pg %s connection failed: %v", s.host, err)
+	trace.Printf("pg %s connection failed: %v", s.host, err)
 	// Refused by the proxy or the server (e.g. DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE):
 	// its own message, without the driver's wrapping.
 	var pgErr *pgconn.PgError
@@ -165,7 +151,7 @@ func (c *countingConn) Read(p []byte) (int, error) {
 		c.decode(p[:n], at)
 	}
 	if err != nil && !authenticated {
-		tracef("pg %s read error after %s: %v", c.s.host, at.Round(time.Millisecond), err)
+		trace.Printf("pg %s read error after %s: %v", c.s.host, at.Round(time.Millisecond), err)
 	}
 	return n, err
 }
@@ -193,7 +179,7 @@ func (c *countingConn) decode(b []byte, at time.Duration) {
 			if code == 10 {
 				extra = " mechanisms=" + strings.Join(strings.FieldsFunc(string(body[4:]), func(r rune) bool { return r == 0 }), ",")
 			}
-			tracef("pg %s <- authentication %d (%s)%s after %s", c.s.host, code, names[code], extra, at.Round(time.Millisecond))
+			trace.Printf("pg %s <- authentication %d (%s)%s after %s", c.s.host, code, names[code], extra, at.Round(time.Millisecond))
 		case 'E', 'N':
 			kind := map[byte]string{'E': "error", 'N': "notice"}[typ]
 			var fields []string
@@ -202,14 +188,14 @@ func (c *countingConn) decode(b []byte, at time.Duration) {
 					fields = append(fields, f[:1]+"="+f[1:])
 				}
 			}
-			tracef("pg %s <- %s %s after %s", c.s.host, kind, strings.Join(fields, " | "), at.Round(time.Millisecond))
+			trace.Printf("pg %s <- %s %s after %s", c.s.host, kind, strings.Join(fields, " | "), at.Round(time.Millisecond))
 			if typ == 'E' {
 				c.s.mu.Lock()
 				c.s.refused = errors.New(strings.Join(fields, " | "))
 				c.s.mu.Unlock()
 			}
 		default:
-			tracef("pg %s <- message %q (%d bytes) after %s", c.s.host, string(typ), size, at.Round(time.Millisecond))
+			trace.Printf("pg %s <- message %q (%d bytes) after %s", c.s.host, string(typ), size, at.Round(time.Millisecond))
 		}
 	}
 }
@@ -222,7 +208,7 @@ func (c *countingConn) Write(p []byte) (int, error) {
 		c.s.mu.Unlock()
 		if !authenticated {
 			// Message type only: the password message ('p') is never logged.
-			tracef("pg %s -> message %q (%d bytes) after %s", c.s.host, string(p[0]), len(p), at.Round(time.Millisecond))
+			trace.Printf("pg %s -> message %q (%d bytes) after %s", c.s.host, string(p[0]), len(p), at.Round(time.Millisecond))
 		}
 	}
 	n, err := c.Conn.Write(p)

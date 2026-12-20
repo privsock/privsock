@@ -1,24 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api';
 import type { TenantInfo } from '../../api';
+import { useLoad } from '../../db/useLoad';
 import { t } from '../../i18n';
-import { tenantLabel } from '../Dialogs';
+import { tenantLabel } from '../tenants';
 import { NetworkField } from '../NetworkDialog';
 import { SettingsTabProps } from './common';
 
 /** Settings → PAM networks: default network of each signed-in tenant (local only). */
 export default function PamSettings({ s, set }: SettingsTabProps) {
   const [tenants, setTenants] = useState<TenantInfo[] | null>(null);
-  useEffect(() => {
-    let alive = true;
-    api
-      .state()
-      .then((st) => alive && setTenants(st.tenants))
-      .catch(() => alive && setTenants([]));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  useLoad(
+    () => api.state(),
+    [],
+    (st) => setTenants(st.tenants),
+    () => setTenants([]),
+  );
 
   const defaults = s.defaultNetworks ?? {};
   const setDefault = (tenant: string, network: string) => {

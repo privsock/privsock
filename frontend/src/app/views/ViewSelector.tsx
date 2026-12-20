@@ -2,9 +2,8 @@ import type { ReactNode } from 'react';
 import { Check, ChevronDown, Copy, LayoutList, ListTree, ListX, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CustomView } from '../../api';
 import { MenuButton, MenuItem } from '../../components/ContextMenu';
+import { menu, sep } from '../../components/menu';
 import { t } from '../../i18n';
-
-const sep: MenuItem = { separator: true, label: '' };
 
 export interface ViewSelectorProps {
   views: CustomView[];
@@ -32,24 +31,23 @@ export function ViewSelector({ views, currentId, missing, onSelect, onNew, onRen
     icon: id === (current?.id ?? '') ? <Check size={14} /> : icon,
     onClick: () => onSelect(id),
   });
-  const items = (): MenuItem[] => [
-    pick('', t('views.all_targets'), <ListTree size={14} />),
-    ...views.map((v) => pick(v.id, v.name, <LayoutList size={14} />)),
-    sep,
-    { label: t('views.new_view_ellipsis'), icon: <Plus size={14} />, onClick: onNew },
-    ...(current
-      ? [
-          { label: t('views.add_section'), icon: <Plus size={14} />, onClick: () => onAddSection(current.id) },
-          { label: t('views.rename_view_ellipsis'), icon: <Pencil size={14} />, onClick: () => onRename(current.id) },
-          { label: t('views.duplicate_view_ellipsis'), icon: <Copy size={14} />, onClick: () => onDuplicate(current.id) },
-          ...(missing > 0
-            ? [{ label: t('views.remove_unavailable', { n: missing }), icon: <ListX size={14} />, onClick: () => onRemoveMissing(current.id) }]
-            : []),
-          sep,
-          { label: t('views.delete_view_ellipsis'), icon: <Trash2 size={14} />, danger: true, onClick: () => onDelete(current.id) },
-        ]
-      : []),
-  ];
+  const items = (): MenuItem[] =>
+    menu(
+      pick('', t('views.all_targets'), <ListTree size={14} />),
+      ...views.map((v) => pick(v.id, v.name, <LayoutList size={14} />)),
+      sep,
+      { label: t('views.new_view_ellipsis'), icon: <Plus size={14} />, onClick: onNew },
+      ...(current
+        ? [
+            { label: t('views.add_section'), icon: <Plus size={14} />, onClick: () => onAddSection(current.id) },
+            { label: t('views.rename_view_ellipsis'), icon: <Pencil size={14} />, onClick: () => onRename(current.id) },
+            { label: t('views.duplicate_view_ellipsis'), icon: <Copy size={14} />, onClick: () => onDuplicate(current.id) },
+            missing > 0 && { label: t('views.remove_unavailable', { n: missing }), icon: <ListX size={14} />, onClick: () => onRemoveMissing(current.id) },
+            sep,
+            { label: t('views.delete_view_ellipsis'), icon: <Trash2 size={14} />, danger: true, onClick: () => onDelete(current.id) },
+          ]
+        : []),
+    );
   const name = current?.name ?? t('views.all_targets');
   return (
     <div className="view-selector">

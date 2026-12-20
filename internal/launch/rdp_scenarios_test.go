@@ -117,37 +117,6 @@ func TestFindFreeRDPMacBundle(t *testing.T) {
 	}
 }
 
-// CleanupTempFiles removes every pending secret file and folder at once
-// (application exit), whatever their delay.
-func TestCleanupTempFiles(t *testing.T) {
-	file, err := WriteSecretFile("cleanup-*", "secret", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	sub := filepath.Join(dir, "pam-rdp-x")
-	if err := os.MkdirAll(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sub, "t.rdp"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	RemoveLater(sub, time.Hour)
-	CleanupTempFiles()
-	for _, p := range []string{file, sub} {
-		if _, err := os.Stat(p); !os.IsNotExist(err) {
-			t.Fatalf("%s kept: %v", p, err)
-		}
-	}
-	tempMu.Lock()
-	n := len(tempFiles)
-	tempMu.Unlock()
-	if n != 0 {
-		t.Fatalf("%d files still pending", n)
-	}
-	CleanupTempFiles() // nothing left: no effect
-}
-
 // KillAll terminates every client started (application exit).
 func TestProcessesKillAll(t *testing.T) {
 	t.Parallel()

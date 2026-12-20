@@ -14,6 +14,7 @@ import (
 	"github.com/pkg/sftp"
 
 	"privsock/internal/i18n"
+	"privsock/internal/osutil"
 )
 
 // SFTP is an SFTP session through the gateway.
@@ -37,8 +38,8 @@ func (m *Manager) OpenSFTP(p Params) (*SFTP, error) {
 	return m.openSFTPOpenSSH(p)
 }
 
-// OpenSSHSFTPArgs builds the ssh command line of an SFTP session.
-func OpenSSHSFTPArgs(keyPath, knownHosts, user, host string, port int) []string {
+// openSSHSFTPArgs builds the ssh command line of an SFTP session.
+func openSSHSFTPArgs(keyPath, knownHosts, user, host string, port int) []string {
 	// No BatchMode: the gateway completes the MFA caching key authentication
 	// with a keyboard-interactive round (without questions), which BatchMode
 	// disables.
@@ -61,12 +62,12 @@ func (m *Manager) openSFTPOpenSSH(p Params) (*SFTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := OpenSSHSFTPArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)
+	args := openSSHSFTPArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)
 	if m.diagnostics.Load() {
 		args = append([]string{"-v"}, args...) // ssh's details for the diagnostic log
 	}
 	cmd := exec.Command(resolved, args...)
-	hideWindow(cmd)
+	osutil.HideWindow(cmd)
 	stderr := &capped{max: 64 << 10}
 	cmd.Stderr = stderr
 	// A child of ssh (the network proxy's ProxyCommand) may keep its error

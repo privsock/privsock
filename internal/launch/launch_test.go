@@ -1,10 +1,7 @@
 package launch
 
 import (
-	"errors"
-	"os"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -158,71 +155,5 @@ func TestRDPConnectionParamsValidate(t *testing.T) {
 		if err := p.Validate(); err == nil {
 			t.Errorf("%s: accepted (%q)", name, RDPConnectionString(p))
 		}
-	}
-}
-
-// The terminal command of each system, without starting anything.
-func TestTerminalCommand(t *testing.T) {
-	t.Parallel()
-	ssh := []string{"ssh", "-i", "/tmp/k", "-o", `ProxyCommand="/app/priv sock" --privsock-connect 127.0.0.1:1 %h:%p`, "u;x@gw"}
-	only := func(names ...string) func(string) (string, error) {
-		return func(name string) (string, error) {
-			if slices.Contains(names, name) {
-				return "/usr/bin/" + name, nil
-			}
-			return "", errors.New("not found")
-		}
-	}
-	check := func(name string, got []string, err error, want []string) {
-		t.Helper()
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s:\n got %q, %v\nwant %q", name, got, err, want)
-		}
-	}
-
-	got, err := terminalCommand("darwin", only(), "", "t", []string{"ssh", `a"b`, `c\d`, "u@gw"})
-	check("macOS", got, err, []string{"osascript", "-e", "tell application \"Terminal\"\n\tactivate\n\tdo script \"ssh 'a\\\"b' 'c\\\\d' 'u@gw'\"\nend tell"})
-
-	got, err = terminalCommand("windows", only("wt.exe"), "", "srv; calc", ssh)
-	check("Windows Terminal", got, err, []string{"/usr/bin/wt.exe", "new-tab", "--title", `srv\; calc`,
-		"ssh", "-i", "/tmp/k", "-o", `ProxyCommand="/app/priv sock" --privsock-connect 127.0.0.1:1 %h:%p`, `u\;x@gw`})
-	got, err = terminalCommand("windows", only(), "", "srv; calc", ssh)
-	check("Windows console", got, err, append([]string{"cmd.exe", "/c", "start", ""}, ssh...))
-
-	got, err = terminalCommand("linux", only("xterm", "konsole", "kitty"), "", "srv", []string{"ssh", "u@gw"})
-	check("Linux: konsole before kitty and xterm", got, err, []string{"/usr/bin/konsole", "-e", "ssh", "u@gw"})
-	got, err = terminalCommand("linux", only("xterm", "gnome-terminal"), "", "srv", []string{"ssh", "u@gw"})
-	check("Linux: gnome-terminal", got, err, []string{"/usr/bin/gnome-terminal", "--title", "srv", "--", "ssh", "u@gw"})
-	got, err = terminalCommand("linux", only("xterm"), "", "srv", []string{"ssh", "u@gw"})
-	check("Linux: xterm last", got, err, []string{"/usr/bin/xterm", "-T", "srv", "-e", "ssh", "u@gw"})
-	got, err = terminalCommand("freebsd", only("x-terminal-emulator", "xterm"), "", "srv", []string{"ssh", "u@gw"})
-	check("the system's default first", got, err, []string{"/usr/bin/x-terminal-emulator", "-e", "ssh", "u@gw"})
-	if _, err := terminalCommand("linux", only(), "", "srv", ssh); err == nil {
-		t.Error("no terminal: error expected")
-	}
-
-	// A custom template, on any system.
-	got, err = terminalCommand("windows", only("wt.exe"), "myterm --title '{title} (PAM)' -e {ssh}", "srv", []string{"ssh", "u@gw"})
-	check("template", got, err, []string{"myterm", "--title", "srv (PAM)", "-e", "ssh", "u@gw"})
-	for _, tpl := range []string{"myterm --title {title}", "myterm '{ssh} x'", "   "} {
-		if _, err := terminalCommand("linux", only("xterm"), tpl, "srv", ssh); err == nil {
-			t.Errorf("template %q: error expected", tpl)
-		}
-	}
-}
-
-// A terminal template without {ssh} is refused, and the key written for it
-// is removed at once (not left 2 minutes). Not parallel: TMPDIR.
-func TestLaunchExternalSSHWithoutSSHPlaceholder(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("TMPDIR")
-	}
-	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
-	if err := LaunchExternalSSH("ssh", "true --title {title}", "t", "PRIVATE-KEY", "u", "gw", SSHGatewayPort); err == nil {
-		t.Fatal("a template without {ssh} was accepted")
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Fatalf("key file left behind: %v", entries)
 	}
 }

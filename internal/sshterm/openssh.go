@@ -15,6 +15,7 @@ import (
 
 	"privsock/internal/i18n"
 	"privsock/internal/netproxy"
+	"privsock/internal/osutil"
 )
 
 type opensshSession struct {
@@ -45,8 +46,8 @@ func (s *opensshSession) close() {
 	})
 }
 
-// keyFilePattern names the temporary key files (also used by the external
-// terminal launcher, internal/launch).
+// keyFilePattern names the temporary key files of embedded sessions and of
+// the external terminal (LaunchExternal); sweepStaleKeys looks for it.
 const keyFilePattern = "pam_ssh_key_*"
 
 // staleKeyAge is the age from which a key file is considered left behind by
@@ -55,20 +56,7 @@ const keyFilePattern = "pam_ssh_key_*"
 const staleKeyAge = time.Hour
 
 // writeKey stages the key in a private temp file: OpenSSH needs a path for -i.
-// os.CreateTemp creates it with mode 0600.
-func writeKey(key []byte) (string, error) {
-	f, err := os.CreateTemp("", keyFilePattern)
-	if err != nil {
-		return "", err
-	}
-	path := f.Name()
-	_, werr := f.Write(key)
-	if err := errors.Join(werr, f.Close()); err != nil {
-		os.Remove(path)
-		return "", err
-	}
-	return path, nil
-}
+func writeKey(key []byte) (string, error) { return osutil.CreateSecretFile(keyFilePattern, key) }
 
 // keySweepDir is the folder NewManager sweeps of stale key files: the
 // temporary folder writeKey uses (replaced in the tests).
@@ -107,8 +95,8 @@ func prepareOpenSSH(p Params) (resolved, keyPath string, cleanup func(), err err
 // application: the user's configuration applies, as with ssh itself.
 var opensshConfigFile = ""
 
-// commonOpenSSHArgs are the options shared by terminal and SFTP sessions
-// to host:port (through the network proxy when one applies: ProxyCommand).
+// commonOpenSSHArgs are the options shared by terminal and SFTP sessions and
+// the external terminal to host:port (through the network proxy when one applies: ProxyCommand).
 func commonOpenSSHArgs(keyPath, knownHosts, host string, port int) []string {
 	var args []string
 	if opensshConfigFile != "" {
@@ -130,8 +118,8 @@ func commonOpenSSHArgs(keyPath, knownHosts, host string, port int) []string {
 	return args
 }
 
-// OpenSSHArgs builds the ssh command line used for embedded sessions.
-func OpenSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
+// openSSHArgs builds the ssh command line used for embedded sessions.
+func openSSHArgs(keyPath, knownHosts, user, host string, port int) []string {
 	return append(commonOpenSSHArgs(keyPath, knownHosts, host, port), "-t", user+"@"+host)
 }
 
@@ -235,7 +223,7 @@ func (m *Manager) openOpenSSH(ms *session, p Params) (backend, error) {
 		return nil, i18n.Errorf("ssh.unable_to_create_pseudo", err)
 	}
 	_ = pt.Resize(p.Cols, p.Rows)
-	cmd := pt.Command(resolved, OpenSSHArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
+	cmd := pt.Command(resolved, openSSHArgs(keyPath, m.knownHosts, p.User, p.Host, p.Port)...)
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	if err := cmd.Start(); err != nil {
 		pt.Close()

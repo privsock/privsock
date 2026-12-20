@@ -88,7 +88,7 @@ func TestPlatformAssetMapping(t *testing.T) {
 			{"assetId": "db1", "name": "Orders", "protocol": "PostgreSQL", "address": "db.corp", "accessMethod": "ZSP"},
 		}
 	})
-	list, err := clientOf(t, ten).ListAssets()
+	list, err := clientOf(t, ten).ListAssetsProgress(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

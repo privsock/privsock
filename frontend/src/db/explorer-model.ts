@@ -1,7 +1,7 @@
 // Shared helpers of the database tab: formatting, errors, tree node model.
 import { locale, t } from '../i18n';
 import { roleKey } from './dbapi';
-import type { Column, Constraint, Database, Index, QueryError, QueryResult, Relation, RelationKind, Role, Routine, Schema, Trigger } from './dbapi';
+import type { Column, Constraint, Database, Index, QueryError, Relation, RelationKind, Role, Routine, Schema, Trigger } from './dbapi';
 
 /** Size in bytes with French units (o, Ko, Mo…); '' when unknown. */
 export function formatSize(bytes: number): string {
@@ -30,8 +30,6 @@ export function queryErrorText(e: QueryError): string {
   if (e.hint) parts.push(t('db.hint_2', { text: e.hint }));
   return parts.join('\n');
 }
-
-export const isQueryFailure = (r: QueryResult | null | undefined): r is QueryResult & { error: QueryError } => !!r?.error;
 
 export const list = <T,>(v: T[] | null | undefined): T[] => v || [];
 
@@ -86,7 +84,12 @@ export type TreeNode =
   | (Base & { kind: 'roles' })
   | (Base & { kind: 'role'; data: Role });
 
-export type NodeKind = TreeNode['kind'];
+/** The loaded part of the tree. */
+export interface Tree {
+  nodes: Record<string, TreeNode>;
+  /** Loaded children (absent: not loaded). */
+  children: Record<string, string[]>;
+}
 
 /** Node kinds whose children come from the server (refresh reloads them). */
 export const loadable = (n: TreeNode) =>
@@ -108,10 +111,6 @@ export const databaseId = (db: string) => childId(DATABASES_ID, `db:${db}`);
 export const schemasId = (db: string) => childId(databaseId(db), 'schemas');
 export const schemaId = (db: string, schema: string) => childId(schemasId(db), `s:${schema}`);
 export const groupId = (parent: string, g: GroupKind) => childId(parent, `g:${g}`);
-export const relationId = (db: string, schema: string, rel: Relation) => {
-  const g: GroupKind = groupOf(rel.kind);
-  return childId(groupId(schemaId(db, schema), g), `r:${rel.name}`);
-};
 
 export function groupOf(k: RelationKind): GroupKind {
   switch (k) {
@@ -208,38 +207,3 @@ export function ddlTarget(n: TreeNode, dialect: 'postgres' | 'mysql' | 'oracle' 
 }
 
 export const routineSignature = (r: Routine) => `${r.name}(${r.arguments})`;
-
-/** Common PostgreSQL types offered in the column forms. */
-export const COMMON_TYPES = [
-  'bigint',
-  'bigserial',
-  'boolean',
-  'bytea',
-  'char(1)',
-  'cidr',
-  'date',
-  'double precision',
-  'inet',
-  'integer',
-  'interval',
-  'json',
-  'jsonb',
-  'macaddr',
-  'money',
-  'numeric',
-  'numeric(10,2)',
-  'real',
-  'serial',
-  'smallint',
-  'smallserial',
-  'text',
-  'text[]',
-  'integer[]',
-  'time',
-  'timestamp',
-  'timestamp with time zone',
-  'tsvector',
-  'uuid',
-  'varchar(255)',
-  'xml',
-];

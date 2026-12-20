@@ -539,6 +539,15 @@ body.resizing-row {
   border-right: 1px solid var(--border);
   cursor: pointer;
 }
+.rg-corner-btn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
 .rg-hcell {
   position: relative;
   flex-shrink: 0;

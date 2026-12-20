@@ -2,7 +2,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { ResultColumn, TableData } from './dbapi';
 import { qualified, quoteIdent } from './dbapi';
-import { buildChanges, changeCount, newRow, noChanges, Pending, view } from './grid-changes';
+import {
+  addRows,
+  buildChanges,
+  cellState,
+  changeCount,
+  displayRows,
+  duplicates,
+  isDeleted,
+  newRow,
+  noChanges,
+  Pending,
+  revertRows,
+  rowAfterRemoval,
+  rowState,
+  setCell,
+  setNulls,
+  toggleDeleted,
+  view,
+} from './grid-changes';
 import { columnWidth, download, prettyJson, sqlLiteral, toCSV, toInsert, toJSON, toTSV } from './grid-format';
 import { isolateKeys } from './grid-keys';
 
@@ -213,6 +231,87 @@ describe('grid-changes', () => {
     const a = newRow([]);
     const b = newRow([]);
     expect(a.id).not.toBe(b.id);
+  });
+  describe('operations', () => {
+    // Displayed rows: the new rows first, then the page (ctid hidden: skip 1).
+    const data = page();
+    const orig = data.result.rows!;
+    const withInsert = () => pending({ inserts: [newRow(['9', undefined, 'n@x'])] });
+
+    it('shows the new rows on top, then the page with its edits, ctid left out', () => {
+      const p = { ...withInsert(), edits: new Map([[1, new Map([[1, 'Bobby']])]]) };
+      expect(displayRows(p, orig, 1)).toEqual([
+        ['9', '', 'n@x'],
+        ['1', 'Alice', 'a@x'],
+        ['2', 'Bobby', 'b@x'],
+        ['3', 'Carol', null],
+      ]);
+    });
+
+    it('classes rows and cells: new, deleted, modified, column default', () => {
+      const p = { ...withInsert(), edits: new Map([[0, new Map([[2, 'z']])]]), deleted: new Set([1]) };
+      expect([0, 1, 2, 3].map((r) => rowState(p, r))).toEqual(['row-new', 'row-modified', 'row-deleted', undefined]);
+      expect(cellState(p, 0, 0)).toBe('cell-modified');
+      expect(cellState(p, 0, 1)).toBe('is-default');
+      expect(cellState(p, 1, 2)).toBe('cell-modified');
+      expect(cellState(p, 1, 1)).toBeUndefined();
+      expect([0, 1, 2].map((r) => isDeleted(p, r))).toEqual([false, false, true]);
+    });
+
+    it('sets cells of new rows and of the page; back to the original is no change', () => {
+      let p = setCell(withInsert(), 0, 1, 'new', orig, 1);
+      expect(p.inserts[0].values).toEqual(['9', 'new', 'n@x']);
+      p = setCell(p, 1, 1, 'Alicia', orig, 1);
+      expect(p.edits.get(0)).toEqual(new Map([[1, 'Alicia']]));
+      p = setCell(p, 1, 1, 'Alice', orig, 1);
+      expect(p.edits.has(0)).toBe(false);
+      expect(changeCount(p)).toBe(1);
+    });
+
+    it('sets the selected cells to NULL, skipping deleted rows', () => {
+      const p = setNulls(pending({ deleted: new Set([1]) }), [{ r1: 2, c1: 2, r2: 0, c2: 1 }], orig, 1);
+      expect(p.edits.get(0)).toEqual(new Map([[1, null], [2, null]]));
+      expect(p.edits.has(1)).toBe(false);
+      // Carol's email is NULL already: no change.
+      expect(p.edits.get(2)).toEqual(new Map([[1, null]]));
+    });
+
+    it('duplicates rows without their key, keeping the defaults of a new row', () => {
+      const p = withInsert();
+      const rows = displayRows(p, orig, 1);
+      const copies = duplicates(p, [0, 2], rows, view(data).columns, ['id']);
+      expect(copies.map((r) => r.values)).toEqual([
+        [undefined, undefined, 'n@x'],
+        [undefined, 'Bob', 'b@x'],
+      ]);
+      expect(addRows(p, copies).inserts.map((r) => r.values[2])).toEqual(['n@x', 'b@x', 'n@x']);
+    });
+
+    it('deletes page rows and removes new ones; restores when all are deleted already', () => {
+      let p = toggleDeleted(withInsert(), [0, 1, 2]);
+      expect(p.inserts).toHaveLength(0);
+      expect([...p.deleted]).toEqual([0, 1]);
+      p = toggleDeleted(p, [0, 1]);
+      expect(p.deleted.size).toBe(0);
+      // Mixed: some deleted, some not → all deleted.
+      p = toggleDeleted(pending({ deleted: new Set([0]) }), [0, 1]);
+      expect([...p.deleted].sort()).toEqual([0, 1]);
+    });
+
+    it('reverts the selected rows only', () => {
+      const p = revertRows(
+        { ...withInsert(), edits: new Map([[0, new Map([[1, 'x']])], [2, new Map([[1, 'y']])]]), deleted: new Set([1]) },
+        [0, 1, 2],
+      );
+      expect(p.inserts).toHaveLength(0);
+      expect([...p.edits.keys()]).toEqual([2]);
+      expect(p.deleted.size).toBe(0);
+    });
+
+    it('keeps the focus on the same row when new rows above it go', () => {
+      expect(rowAfterRemoval(5, [0, 1, 7])).toBe(3);
+      expect(rowAfterRemoval(0, [0])).toBe(0);
+    });
   });
 });
 

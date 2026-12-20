@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"privsock/internal/i18n"
-	"privsock/internal/launch"
 	"privsock/internal/oracle"
+	"privsock/internal/osutil"
 	"privsock/internal/pg"
 	"privsock/internal/rdpembed"
 	"privsock/internal/sshterm"
@@ -66,7 +66,7 @@ func (a *App) applyDiagnostics(s store.Settings) {
 }
 
 // OpenLogsFolder shows the folder of the diagnostic logs.
-func (a *App) OpenLogsFolder() error { return launch.OpenWithSystem(a.dataDir) }
+func (a *App) OpenLogsFolder() error { return osutil.OpenWithSystem(a.dataDir) }
 
 // ClearLogs deletes the diagnostic logs (the trace restarts empty if enabled).
 func (a *App) ClearLogs() error {

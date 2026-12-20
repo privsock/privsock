@@ -3,16 +3,18 @@ package pam
 import (
 	"context"
 	"fmt"
-	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
 )
 
 // fakePortal serves the asset list by pages of at most 50, like the portal:
 // a larger limit is refused (HTTP 400), the next page is asked with "token".
 type fakePortal struct {
+	restStub
 	total int
 	calls []map[string]string
 }
@@ -91,6 +93,7 @@ func TestListAllAssetsLarge(t *testing.T) {
 // tokenPortal answers the pages of a chain of tokens: pages[token] is the
 // next token of that page ("" = last page), fail the token whose page fails.
 type tokenPortal struct {
+	restStub
 	pages map[string]string
 	fail  string
 	calls []string
@@ -155,14 +158,17 @@ func TestListAllAssetsLaterPageFails(t *testing.T) {
 
 func TestListAllAssetsError(t *testing.T) {
 	f := &fakePortal{total: 10}
-	_, err := fetchAssetPage(&limitPortal{f}, "")
+	_, err := fetchAssetPage(&limitPortal{f: f}, "")
 	if err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("expected the portal error, got %v", err)
 	}
 }
 
 // limitPortal asks for too many assets, as the SDK does.
-type limitPortal struct{ f *fakePortal }
+type limitPortal struct {
+	restStub
+	f *fakePortal
+}
 
 func (l *limitPortal) Get(ctx context.Context, route string, _ interface{}) (*http.Response, error) {
 	return l.f.Get(ctx, route, map[string]string{"limit": "1000"})

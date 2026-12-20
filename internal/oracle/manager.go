@@ -25,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	goora "github.com/sijms/go-ora/v2"
@@ -36,41 +35,12 @@ import (
 	"privsock/internal/sqldb"
 )
 
-type (
-	ConnParams    = sqldb.ConnParams
-	ServerInfo    = sqldb.ServerInfo
-	Database      = sqldb.Database
-	Schema        = sqldb.Schema
-	Relation      = sqldb.Relation
-	Routine       = sqldb.Routine
-	SchemaObjects = sqldb.SchemaObjects
-	Column        = sqldb.Column
-	Constraint    = sqldb.Constraint
-	Index         = sqldb.Index
-	Trigger       = sqldb.Trigger
-	TableDetails  = sqldb.TableDetails
-	Role          = sqldb.Role
-	Completion    = sqldb.Completion
-	ResultColumn  = sqldb.ResultColumn
-	ResultSet     = sqldb.ResultSet
-	QueryResult   = sqldb.QueryResult
-	QueryError    = sqldb.QueryError
-	DataRequest   = sqldb.DataRequest
-	TableData     = sqldb.TableData
-	RowChange     = sqldb.RowChange
-	Operation     = sqldb.Operation
-	ColumnDef     = sqldb.ColumnDef
-	RoleDef       = sqldb.RoleDef
-)
-
 // Through the PAM proxy, a first connection can be slow. A variable for the tests.
 var connectTimeout = 60 * time.Second
 
 const (
-	poolMaxConns    = 4
-	metaTimeout     = 2 * time.Minute
-	countTimeout    = 3 * time.Second
-	defaultPageSize = 500
+	poolMaxConns = 4
+	countTimeout = 3 * time.Second
 )
 
 // Session settings of every connection: the values travel as text, written
@@ -87,27 +57,24 @@ var sessionSetup = []string{
 // database service; the explorer and the data editors share a pool; each SQL
 // console has its own connection (session state, manual transactions).
 type Manager struct {
-	mu   sync.Mutex
-	tabs map[string]*tab
+	tabs sqldb.Registry[*tab]
 }
 
 type tab struct {
-	params ConnParams
+	params   sqldb.ConnParams
+	consoles sqldb.Registry[*console]
 
-	mu       sync.Mutex
-	closed   bool
-	pool     *sql.DB
-	consoles map[string]*console
+	mu     sync.Mutex
+	closed bool
+	pool   *sql.DB
 }
 
 // NewManager creates the manager.
-func NewManager() *Manager { return &Manager{tabs: map[string]*tab{}} }
-
-func errNotConnected() error { return i18n.Error("pg.database_tab_not_connected") }
+func NewManager() *Manager { return &Manager{} }
 
 // connString is the go-ora URL of a connection: TCPS to the proxy, its
 // certificate verified with the system authorities ("require": not verified).
-func connString(p ConnParams) string {
+func connString(p sqldb.ConnParams) string {
 	opts := map[string]string{
 		"CONNECTION TIMEOUT": strconv.Itoa(int(connectTimeout / time.Second)),
 		"PROGRAM":            "privsock",
@@ -171,35 +138,21 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
-// trace receives the diagnostic lines of the connections (nil = none): set
-// by the application when diagnostics are enabled, read by the connection
-// goroutines (hence atomic).
-var trace atomic.Pointer[func(format string, args ...any)]
+// trace receives the diagnostic lines of the connections.
+var trace sqldb.Trace
 
 // SetTrace installs the receiver of the diagnostic lines of the connections
 // (nil = none).
-func SetTrace(f func(format string, args ...any)) {
-	if f == nil {
-		trace.Store(nil)
-		return
-	}
-	trace.Store(&f)
-}
+func SetTrace(f func(format string, args ...any)) { trace.Set(f) }
 
 // Tracing reports whether a trace receiver is installed.
-func Tracing() bool { return trace.Load() != nil }
-
-func tracef(format string, args ...any) {
-	if t := trace.Load(); t != nil {
-		(*t)(format, args...)
-	}
-}
+func Tracing() bool { return trace.On() }
 
 // tlsConfig is the TLS configuration of the proxy connections: the MFA
 // caching client certificate (the proxy resets connections without one),
 // the system authorities plus those of the wallet. nil = go-ora's own
 // (no client certificate: development server).
-func tlsConfig(p ConnParams) *tls.Config {
+func tlsConfig(p sqldb.ConnParams) *tls.Config {
 	if p.SSLMode == "disable" || p.ClientCert == nil {
 		return nil
 	}
@@ -231,7 +184,7 @@ func tlsConfig(p ConnParams) *tls.Config {
 					chain = append(chain, fmt.Sprintf("%q (issuer %q, %s)", c.Subject.String(), c.Issuer.String(), c.PublicKeyAlgorithm))
 				}
 			}
-			tracef("oracle %s asks a client certificate: authorities %q, schemes %v; sending %s (supported: %v)",
+			trace.Printf("oracle %s asks a client certificate: authorities %q, schemes %v; sending %s (supported: %v)",
 				host, cas, cri.SignatureSchemes, strings.Join(chain, " ← "), cri.SupportsCertificate(&cert))
 			return &cert, nil
 		},
@@ -243,7 +196,7 @@ func tlsConfig(p ConnParams) *tls.Config {
 			if len(cs.PeerCertificates) > 0 {
 				subject = cs.PeerCertificates[0].Subject.String()
 			}
-			tracef("oracle %s TLS up (%s, server %q)", host, tls.VersionName(cs.Version), subject)
+			trace.Printf("oracle %s TLS up (%s, server %q)", host, tls.VersionName(cs.Version), subject)
 			return nil
 		},
 	}
@@ -271,10 +224,10 @@ func (d proxyDialer) DialContext(ctx context.Context, network, addr string) (net
 	conn, err := netproxy.Dial(dctx, network, addr) // through the network proxy when one applies
 	cancel()
 	if err != nil {
-		tracef("oracle %s TCP failed after %s: %v", addr, time.Since(start).Round(time.Millisecond), err)
+		trace.Printf("oracle %s TCP failed after %s: %v", addr, time.Since(start).Round(time.Millisecond), err)
 		return nil, err
 	}
-	tracef("oracle %s TCP connected (%s) after %s", addr, conn.RemoteAddr(), time.Since(start).Round(time.Millisecond))
+	trace.Printf("oracle %s TCP connected (%s) after %s", addr, conn.RemoteAddr(), time.Since(start).Round(time.Millisecond))
 	if d.tls == nil {
 		d.reached()
 		return conn, nil
@@ -284,7 +237,7 @@ func (d proxyDialer) DialContext(ctx context.Context, network, addr string) (net
 	defer cancel()
 	if err := tc.HandshakeContext(hctx); err != nil {
 		_ = conn.Close()
-		tracef("oracle %s TLS failed: %v", addr, err)
+		trace.Printf("oracle %s TLS failed: %v", addr, err)
 		return nil, err
 	}
 	d.reached()
@@ -349,7 +302,7 @@ func (c *capturingConn) Read(p []byte) (int, error) {
 		c.head = append(c.head, p[:n]...)
 		if m := reRefusal.FindSubmatch(c.head); m != nil {
 			msg := strings.TrimSpace(string(m[1]))
-			tracef("oracle proxy refusal: %s", msg)
+			trace.Printf("oracle proxy refusal: %s", msg)
 			c.refusal.set(msg)
 			c.done = true
 		} else if len(c.head) > 8192 {
@@ -368,7 +321,7 @@ type proxyRefusedError struct {
 func (e *proxyRefusedError) Error() string { return e.msg }
 func (e *proxyRefusedError) Unwrap() error { return e.err }
 
-func openDB(p ConnParams, maxConns int) *sql.DB {
+func openDB(p sqldb.ConnParams, maxConns int) *sql.DB {
 	base := goora.NewConnector(connString(p))
 	if oc, ok := base.(*goora.OracleConnector); ok {
 		oc.Dialer(proxyDialer{tls: tlsConfig(p), onStage: p.OnStage})
@@ -384,7 +337,7 @@ func (t *tab) db() (*sql.DB, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
-		return nil, errNotConnected()
+		return nil, sqldb.ErrNotConnected()
 	}
 	if t.pool == nil {
 		t.pool = openDB(t.params, poolMaxConns)
@@ -392,62 +345,46 @@ func (t *tab) db() (*sql.DB, error) {
 	return t.pool, nil
 }
 
-func (t *tab) close() {
+// Close disconnects the tab: its consoles, then its pool.
+func (t *tab) Close() {
 	t.mu.Lock()
 	t.closed = true
-	pool, consoles := t.pool, t.consoles
-	t.pool, t.consoles = nil, map[string]*console{}
+	pool := t.pool
+	t.pool = nil
 	t.mu.Unlock()
-	for _, c := range consoles {
-		c.close()
-	}
+	t.consoles.Close()
 	if pool != nil {
 		_ = pool.Close()
 	}
 }
 
 // Open connects a tab to the service p.Database.
-func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
-	if p.Port == 0 {
-		p.Port = 2484
-	}
+func (m *Manager) Open(tabID string, p sqldb.ConnParams) (sqldb.ServerInfo, error) {
 	if strings.TrimSpace(p.Database) == "" {
-		return ServerInfo{}, i18n.Error("oracle.service_required")
+		return sqldb.ServerInfo{}, i18n.Error("oracle.service_required")
 	}
 	m.Close(tabID)
 	p, stopStages := sqldb.ScopeStage(p)
 	defer stopStages()
-	t := &tab{params: p, consoles: map[string]*console{}}
+	t := &tab{params: p}
 	pool, _ := t.db()
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
 	defer cancel()
-	info := ServerInfo{Dialect: sqldb.DialectOracle, DefaultDatabase: p.Database}
+	info := sqldb.ServerInfo{Dialect: sqldb.DialectOracle, DefaultDatabase: p.Database}
 	if err := pool.QueryRowContext(ctx, `SELECT USER FROM dual`).Scan(&info.CurrentUser); err != nil {
-		t.close()
-		return ServerInfo{}, connectError(err)
+		t.Close()
+		return sqldb.ServerInfo{}, connectError(err)
 	}
 	_ = pool.QueryRowContext(ctx, `SELECT version FROM product_component_version WHERE product LIKE 'Oracle%' AND ROWNUM = 1`).Scan(&info.Version)
 	var dba int
 	_ = pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_roles WHERE role = 'DBA'`).Scan(&dba)
 	info.Superuser = dba > 0
-	m.store(tabID, t)
+	m.tabs.Put(tabID, t)
 	return info, nil
 }
 
-// store records a connected tab; a tab stored meanwhile under the same ID (two
-// concurrent Open) is closed, not leaked.
-func (m *Manager) store(tabID string, t *tab) {
-	m.mu.Lock()
-	old := m.tabs[tabID]
-	m.tabs[tabID] = t
-	m.mu.Unlock()
-	if old != nil && old != t {
-		old.close()
-	}
-}
-
 func connectError(err error) error {
-	tracef("oracle connection failed: %v", err)
+	trace.Printf("oracle connection failed: %v", err)
 	var pr *proxyRefusedError
 	if errors.As(err, &pr) {
 		return i18n.Errorf("oracle.connection_refused", pr.msg)
@@ -460,53 +397,17 @@ func connectError(err error) error {
 }
 
 // Close disconnects a tab.
-func (m *Manager) Close(tabID string) {
-	m.mu.Lock()
-	t := m.tabs[tabID]
-	delete(m.tabs, tabID)
-	m.mu.Unlock()
-	if t != nil {
-		t.close()
-	}
-}
+func (m *Manager) Close(tabID string) { m.tabs.Remove(tabID) }
 
 // CloseAll disconnects every tab.
-func (m *Manager) CloseAll() {
-	m.mu.Lock()
-	tabs := m.tabs
-	m.tabs = map[string]*tab{}
-	m.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, t := range tabs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			t.close()
-		}()
-	}
-	wg.Wait()
-}
-
-func (m *Manager) tab(tabID string) (*tab, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t := m.tabs[tabID]
-	if t == nil {
-		return nil, errNotConnected()
-	}
-	return t, nil
-}
+func (m *Manager) CloseAll() { m.tabs.CloseAll() }
 
 func (m *Manager) poolOf(tabID string) (*sql.DB, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, err
 	}
 	return t.db()
-}
-
-func metaCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), metaTimeout)
 }
 
 // ---------------------------------------------------------------- quoting

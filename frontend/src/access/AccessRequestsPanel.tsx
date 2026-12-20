@@ -4,11 +4,11 @@ import type { AccessRequest, AccessRequestList, Connection } from '../api';
 import { useAsk } from '../components/Ask';
 import { Modal } from '../components/Modal';
 import { locale, t } from '../i18n';
-import { formatDate, formatDetails, formatPeriod, statusLabel, statusTone } from './access';
+import { formatDate, formatDetails, formatPeriod, accessStatusLabel, statusTone } from './access';
 import './access.css';
 
 export function AccessBadge({ status, label }: { status: Parameters<typeof statusTone>[0]; label?: string }) {
-  return <span className={`access-badge tone-${statusTone(status)}`}>{label ?? statusLabel(status)}</span>;
+  return <span className={`access-badge tone-${statusTone(status)}`}>{label ?? accessStatusLabel(status)}</span>;
 }
 
 /** Requests that can still be canceled. */

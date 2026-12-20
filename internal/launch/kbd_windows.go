@@ -12,5 +12,5 @@ func DetectKeyboardLayout() uint32 {
 	if r, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0]))); r == 0 {
 		return 0
 	}
-	return ParseKeyboardLayout(syscall.UTF16ToString(buf))
+	return parseKeyboardLayout(syscall.UTF16ToString(buf))
 }

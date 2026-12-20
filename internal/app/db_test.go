@@ -4,11 +4,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os/exec"
+	"privsock/internal/sqldb"
 	"strings"
 	"testing"
 	"time"
-
-	"privsock/internal/pg"
 )
 
 // The database bindings run end to end against an embedded PostgreSQL,
@@ -35,7 +34,7 @@ INSERT INTO shop.nokey VALUES (1, 'x'), (2, 'y');
 `
 
 // mustQuery runs SQL in a console and fails on any error.
-func mustQuery(t *testing.T, a *App, console, db, sql string) pg.QueryResult {
+func mustQuery(t *testing.T, a *App, console, db, sql string) sqldb.QueryResult {
 	t.Helper()
 	res, err := a.DBQuery("db", console, db, sql)
 	if err != nil {
@@ -117,7 +116,7 @@ func TestDatabaseBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bySchema := map[string]pg.Schema{}
+		bySchema := map[string]sqldb.Schema{}
 		for _, s := range schemas {
 			bySchema[s.Name] = s
 		}
@@ -245,7 +244,7 @@ func TestDatabaseBindings(t *testing.T) {
 	})
 
 	t.Run("cancel", func(t *testing.T) {
-		done := make(chan pg.QueryResult, 1)
+		done := make(chan sqldb.QueryResult, 1)
 		go func() {
 			res, _ := a.DBQuery("db", "slow", "shop", "SELECT pg_sleep(30)")
 			done <- res
@@ -325,31 +324,31 @@ func TestDatabaseBindings(t *testing.T) {
 	})
 
 	t.Run("data editor", func(t *testing.T) {
-		data, err := a.DBTableData("db", "shop", "shop", "customer", pg.DataRequest{Limit: 2})
+		data, err := a.DBTableData("db", "shop", "shop", "customer", sqldb.DataRequest{Limit: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !data.Editable || data.HiddenCtid || strings.Join(data.KeyColumns, ",") != "id" || data.Total != 3 || len(data.Result.Rows) != 2 || data.SQL == "" {
 			t.Fatalf("page %+v", data)
 		}
-		data, err = a.DBTableData("db", "shop", "shop", "customer", pg.DataRequest{Where: "name = 'B'", OrderBy: "id DESC", Limit: 10})
+		data, err = a.DBTableData("db", "shop", "shop", "customer", sqldb.DataRequest{Where: "name = 'B'", OrderBy: "id DESC", Limit: 10})
 		if err != nil || data.Total != 1 || cell(data.Result.Rows[0][1]) != "b@x" {
 			t.Fatalf("filtered page %+v %v", data, err)
 		}
-		_, err = a.DBTableData("db", "shop", "shop", "customer", pg.DataRequest{Where: "nope = 1", Limit: 10})
+		_, err = a.DBTableData("db", "shop", "shop", "customer", sqldb.DataRequest{Where: "nope = 1", Limit: 10})
 		if err == nil {
 			t.Fatal("invalid filter accepted")
 		}
-		view, err := a.DBTableData("db", "shop", "shop", "v_customer", pg.DataRequest{Limit: 10})
+		view, err := a.DBTableData("db", "shop", "shop", "v_customer", sqldb.DataRequest{Limit: 10})
 		if err != nil || view.Editable {
 			t.Fatalf("view page %+v %v", view, err)
 		}
-		nokey, err := a.DBTableData("db", "shop", "shop", "nokey", pg.DataRequest{Limit: 10})
+		nokey, err := a.DBTableData("db", "shop", "shop", "nokey", sqldb.DataRequest{Limit: 10})
 		if err != nil || !nokey.HiddenCtid || strings.Join(nokey.KeyColumns, ",") != "ctid" {
 			t.Fatalf("table without key %+v %v", nokey, err)
 		}
 
-		changes := []pg.RowChange{
+		changes := []sqldb.RowChange{
 			{Kind: "update", Key: map[string]interface{}{"id": "2"}, Values: map[string]interface{}{"name": "Bee"}},
 			{Kind: "update", Key: map[string]interface{}{"id": "3"}, Values: map[string]interface{}{"name": "it's"}},
 			{Kind: "insert", Values: map[string]interface{}{"email": "d@x", "name": nil}},
@@ -376,7 +375,7 @@ func TestDatabaseBindings(t *testing.T) {
 		}
 
 		// A change that does not hit exactly one row rolls everything back.
-		_, err = a.DBApplyChanges("db", "shop", "shop", "customer", []pg.RowChange{
+		_, err = a.DBApplyChanges("db", "shop", "shop", "customer", []sqldb.RowChange{
 			{Kind: "update", Key: map[string]interface{}{"id": "2"}, Values: map[string]interface{}{"name": "changed"}},
 			{Kind: "delete", Key: map[string]interface{}{"id": "999"}},
 		}, false)
@@ -392,7 +391,7 @@ func TestDatabaseBindings(t *testing.T) {
 	})
 
 	t.Run("administration", func(t *testing.T) {
-		sql, err := a.DBBuildSQL("db", pg.Operation{Kind: "create_table", Database: "shop", Schema: "shop", Name: "product", Comment: "Produits", Columns: []pg.ColumnDef{
+		sql, err := a.DBBuildSQL("db", sqldb.Operation{Kind: "create_table", Database: "shop", Schema: "shop", Name: "product", Comment: "Produits", Columns: []sqldb.ColumnDef{
 			{Name: "id", Type: "int", PrimaryKey: true},
 			{Name: "label", Type: "text", Nullable: true, Default: "'?'"},
 		}})
@@ -408,7 +407,7 @@ func TestDatabaseBindings(t *testing.T) {
 			t.Fatalf("created table %+v %v", d, err)
 		}
 
-		sql, err = a.DBBuildSQL("db", pg.Operation{Kind: "rename_table", Database: "shop", Schema: "shop", Name: "product", NewName: "item"})
+		sql, err = a.DBBuildSQL("db", sqldb.Operation{Kind: "rename_table", Database: "shop", Schema: "shop", Name: "product", NewName: "item"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -416,7 +415,7 @@ func TestDatabaseBindings(t *testing.T) {
 		if _, err := a.DBTableDetails("db", "shop", "shop", "item"); err != nil {
 			t.Fatalf("rename: %v", err)
 		}
-		if _, err := a.DBBuildSQL("db", pg.Operation{Kind: "unknown"}); err == nil {
+		if _, err := a.DBBuildSQL("db", sqldb.Operation{Kind: "unknown"}); err == nil {
 			t.Fatal("unknown operation accepted")
 		}
 
@@ -427,8 +426,8 @@ func TestDatabaseBindings(t *testing.T) {
 		}
 
 		// Roles.
-		role := pg.RoleDef{Name: "privsock_app", Login: true, Inherit: true, ConnLimit: 5, Password: "role-secret", Comment: "app"}
-		sql, err = a.DBBuildSQL("db", pg.Operation{Kind: "create_role", Role: &role})
+		role := sqldb.RoleDef{Name: "privsock_app", Login: true, Inherit: true, ConnLimit: 5, Password: "role-secret", Comment: "app"}
+		sql, err = a.DBBuildSQL("db", sqldb.Operation{Kind: "create_role", Role: &role})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,7 +438,7 @@ func TestDatabaseBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got *pg.Role
+		var got *sqldb.Role
 		for i := range roles {
 			if roles[i].Name == "privsock_app" {
 				got = &roles[i]

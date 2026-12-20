@@ -1,5 +1,9 @@
-// Package pam wraps the vendor SDK: identity authentication, access portal
-// assets and MFA caching (short-lived password / SSH key / RDP file).
+// Package pam talks to the PAM platform, through the vendor SDK where it
+// has a service: identity authentication (the MFA dialog of the interface),
+// access portal assets, MFA caching secrets (short-lived password, SSH key,
+// RDP file, database token, Oracle wallet), PSM connections and their
+// components, vault account details, access requests (vault and ARS) and PAM
+// networks.
 package pam
 
 import (
@@ -16,12 +20,9 @@ import (
 	jwt "github.com/golang-jwt/jwt/v5"
 
 	"github.com/cyberark/idsec-sdk-golang/pkg/auth"
-	"github.com/cyberark/idsec-sdk-golang/pkg/common"
-	"github.com/cyberark/idsec-sdk-golang/pkg/common/isp"
 	"github.com/cyberark/idsec-sdk-golang/pkg/models"
 	authmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/auth"
 	commonmodels "github.com/cyberark/idsec-sdk-golang/pkg/models/common"
-	"github.com/cyberark/idsec-sdk-golang/pkg/services"
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets"
 	assetsmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/access/assets/models"
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/sia/sso"
@@ -30,6 +31,8 @@ import (
 	"privsock/internal/i18n"
 )
 
+// defaultTokenLifetime (seconds) is the platform token's lifetime when the
+// identity service does not give it.
 const defaultTokenLifetime = 3600
 
 // Claims are the tenant details extracted from the platform token.
@@ -99,9 +102,7 @@ func NewClient(res *Result) (*Client, error) {
 	if err != nil {
 		return nil, i18n.Errorf("pam.access_service", err)
 	}
-	siaBase, err := services.NewIdsecISPBaseService(ispAuth, "dpa", ".", "", func(c *common.IdsecClient) error {
-		return isp.RefreshClient(c, ispAuth)
-	})
+	siaBase, err := ispService(ispAuth, "dpa")
 	if err != nil {
 		return nil, i18n.Errorf("pam.pam_service", err)
 	}
@@ -150,8 +151,9 @@ func (c *Client) PlatformToken() (string, error) { return c.currentToken() }
 
 // Renew renews the platform token when it is about to expire (the SDK
 // refreshes it with the refresh token within a minute of its expiry; it does
-// nothing otherwise). The token lives about 15 minutes; an error means the
-// PAM session itself is over (refresh token expired or revoked).
+// nothing otherwise). The identity service gives the token's lifetime (about
+// 15 minutes seen; defaultTokenLifetime when it gives none); an error means
+// the PAM session itself is over (refresh token expired or revoked).
 func (c *Client) Renew() error {
 	_, err := c.currentToken()
 	return err
@@ -217,14 +219,12 @@ type Asset struct {
 // application (website, AS400, cloud console…): it opens through PSM only.
 const ProtocolPSM = "psm"
 
-// ListAssets returns the targets of the access portal the user can access
-// (RDP, SSH, PostgreSQL, MySQL / MariaDB and Oracle; other vaulted accounts
-// with PSM connection components as ProtocolPSM).
-func (c *Client) ListAssets() ([]Asset, error) { return c.ListAssetsProgress(nil) }
-
-// ListAssetsProgress is ListAssets reporting its progress after each page of
-// the portal: the number of portal assets read, and snapshot, which converts
-// those read so far (call it only when needed: it costs the conversion).
+// ListAssetsProgress returns the targets of the access portal the user can
+// access (RDP, SSH, PostgreSQL, MySQL / MariaDB and Oracle; other vaulted
+// accounts with PSM connection components as ProtocolPSM). progress, when
+// set, gets after each page of the portal the number of portal assets read,
+// and snapshot, which converts those read so far (call it only when needed:
+// it costs the conversion).
 func (c *Client) ListAssetsProgress(progress func(read int, snapshot func() []Asset)) ([]Asset, error) {
 	if _, err := c.currentToken(); err != nil {
 		return nil, err
@@ -510,4 +510,41 @@ func (a Asset) withWorkflow(w map[string]interface{}) Asset {
 	}
 	a.TicketingSystems = ticketingSystems(w["ticketing_systems"])
 	return a
+}
+
+// ticketingSystems reads workflowStatus.ticketing_systems: names, or objects
+// with a name (format not seen on a tenant yet).
+func ticketingSystems(v any) []string {
+	var out []string
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		for _, x := range out {
+			if x == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	switch x := v.(type) {
+	case string:
+		for _, s := range strings.Split(x, ",") {
+			add(strings.TrimSpace(s))
+		}
+	case []any:
+		for _, it := range x {
+			if s := str(it); s != "" {
+				add(s)
+			} else if m := asMap(it); m != nil {
+				add(str(field(m, "name", "ticketing_system_name", "display_name", "id")))
+			}
+		}
+	case map[string]any:
+		if l := asList(field(x, "items", "systems", "names")); l != nil {
+			return ticketingSystems(l)
+		}
+		add(str(field(x, "name", "ticketing_system_name", "id")))
+	}
+	return out
 }

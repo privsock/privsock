@@ -24,6 +24,7 @@ import (
 	"privsock/internal/mysql"
 	"privsock/internal/netproxy"
 	"privsock/internal/oracle"
+	"privsock/internal/osutil"
 	"privsock/internal/pam"
 	"privsock/internal/pg"
 	"privsock/internal/psmwindow"
@@ -401,7 +402,7 @@ func (a *App) shutdown() {
 	a.stop()
 	a.AuthCancel()
 	a.closeAllSessions()
-	launch.CleanupTempFiles()
+	osutil.CleanupTempFiles()
 }
 
 // closeAllSessions closes every session (sign-out, quit): embedded SSH,
@@ -1079,7 +1080,7 @@ func (a *App) ConnectTo(id, machine string, width, height, scale int) (res Conne
 			if err != nil {
 				return ConnectResult{}, err
 			}
-			if err := launch.LaunchExternalSSH(s.SSHPath, s.SSHTerminal, c.Name, key, user, gateway, port); err != nil {
+			if err := a.ssh.LaunchExternal(s.SSHPath, s.SSHTerminal, c.Name, key, user, gateway, port); err != nil {
 				return ConnectResult{}, err
 			}
 			st.stage(stageDone)
@@ -1195,7 +1196,7 @@ func (a *App) connectRDP(client *pam.Client, claims *pam.Claims, s store.Setting
 			return "", i18n.Errorf("app.unable_to_generate_pam", err)
 		}
 		dir := filepath.Dir(path)
-		launch.RemoveLater(dir, 10*time.Minute)
+		osutil.RemoveLater(dir, 10*time.Minute)
 		target.RDPFile = path
 		return a.startRDP(sessionID, c, s, target, func() { os.RemoveAll(dir) }, st)
 	}
@@ -1240,7 +1241,7 @@ func (a *App) startRDP(sessionID string, c Connection, s store.Settings, target 
 		p, err := findFreeRDP(s.FreeRDPPath)
 		if err != nil && target.RDPFile != "" {
 			// No FreeRDP: hand the file to the system client (mstsc,
-			// Windows App...); it is removed later (launch.RemoveLater).
+			// Windows App...); it is removed later (osutil.RemoveLater).
 			owned = false
 			if err := openWithSystem(target.RDPFile); err != nil {
 				return "", err
@@ -1314,7 +1315,7 @@ func (a *App) rdpInfo(claims *pam.Claims, s store.Settings, c Connection) (Conne
 		return ConnectionInfo{}, err
 	}
 	cmd := fmt.Sprintf("sdl-freerdp3 /v:%s /u:%s /p:%s %s",
-		gateway, launch.ShellQuote(user), i18n.T("app.mfa_caching_token"), launch.GatewayOption(gateway))
+		gateway, osutil.ShellQuote(user), i18n.T("app.mfa_caching_token"), launch.GatewayOption(gateway))
 	return ConnectionInfo{Protocol: protoRDP, Host: gateway, Gateway: gateway, Username: user, Command: cmd}, nil
 }
 
@@ -1323,9 +1324,9 @@ func sshInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	gateway, user := sshEndpoint(claims, c)
 	// The port the sessions use lately (443 when 22 did not answer).
 	port := sshterm.KnownGatewayPort(gateway, sshGatewayPorts...)
-	cmd := fmt.Sprintf("ssh %s@%s", launch.ShellQuote(user), gateway)
+	cmd := fmt.Sprintf("ssh %s@%s", osutil.ShellQuote(user), gateway)
 	if port != launch.SSHGatewayPort {
-		cmd = fmt.Sprintf("ssh -p %d %s@%s", port, launch.ShellQuote(user), gateway)
+		cmd = fmt.Sprintf("ssh -p %d %s@%s", port, osutil.ShellQuote(user), gateway)
 	}
 	return ConnectionInfo{Protocol: protoSSH, Host: gateway, Port: port, Username: user, Command: cmd}
 }
@@ -1339,7 +1340,7 @@ func postgresInfo(claims *pam.Claims, s store.Settings, c Connection) Connection
 		db = "postgres"
 	}
 	sslmode, env := psqlTLS(s.DBSSLMode)
-	cmd := "psql " + launch.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s", host, launch.DBProxyPort, user, db, sslmode))
+	cmd := "psql " + osutil.ShellQuote(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s", host, launch.DBProxyPort, user, db, sslmode))
 	if len(env) > 0 {
 		cmd = strings.Join(env, " ") + " " + cmd
 	}
@@ -1353,7 +1354,7 @@ func mysqlInfo(claims *pam.Claims, s store.Settings, c Connection) ConnectionInf
 	args := launch.MySQLCommand("mysql", host, user, launch.MySQLOptions{SSLMode: s.DBSSLMode})
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		quoted[i] = launch.ShellQuote(arg)
+		quoted[i] = osutil.ShellQuote(arg)
 	}
 	return ConnectionInfo{
 		Protocol: protoMySQL, Host: host, Port: launch.MySQLProxyPort, Username: user,
@@ -1373,7 +1374,7 @@ func (a *App) oracleInfo(claims *pam.Claims, c Connection) ConnectionInfo {
 	descriptor := launch.OracleDescriptor(host, launch.OracleProxyPort, launch.OracleService(launch.OracleTarget(c.TargetUser, c.Address), service), "")
 	return ConnectionInfo{
 		Protocol: protoOracle, Host: host, Port: launch.OracleProxyPort, Username: "/",
-		Command: "sqlplus " + launch.ShellQuote("/@"+descriptor),
+		Command: "sqlplus " + osutil.ShellQuote("/@"+descriptor),
 	}
 }
 

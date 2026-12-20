@@ -1,3 +1,12 @@
+// Package pg is the PostgreSQL client of the database tabs: connections
+// through the PAM database proxy, introspection for the explorer tree,
+// SQL consoles, table data editing and generation of the administration SQL
+// (databases, schemas, tables, columns, roles) shown to the user before it
+// runs, like the database tools of IntelliJ IDEA.
+//
+// Values travel as text, as psql shows them: every cell is a string or nil
+// (SQL NULL); writes send text literals that the server converts to the
+// column type.
 package pg
 
 import (
@@ -24,13 +33,11 @@ import (
 var connectTimeout = 60 * time.Second
 
 const (
-	appName         = "privsock"
-	poolMaxConns    = 4
-	metaTimeout     = 2 * time.Minute // introspection, DDL, BuildSQL
-	countTimeout    = "3s"            // count(*) of the data editor
-	closeTimeout    = 5 * time.Second
-	cancelDeadline  = 10 * time.Second // connection dropped when a cancel request is not honoured
-	defaultPageSize = 500
+	appName        = "privsock"
+	poolMaxConns   = 4
+	countTimeout   = "3s" // count(*) of the data editor
+	closeTimeout   = 5 * time.Second
+	cancelDeadline = 10 * time.Second // connection dropped when a cancel request is not honoured
 )
 
 // Manager owns the connections of the database tabs. A tab connects to one
@@ -38,44 +45,38 @@ const (
 // database (a PostgreSQL connection is bound to one database); each SQL
 // console has its own connection (session state, manual transactions).
 type Manager struct {
-	mu   sync.Mutex
-	tabs map[string]*tab
+	tabs sqldb.Registry[*tab]
 }
 
 // tab is a connected database tab.
 type tab struct {
-	params ConnParams
+	params   sqldb.ConnParams
+	consoles sqldb.Registry[*console]
 
-	mu       sync.Mutex
-	closed   bool
-	pools    map[string]*pgxpool.Pool // by database
-	consoles map[string]*console
-	types    map[string]map[uint32]string   // type names by database and OID (types unknown to pgtype)
-	sinks    map[*pgconn.PgConn]*noticeSink // notices of the pooled connections, during Exec
+	mu     sync.Mutex
+	closed bool
+	pools  map[string]*pgxpool.Pool       // by database
+	types  map[string]map[uint32]string   // type names by database and OID (types unknown to pgtype)
+	sinks  map[*pgconn.PgConn]*noticeSink // notices of the pooled connections, during Exec
 
 	firstStages *stageTracker // stages of the first connection (Open), consumed by pool(), detached when Open returns
 }
 
 // NewManager creates the manager.
-func NewManager() *Manager { return &Manager{tabs: map[string]*tab{}} }
-
-func errNotConnected() error { return i18n.Error("pg.database_tab_not_connected") }
+func NewManager() *Manager { return &Manager{} }
 
 // Open connects a tab (to p.Database) and keeps p to open the other databases.
-func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
+func (m *Manager) Open(tabID string, p sqldb.ConnParams) (sqldb.ServerInfo, error) {
 	if p.Database == "" {
 		p.Database = "postgres"
 	}
-	if p.Port == 0 {
-		p.Port = 5432
-	}
 	if _, err := connString(p, p.Database); err != nil {
-		return ServerInfo{}, err
+		return sqldb.ServerInfo{}, err
 	}
 	m.Close(tabID)
 	p, stopStages := sqldb.ScopeStage(p)
 	defer stopStages()
-	t := &tab{params: p, pools: map[string]*pgxpool.Pool{}, consoles: map[string]*console{}, types: map[string]map[uint32]string{}, sinks: map[*pgconn.PgConn]*noticeSink{}}
+	t := &tab{params: p, pools: map[string]*pgxpool.Pool{}, types: map[string]map[uint32]string{}, sinks: map[*pgconn.PgConn]*noticeSink{}}
 	stages := &stageTracker{onStage: p.OnStage}
 	t.firstStages = stages
 	// The tracker stays in the pool's configuration: the connections opened
@@ -83,91 +84,44 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 	defer stages.detach()
 	pool, err := t.pool(p.Database)
 	if err != nil {
-		return ServerInfo{}, err
+		return sqldb.ServerInfo{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
 	defer cancel()
-	info := ServerInfo{Dialect: sqldb.DialectPostgres, DefaultDatabase: p.Database}
+	info := sqldb.ServerInfo{Dialect: sqldb.DialectPostgres, DefaultDatabase: p.Database}
 	err = pool.QueryRow(ctx, `SELECT current_setting('server_version'), current_user::text, current_setting('is_superuser') = 'on'`).
 		Scan(&info.Version, &info.CurrentUser, &info.Superuser)
 	if err != nil {
-		t.close()
-		return ServerInfo{}, stages.explain(err)
+		t.Close()
+		return sqldb.ServerInfo{}, stages.explain(err)
 	}
-	m.store(tabID, t)
+	m.tabs.Put(tabID, t)
 	return info, nil
 }
 
-// store records a connected tab; a tab stored meanwhile under the same ID (two
-// concurrent Open) is closed, not leaked.
-func (m *Manager) store(tabID string, t *tab) {
-	m.mu.Lock()
-	old := m.tabs[tabID]
-	m.tabs[tabID] = t
-	m.mu.Unlock()
-	if old != nil && old != t {
-		old.close()
-	}
-}
-
 // Close disconnects a tab (pools and consoles).
-func (m *Manager) Close(tabID string) {
-	m.mu.Lock()
-	t := m.tabs[tabID]
-	delete(m.tabs, tabID)
-	m.mu.Unlock()
-	if t != nil {
-		t.close()
-	}
-}
+func (m *Manager) Close(tabID string) { m.tabs.Remove(tabID) }
 
 // CloseAll disconnects every tab.
-func (m *Manager) CloseAll() {
-	m.mu.Lock()
-	tabs := m.tabs
-	m.tabs = map[string]*tab{}
-	m.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, t := range tabs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			t.close()
-		}()
-	}
-	wg.Wait()
-}
-
-func (m *Manager) tab(tabID string) (*tab, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t := m.tabs[tabID]
-	if t == nil {
-		return nil, errNotConnected()
-	}
-	return t, nil
-}
+func (m *Manager) CloseAll() { m.tabs.CloseAll() }
 
 // poolOf returns the pool of a database of a tab ("" = initial database).
 func (m *Manager) poolOf(tabID, db string) (*pgxpool.Pool, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, err
 	}
 	return t.pool(db)
 }
 
-func (t *tab) close() {
+// Close disconnects the tab: its consoles, then its pools.
+func (t *tab) Close() {
 	t.mu.Lock()
 	t.closed = true
-	consoles := t.consoles
 	pools := t.pools
-	t.consoles = map[string]*console{}
 	t.pools = map[string]*pgxpool.Pool{}
 	t.mu.Unlock()
-	for _, c := range consoles {
-		c.close()
-	}
+	t.consoles.Close()
 	for _, p := range pools {
 		p.Close()
 	}
@@ -181,7 +135,7 @@ func (t *tab) pool(db string) (*pgxpool.Pool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
-		return nil, errNotConnected()
+		return nil, sqldb.ErrNotConnected()
 	}
 	if p := t.pools[db]; p != nil {
 		return p, nil
@@ -192,7 +146,7 @@ func (t *tab) pool(db string) (*pgxpool.Pool, error) {
 	}
 	cfg, err := pgxpool.ParseConfig(cs)
 	if err != nil {
-		return nil, i18n.Errorf("pg.invalid_connection_parameters", err)
+		return nil, i18n.Errorf("db.invalid_connection_parameters", err)
 	}
 	cfg.MaxConns = poolMaxConns
 	cfg.MinConns = 0
@@ -239,11 +193,8 @@ func (t *tab) closeDatabases(db string, targets []string) []string {
 			delete(t.pools, name)
 		}
 	}
-	consoles := make([]*console, 0, len(t.consoles))
-	for _, c := range t.consoles {
-		consoles = append(consoles, c)
-	}
 	t.mu.Unlock()
+	consoles := t.consoles.All()
 	for _, p := range pools {
 		go p.Close()
 	}
@@ -291,7 +242,7 @@ func (c *console) disconnect(db string) {
 // SSLMode: "verify-full" (default, system roots), "require" (TLS without
 // verification) or "disable" (no TLS: tests against a local server only, the
 // application never sets it).
-func connString(p ConnParams, db string) (string, error) {
+func connString(p sqldb.ConnParams, db string) (string, error) {
 	mode := p.SSLMode
 	if mode == "" {
 		mode = "verify-full"
@@ -304,12 +255,8 @@ func connString(p ConnParams, db string) (string, error) {
 	if p.Host == "" {
 		return "", i18n.Error("pg.missing_postgresql_host")
 	}
-	port := p.Port
-	if port == 0 {
-		port = 5432
-	}
 	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s connect_timeout=%d application_name=%s",
-		kvQuote(p.Host), port, kvQuote(p.User), kvQuote(p.Password), kvQuote(db), mode,
+		kvQuote(p.Host), p.Port, kvQuote(p.User), kvQuote(p.Password), kvQuote(db), mode,
 		int(connectTimeout/time.Second), appName), nil
 }
 
@@ -341,11 +288,6 @@ func configureConn(cfg *pgx.ConnConfig) {
 	cfg.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
 		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: cancelDeadline}
 	}
-}
-
-// metaCtx is the context of the introspection queries.
-func metaCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), metaTimeout)
 }
 
 // lookupHost resolves the name of a direct route (a variable for the tests).

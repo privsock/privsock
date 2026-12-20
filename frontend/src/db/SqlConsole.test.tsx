@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
 import { isMacPlatform, setPlatform, shortcutLabel } from '../shortcuts';
@@ -32,5 +32,27 @@ describe('SqlConsole', () => {
       expect(run.title).toBe(t('db.execute_selection_or_current_key', { key: shortcutLabel('Mod+Enter') }));
       cleanup();
     }
+  });
+
+  it('moves the editor / results splitter from the keyboard, within its bounds', () => {
+    render(<SqlConsole tabId="tab" consoleId="c1" db="shop" databases={['shop']} onDbChange={() => {}} active={false} />);
+    const sep = screen.getByRole('separator', { name: t('db.resize_editor') });
+    const editor = document.querySelector<HTMLElement>('.dbc-editor')!;
+    expect(sep.getAttribute('aria-orientation')).toBe('horizontal');
+    expect(sep.tabIndex).toBe(0);
+    expect(sep.getAttribute('aria-valuenow')).toBe('45');
+    fireEvent.keyDown(sep, { key: 'ArrowDown' });
+    expect(sep.getAttribute('aria-valuenow')).toBe('50');
+    expect(editor.style.height).toBe('50%');
+    fireEvent.keyDown(sep, { key: 'ArrowUp' });
+    fireEvent.keyDown(sep, { key: 'ArrowUp' });
+    expect(sep.getAttribute('aria-valuenow')).toBe('40');
+    // The other axis does nothing.
+    fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+    expect(sep.getAttribute('aria-valuenow')).toBe('40');
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(sep, { key: 'ArrowUp' });
+    expect(sep.getAttribute('aria-valuenow')).toBe('12');
+    for (let i = 0; i < 30; i++) fireEvent.keyDown(sep, { key: 'ArrowDown' });
+    expect(sep.getAttribute('aria-valuenow')).toBe('85');
   });
 });

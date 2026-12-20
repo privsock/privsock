@@ -1,25 +1,22 @@
-import { MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Database, ListTree, Loader2, Play, PlayCircle, Square, Undo2 } from 'lucide-react';
-import type { EditorView } from '@codemirror/view';
+import { KeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../api';
 import { useAsk } from '../components/Ask';
-import { IconButton } from '../components/IconButton';
 import { useToast } from '../components/Toasts';
 import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
 import { shortcutLabel } from '../shortcuts';
 import { dbapi, QueryResult } from './dbapi';
 import type { EditorCommands } from './console-editor';
-import type { Completion } from './dbapi';
 import { ConsoleState, handedOff, TxStatus } from './tab-state';
-
-// CodeMirror is loaded on demand (own chunk).
-type CM = typeof import('./console-editor');
-import HistoryButton, { HistoryEntry } from './console-history';
-import ConsoleResults, { defaultTab, fmtMs, OutputEntry, RunResult, setMessage } from './console-results';
+import type { HistoryEntry } from './console-history';
+import ConsoleResults, { defaultTab, fmtMs, OutputEntry, RunResult } from './console-results';
 import { charPosToOffset, splitStatements, Statement, statementAt, withDelimiter } from './console-split';
-import { useDialect } from './dialect';
+import ConsoleToolbar from './ConsoleToolbar';
+import { capsOf, useDialect } from './dialect';
 import { isolateKeys } from './grid-keys';
+import { splitterStep } from './splitter';
+import { useConsoleEditor } from './useConsoleEditor';
+import { useConsoleTx } from './useConsoleTx';
 import './console.css';
 
 export interface SqlConsoleProps {
@@ -40,7 +37,6 @@ export interface SqlConsoleProps {
   active: boolean;
 }
 
-
 let outputId = 1;
 
 /** Table of a simple SELECT, for "Copy as INSERT". */
@@ -54,13 +50,17 @@ const firstLine = (s: string) => {
   return l.length > 160 ? l.slice(0, 160) + '…' : l;
 };
 
+/** Height of the editor, in percent of the console's body. */
+const SPLIT_MIN = 12;
+const SPLIT_MAX = 85;
+const clampSplit = (v: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v));
+
 export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange, initialSql, initialAutoCommit, initialTx, stateRef, active }: SqlConsoleProps) {
   const toast = useToast();
   const ask = useAsk();
   const drag = useDragResize();
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const view = useRef<EditorView | null>(null);
   const [split, setSplit] = useState(45);
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -69,11 +69,23 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   const [tab, setTab] = useState('output');
   const [output, setOutput] = useState<OutputEntry[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [autoCommit, setAuto] = useState(initialAutoCommit ?? true);
-  const [txStatus, setTx] = useState<QueryResult['txStatus']>(initialTx ?? '');
   const [analyze, setAnalyze] = useState(false);
-  const [txBusy, setTxBusy] = useState(false);
   const runningRef = useRef(false);
+
+  const log = useCallback((entries: Omit<OutputEntry, 'id' | 'time'>[]) => {
+    const time = new Date();
+    setOutput((o) => [...o, ...entries.map((e) => ({ ...e, id: outputId++, time }))].slice(-2000));
+  }, []);
+
+  const tx = useConsoleTx(tabId, consoleId, log, initialAutoCommit, initialTx);
+  const { autoCommit, txStatus, setTx } = tx;
+
+  // ------------------------------------------------------------ editor
+  const cmds = useRef<EditorCommands>({ run: () => {}, runAll: () => {}, explain: () => {} });
+  const dialect = useDialect();
+  const splitSql = (text: string) => splitStatements(text, dialect);
+  const { view, cm } = useConsoleEditor({ host, initialSql, cmds, dialect, active, tabId, db });
+
   const txRef = useRef({ autoCommit, txStatus });
   txRef.current = { autoCommit, txStatus };
   const stateRefRef = useRef(stateRef);
@@ -89,42 +101,6 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     return () => register?.(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const log = useCallback((entries: Omit<OutputEntry, 'id' | 'time'>[]) => {
-    const time = new Date();
-    setOutput((o) => [...o, ...entries.map((e) => ({ ...e, id: outputId++, time }))].slice(-2000));
-  }, []);
-
-  // ------------------------------------------------------------ editor
-  const cmds = useRef<EditorCommands>({ run: () => {}, runAll: () => {}, explain: () => {} });
-  const dialect = useDialect();
-  const dialectRef = useRef(dialect);
-  dialectRef.current = dialect;
-  const splitSql = (text: string) => splitStatements(text, dialect);
-  const cm = useRef<CM | null>(null);
-  const completion = useRef<Completion | null>(null);
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  useEffect(() => {
-    let alive = true;
-    let v: EditorView | null = null;
-    import('./console-editor')
-      .then((m) => {
-        if (!alive || !host.current) return;
-        cm.current = m;
-        v = m.createEditor(host.current, initialSql || '', cmds, dialectRef.current);
-        view.current = v;
-        if (initialSql) v.dispatch({ selection: { anchor: v.state.doc.length } });
-        if (completion.current) m.setCompletion(v, completion.current);
-        if (activeRef.current) v.focus();
-      })
-      .catch((e) => toast('error', t('db.unable_to_load_editor'), errorMessage(e)));
-    return () => {
-      alive = false;
-      v?.destroy();
-      view.current = null;
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   // The console's connection closes with it, unless the console moved to
   // another window (detached tab, or back to the main window).
   useEffect(
@@ -133,28 +109,6 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     },
     [tabId, consoleId],
   );
-
-  useEffect(() => {
-    if (!active) return;
-    const id = requestAnimationFrame(() => view.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [active]);
-
-  // Completion metadata of the current database.
-  useEffect(() => {
-    let alive = true;
-    dbapi
-      .completion(tabId, db)
-      .then((c) => {
-        if (!alive) return;
-        completion.current = c;
-        if (view.current && cm.current) cm.current.setCompletion(view.current, c);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [tabId, db]);
 
   // Elapsed time while running.
   useEffect(() => {
@@ -268,8 +222,8 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     const st = splitSql(c.text)[0];
     const text = st ? st.text : c.text;
     const base = st ? c.base + st.from : c.base;
-    if (dialect === 'oracle') {
-      // EXPLAIN PLAN stores the plan, DBMS_XPLAN formats it.
+    if (!capsOf(dialect).explainAnalyze) {
+      // Oracle: EXPLAIN PLAN stores the plan, DBMS_XPLAN formats it.
       const prefix = 'EXPLAIN PLAN FOR ';
       const suffix = ';\nSELECT plan_table_output AS "PLAN" FROM TABLE(DBMS_XPLAN.DISPLAY())';
       execute(text, base, { prefix, suffix, historyText: prefix + text });
@@ -299,37 +253,6 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
     }
   };
 
-  // ------------------------------------------------------------ transactions
-  const changeMode = async (auto: boolean) => {
-    if (auto === autoCommit) return;
-    try {
-      await dbapi.setAutoCommit(tabId, consoleId, auto);
-      setAuto(auto);
-      setTx(auto ? '' : 'idle');
-      log([{ kind: 'info', text: auto ? t('db.auto_commit_mode') : t('db.manual_transaction_mode') }]);
-    } catch (e) {
-      toast('error', t('db.unable_to_change_mode'), errorMessage(e));
-    }
-  };
-
-  const endTx = async (commit: boolean) => {
-    setTxBusy(true);
-    try {
-      const r = commit ? await dbapi.commit(tabId, consoleId) : await dbapi.rollback(tabId, consoleId);
-      if (r.txStatus) setTx(r.txStatus);
-      if (r.error) {
-        log([{ kind: 'error', text: r.error.message }]);
-        toast('error', commit ? t('db.commit_failed') : t('db.rollback_failed'), r.error.message);
-      } else {
-        log([{ kind: 'stmt', text: commit ? 'COMMIT' : 'ROLLBACK', summary: r.sets?.[0] ? setMessage(r.sets[0]) : undefined }]);
-      }
-    } catch (e) {
-      toast('error', commit ? t('db.commit_failed') : t('db.rollback_failed'), errorMessage(e));
-    } finally {
-      setTxBusy(false);
-    }
-  };
-
   // ------------------------------------------------------------ editor helpers
   const insertSql = (sqlText: string) => {
     const v = view.current;
@@ -351,104 +274,49 @@ export default function SqlConsole({ tabId, consoleId, db, databases, onDbChange
   const startSplit = (e: ReactMouseEvent) => {
     const box = body.current?.getBoundingClientRect();
     if (!box) return;
-    drag(e, (ev) => setSplit(Math.min(85, Math.max(12, ((ev.clientY - box.top) / box.height) * 100))), 'resizing-row');
+    drag(e, (ev) => setSplit(clampSplit(((ev.clientY - box.top) / box.height) * 100)), 'resizing-row');
   };
 
-  const dbs = databases.includes(db) ? databases : [db, ...databases];
-  const inTx = txStatus === 'transaction' || txStatus === 'failed';
+  const keySplit = (e: KeyboardEvent) => {
+    const step = splitterStep(e, 'horizontal');
+    if (!step) return;
+    e.preventDefault();
+    setSplit((v) => clampSplit(v + step * 5));
+  };
 
   return (
     <div className="dbc" onKeyDown={isolateKeys}>
-      <div className="dbc-toolbar">
-        <div className="btn-group dbc-run">
-          <button className="btn small primary" onClick={runCurrent} disabled={running} title={t('db.execute_selection_or_current_key', { key: shortcutLabel('Mod+Enter') })}>
-            <Play size={14} />
-            {t('db.execute')}
-          </button>
-          <IconButton
-            small
-            icon={<PlayCircle size={14} />}
-            label={t('db.execute_entire_script')}
-            shortcut={shortcutLabel('Shift+Mod+Enter')}
-            onClick={runAll}
-            disabled={running}
-          />
-          <IconButton
-            small
-            icon={<ListTree size={14} />}
-            label={t('db.execution_plan_current_statement')}
-            shortcut={shortcutLabel('Alt+Shift+E')}
-            onClick={explain}
-            disabled={running}
-          />
-          {dialect !== 'oracle' && (
-            <button
-              type="button"
-              className={`dbc-analyze ${analyze ? 'on' : ''}`}
-              aria-pressed={analyze}
-              title={t('db.explain_analyze_actually_executes')}
-              onClick={() => setAnalyze((a) => !a)}
-              disabled={running}
-            >
-              ANALYZE
-            </button>
-          )}
-        </div>
-        {running && (
-          <button className="btn small dbc-cancel" onClick={cancel} title={t('db.cancel_query')}>
-            <Square size={12} />
-            {t('common.cancel')}
-          </button>
-        )}
-        <span className="dbc-sep" />
-        <div className="segmented dbc-seg">
-          <button className={autoCommit ? 'on' : ''} onClick={() => changeMode(true)} disabled={inTx || running} title={inTx ? t('db.commit_or_roll_back') : undefined}>
-            {t('db.auto_commit')}
-          </button>
-          <button className={!autoCommit ? 'on' : ''} onClick={() => changeMode(false)} disabled={running}>
-            {t('db.manual')}
-          </button>
-        </div>
-        {!autoCommit && (
-          <>
-            <button className="btn small" onClick={() => endTx(true)} disabled={txBusy || running || !inTx} title="COMMIT">
-              <Check size={14} />
-              {t('db.commit')}
-            </button>
-            <button className="btn small" onClick={() => endTx(false)} disabled={txBusy || running || !inTx} title="ROLLBACK">
-              <Undo2 size={14} />
-              {t('db.rollback')}
-            </button>
-            {txStatus === 'transaction' && <span className="dbc-badge warn">{t('db.transaction_open')}</span>}
-            {txStatus === 'failed' && <span className="dbc-badge danger">{t('db.transaction_failed')}</span>}
-          </>
-        )}
-        <span className="spacer" />
-        <span className="dbc-time">
-          {running ? (
-            <>
-              <Loader2 size={12} className="spin" />
-              {fmtMs(elapsed)}
-            </>
-          ) : lastMs !== null ? (
-            fmtMs(lastMs)
-          ) : null}
-        </span>
-        <HistoryButton entries={history} onPick={insertSql} />
-        <label className="dbc-db" title={t('common.database')}>
-          <Database size={14} />
-          <select value={db} onChange={(e) => onDbChange(e.target.value)} disabled={running || inTx}>
-            {dbs.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <ConsoleToolbar
+        running={running}
+        onRun={runCurrent}
+        onRunAll={runAll}
+        onExplain={explain}
+        onCancel={cancel}
+        analyze={analyze}
+        onAnalyze={setAnalyze}
+        tx={tx}
+        elapsed={elapsed}
+        lastMs={lastMs}
+        history={history}
+        onPickHistory={insertSql}
+        db={db}
+        databases={databases}
+        onDbChange={onDbChange}
+      />
       <div className="dbc-body" ref={body}>
         <div className="dbc-editor" style={{ height: `${split}%` }} ref={host} />
-        <div className="dbc-hsplit" onMouseDown={startSplit} />
+        <div
+          className="dbc-hsplit"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('db.resize_editor')}
+          aria-valuenow={Math.round(split)}
+          aria-valuemin={SPLIT_MIN}
+          aria-valuemax={SPLIT_MAX}
+          tabIndex={0}
+          onMouseDown={startSplit}
+          onKeyDown={keySplit}
+        />
         <div className="dbc-bottom">
           <ConsoleResults
             result={result}

@@ -1,34 +1,20 @@
-import { KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChevronFirst,
-  ChevronLast,
-  ChevronLeft,
-  ChevronRight,
-  CopyPlus,
-  Eraser,
-  Loader2,
-  Lock,
-  Pencil,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  SquareTerminal,
-  Trash2,
-  Upload,
-  XCircle,
-} from 'lucide-react';
+import { KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { CopyPlus, Eraser, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Trash2, XCircle } from 'lucide-react';
 import { errorMessage } from '../api';
 import { useAsk } from '../components/Ask';
 import { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
-import { locale, t } from '../i18n';
+import { t } from '../i18n';
 import { shortcutLabel } from '../shortcuts';
-import { Cell, dbapi, RelationKind, TableData } from './dbapi';
-import { qualifiedFor, rowIdName, useDialect } from './dialect';
-import { buildChanges, changeCount, NewCell, newRow, noChanges, Pending, view } from './grid-changes';
+import { Cell, dbapi, TableData } from './dbapi';
+import { capsOf, qualifiedFor, useDialect } from './dialect';
+import DataEditorToolbar, { Query } from './DataEditorToolbar';
+import { buildChanges, duplicates, isDeleted, newRow, rowAfterRemoval } from './grid-changes';
 import { CellEditor, ChangesPreview, Move } from './grid-editor';
 import { isolateKeys } from './grid-keys';
 import ResultGrid, { CellPos, GridHandle, GridSelection, selectedRows } from './ResultGrid';
+import { useDataEditorPending } from './useDataEditorPending';
+import { useLoad } from './useLoad';
 import './console.css';
 
 export interface DataEditorProps {
@@ -36,21 +22,11 @@ export interface DataEditorProps {
   db: string;
   schema: string;
   table: string;
-  kind: RelationKind;
   active: boolean;
   /** Opens a console with this SQL (e.g. the current SELECT). */
   onOpenConsole: (sql: string) => void;
   /** Reports whether changes are pending (closing the tab asks first). */
   onDirty?: (dirty: boolean) => void;
-}
-
-const PAGE_SIZES = [100, 500, 1000];
-
-interface Query {
-  where: string;
-  orderBy: string;
-  limit: number;
-  offset: number;
 }
 
 export default function DataEditor({ tabId, db, schema, table, active, onOpenConsole, onDirty }: DataEditorProps) {
@@ -61,10 +37,6 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const [whereInput, setWhereInput] = useState('');
   const [orderInput, setOrderInput] = useState('');
   const [data, setData] = useState<TableData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [reload, setReload] = useState(0);
-  const [pending, setPending] = useState<Pending>(noChanges);
   const [editing, setEditing] = useState<(CellPos & { typed?: string }) | null>(null);
   const [preview, setPreview] = useState<{ sql: string; error: string; loading: boolean; applying: boolean } | null>(null);
   const [selRows, setSelRows] = useState<number[]>([]);
@@ -72,10 +44,8 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const dialect = useDialect();
   const name = qualifiedFor(dialect, schema, table);
   const editable = !!data?.editable;
-  const { skip, columns } = useMemo(() => view(data), [data]);
-  const origRows = data?.result.rows || [];
-  const nIns = pending.inserts.length;
-  const dirty = changeCount(pending) > 0;
+  const changes = useDataEditorPending(data);
+  const { pending, rows, columns, nIns, nChanges, dirty } = changes;
   const onDirtyRef = useRef(onDirty);
   onDirtyRef.current = onDirty;
   // Block body: the callback's result must not become the effect's cleanup.
@@ -84,24 +54,15 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   }, [dirty]);
 
   // ------------------------------------------------------------ loading
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setError('');
-    dbapi
-      .tableData(tabId, db, schema, table, query)
-      .then((d) => {
-        if (!alive) return;
-        setData(d);
-        setPending(noChanges());
-        setEditing(null);
-      })
-      .catch((e) => alive && setError(errorMessage(e)))
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [tabId, db, schema, table, query, reload]);
+  const { loading, error, reload } = useLoad(
+    () => dbapi.tableData(tabId, db, schema, table, query),
+    [tabId, db, schema, table, query],
+    (d) => {
+      setData(d);
+      changes.reset();
+      setEditing(null);
+    },
+  );
 
   useEffect(() => {
     if (active) requestAnimationFrame(() => grid.current?.focus());
@@ -122,64 +83,15 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   };
 
   const go = (q: Partial<Query>) => guard(() => setQuery((old) => ({ ...old, ...q })));
-  const refresh = () => guard(() => setReload((n) => n + 1));
+  const refresh = () => guard(reload);
   const applyFilter = () => go({ where: whereInput.trim(), orderBy: orderInput.trim(), offset: 0 });
 
-  // ------------------------------------------------------------ displayed rows
-  const rows: Cell[][] = useMemo(() => {
-    const out: Cell[][] = pending.inserts.map((r) => r.values.map((v) => (v === undefined ? '' : v)));
-    origRows.forEach((r, i) => {
-      const vis = skip ? r.slice(skip) : r;
-      const m = pending.edits.get(i);
-      if (!m || !m.size) out.push(vis);
-      else out.push(vis.map((v, c) => (m.has(c) ? (m.get(c) as Cell) : v)));
-    });
-    return out;
-  }, [origRows, skip, pending]);
-
-  const rowClass = useCallback(
-    (r: number) => {
-      if (r < nIns) return 'row-new';
-      const o = r - nIns;
-      if (pending.deleted.has(o)) return 'row-deleted';
-      return pending.edits.get(o)?.size ? 'row-modified' : undefined;
-    },
-    [nIns, pending],
-  );
-  const cellClass = useCallback(
-    (r: number, c: number) => {
-      if (r < nIns) return pending.inserts[r].values[c] === undefined ? 'is-default' : 'cell-modified';
-      return pending.edits.get(r - nIns)?.has(c) ? 'cell-modified' : undefined;
-    },
-    [nIns, pending],
-  );
   const rowLabel = useCallback((r: number) => (r < nIns ? '+' : query.offset + r - nIns + 1), [nIns, query.offset]);
 
   // ------------------------------------------------------------ editing
-  const setCell = (r: number, c: number, v: Cell) => {
-    setPending((p) => {
-      if (r < p.inserts.length) {
-        const inserts = p.inserts.slice();
-        const values = inserts[r].values.slice();
-        values[c] = v;
-        inserts[r] = { ...inserts[r], values };
-        return { ...p, inserts };
-      }
-      const o = r - p.inserts.length;
-      const orig = origRows[o]?.[c + skip];
-      const edits = new Map(p.edits);
-      const m = new Map(edits.get(o) || []);
-      if (v === orig) m.delete(c);
-      else m.set(c, v);
-      if (m.size) edits.set(o, m);
-      else edits.delete(o);
-      return { ...p, edits };
-    });
-  };
-
   const startEdit = (row: number, col: number, typed?: string) => {
     if (!editable) return;
-    if (row >= nIns && pending.deleted.has(row - nIns)) return;
+    if (isDeleted(pending, row)) return;
     grid.current?.selectCell(row, col);
     setEditing({ row, col, typed });
   };
@@ -190,7 +102,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     const before = rows[row]?.[col];
     const isNewDefault = row < nIns && pending.inserts[row].values[col] === undefined;
     // An untouched default cell of a new row stays DEFAULT.
-    if (!(isNewDefault && v === '' && before === '')) setCell(row, col, v);
+    if (!(isNewDefault && v === '' && before === '')) changes.setCell(row, col, v);
     setEditing(null);
     let r = row;
     let c = col;
@@ -211,7 +123,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
 
   const addRow = () => {
     if (!editable) return;
-    setPending((p) => ({ ...p, inserts: [newRow(columns.map(() => undefined)), ...p.inserts] }));
+    changes.addRows([newRow(columns.map(() => undefined))]);
     requestAnimationFrame(() => {
       grid.current?.selectCell(0, 0);
       setEditing({ row: 0, col: 0 });
@@ -220,12 +132,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
 
   const duplicate = (sel: number[]) => {
     if (!editable || !sel.length) return;
-    const keys = new Set(data?.keyColumns || []);
-    const copies = sel.map((r) => {
-      const src = rows[r];
-      return newRow(columns.map((c, i): NewCell => (keys.has(c.name) ? undefined : r < nIns ? pending.inserts[r].values[i] : src[i])));
-    });
-    setPending((p) => ({ ...p, inserts: [...copies, ...p.inserts] }));
+    changes.addRows(duplicates(pending, sel, rows, columns, data?.keyColumns || []));
     requestAnimationFrame(() => grid.current?.selectCell(0, 0));
   };
 
@@ -233,50 +140,27 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const keepSelection = (removed: number[]) => {
     const f = grid.current?.selection().focus;
     if (!removed.length || !f) return;
-    const above = removed.filter((r) => r < f.row).length;
-    grid.current?.selectCell(Math.max(0, f.row - above), f.col);
+    grid.current?.selectCell(rowAfterRemoval(f.row, removed), f.col);
   };
 
   const toggleDelete = (sel: number[]) => {
     if (!editable || !sel.length) return;
     keepSelection(sel.filter((r) => r < nIns));
-    setPending((p) => {
-      const insIdx = new Set(sel.filter((r) => r < p.inserts.length));
-      const orig = sel.filter((r) => r >= p.inserts.length).map((r) => r - p.inserts.length);
-      const deleted = new Set(p.deleted);
-      const allDeleted = orig.length > 0 && orig.every((o) => deleted.has(o));
-      for (const o of orig) allDeleted ? deleted.delete(o) : deleted.add(o);
-      return { ...p, deleted, inserts: p.inserts.filter((_, i) => !insIdx.has(i)) };
-    });
+    changes.toggleDeleted(sel);
   };
 
   const revertRows = (sel: number[]) => {
     keepSelection(sel.filter((r) => r < nIns));
-    setPending((p) => {
-      const insIdx = new Set(sel.filter((r) => r < p.inserts.length));
-      const edits = new Map(p.edits);
-      const deleted = new Set(p.deleted);
-      for (const r of sel) {
-        if (r < p.inserts.length) continue;
-        edits.delete(r - p.inserts.length);
-        deleted.delete(r - p.inserts.length);
-      }
-      return { edits, deleted, inserts: p.inserts.filter((_, i) => !insIdx.has(i)) };
-    });
+    changes.revertRows(sel);
   };
 
   const setNull = (sel: GridSelection) => {
     if (!editable) return;
-    for (const rg of sel.ranges) {
-      for (let r = Math.min(rg.r1, rg.r2); r <= Math.max(rg.r1, rg.r2); r++) {
-        if (r >= nIns && pending.deleted.has(r - nIns)) continue;
-        for (let c = Math.min(rg.c1, rg.c2); c <= Math.max(rg.c1, rg.c2); c++) setCell(r, c, null);
-      }
-    }
+    changes.setNulls(sel.ranges);
   };
 
   const revertAll = () => {
-    setPending(noChanges());
+    changes.reset();
     setEditing(null);
   };
 
@@ -284,10 +168,10 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
   const submit = async () => {
     if (!data || !dirty) return;
     setEditing(null);
-    const changes = buildChanges(data, pending);
+    const rowChanges = buildChanges(data, pending);
     setPreview({ sql: '', error: '', loading: true, applying: false });
     try {
-      const sql = await dbapi.applyChanges(tabId, db, schema, table, changes, true);
+      const sql = await dbapi.applyChanges(tabId, db, schema, table, rowChanges, true);
       setPreview({ sql, error: '', loading: false, applying: false });
     } catch (e) {
       setPreview({ sql: '', error: errorMessage(e), loading: false, applying: false });
@@ -299,10 +183,10 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     setPreview({ ...preview, applying: true, error: '' });
     try {
       await dbapi.applyChanges(tabId, db, schema, table, buildChanges(data, pending), false);
-      toast('success', t('db.changes_saved'), t('db.changes', { n: changeCount(pending) }));
+      toast('success', t('db.changes_saved'), t('db.changes', { n: nChanges }));
       setPreview(null);
-      setPending(noChanges());
-      setReload((n) => n + 1);
+      changes.reset();
+      reload();
     } catch (e) {
       setPreview((p) => p && { ...p, applying: false, error: errorMessage(e) });
     }
@@ -354,20 +238,6 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     ];
   };
 
-  // ------------------------------------------------------------ paging
-  const total = data ? data.total : -1;
-  const count = origRows.length;
-  const nf = (n: number) => n.toLocaleString(locale());
-  const hasNext = total >= 0 ? query.offset + query.limit < total : count >= query.limit;
-  const lastOffset = total > 0 ? Math.floor((total - 1) / query.limit) * query.limit : 0;
-  const rangeLabel = !data
-    ? ''
-    : count === 0
-      ? t('db.no_rows')
-      : total >= 0
-        ? t('db.of', { from: nf(query.offset + 1), to: nf(query.offset + count), total: nf(total) })
-        : t('db.range', { from: nf(query.offset + 1), to: nf(query.offset + count) });
-
   const filterKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') applyFilter();
     else if (e.key === 'Escape') {
@@ -376,73 +246,24 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
     }
   };
 
-  const nChanges = changeCount(pending);
-
   return (
     <div className="dbe" onKeyDown={isolateKeys}>
-      <div className="dbc-toolbar">
-        <div className="dbe-paging">
-          <button className="icon-btn small" title={t('db.first_page')} aria-label={t('db.first_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: 0 })}>
-            <ChevronFirst size={14} />
-          </button>
-          <button className="icon-btn small" title={t('db.previous_page')} aria-label={t('db.previous_page')} disabled={loading || query.offset === 0} onClick={() => go({ offset: Math.max(0, query.offset - query.limit) })}>
-            <ChevronLeft size={14} />
-          </button>
-          <span className="dbe-range">{rangeLabel}</span>
-          <button className="icon-btn small" title={t('db.next_page')} aria-label={t('db.next_page')} disabled={loading || !hasNext} onClick={() => go({ offset: query.offset + query.limit })}>
-            <ChevronRight size={14} />
-          </button>
-          <button className="icon-btn small" title={t('db.last_page')} aria-label={t('db.last_page')} disabled={loading || total < 0 || query.offset >= lastOffset} onClick={() => go({ offset: lastOffset })}>
-            <ChevronLast size={14} />
-          </button>
-          <select className="dbe-select" value={query.limit} title={t('db.rows_per_page')} onChange={(e) => go({ limit: Number(e.target.value), offset: 0 })}>
-            {PAGE_SIZES.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button className="icon-btn small" title={t('common.refresh_key', { key: shortcutLabel('F5') })} aria-label={t('common.refresh_key', { key: shortcutLabel('F5') })} disabled={loading} onClick={refresh}>
-          <RefreshCw size={14} className={loading ? 'spin' : ''} />
-        </button>
-        <span className="dbc-sep" />
-        {editable ? (
-          <>
-            <button className="icon-btn small" title={t('db.add_row')} aria-label={t('db.add_row')} onClick={addRow} disabled={loading}>
-              <Plus size={14} />
-            </button>
-            <button className="icon-btn small" title={t('db.duplicate_row')} aria-label={t('db.duplicate_row')} onClick={() => duplicate(selRows)} disabled={loading || !selRows.length}>
-              <CopyPlus size={14} />
-            </button>
-            <button className="icon-btn small" title={t('db.delete_rows')} aria-label={t('db.delete_rows')} onClick={() => toggleDelete(selRows)} disabled={loading || !selRows.length}>
-              <Trash2 size={14} />
-            </button>
-            <span className="dbc-sep" />
-            <button className="btn small primary" onClick={submit} disabled={!dirty || loading} title={t('db.submit_changes')}>
-              <Upload size={14} />
-              {t('common.submit')}
-              {nChanges > 0 && <span className="dbe-count">{nChanges}</span>}
-            </button>
-            <button className="btn small" onClick={revertAll} disabled={!dirty}>
-              <RotateCcw size={14} />
-              {t('db.revert_changes')}
-            </button>
-          </>
-        ) : (
-          data && (
-            <span className="dbc-badge" title={t('db.views_and_objects_without')}>
-              <Lock size={11} />
-              {t('db.read_only')}
-            </span>
-          )
-        )}
-        <span className="spacer" />
-        <button className="btn small ghost" onClick={() => data && onOpenConsole(data.sql)} disabled={!data}>
-          <SquareTerminal size={14} />
-          {t('db.open_in_console')}
-        </button>
-      </div>
+      <DataEditorToolbar
+        query={query}
+        page={data && { total: data.total, count: data.result.rows?.length || 0 }}
+        loading={loading}
+        editable={editable}
+        selCount={selRows.length}
+        nChanges={nChanges}
+        go={go}
+        onRefresh={refresh}
+        onAddRow={addRow}
+        onDuplicate={() => duplicate(selRows)}
+        onDelete={() => toggleDelete(selRows)}
+        onSubmit={submit}
+        onRevert={revertAll}
+        onOpenConsole={data ? () => onOpenConsole(data.sql) : undefined}
+      />
       <div className="dbe-filter">
         <label>
           <span>WHERE</span>
@@ -460,7 +281,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             <div>
               <div className="dbe-error-title">{t('db.unable_to_read_data')}</div>
               <div className="dbe-error-msg">{error}</div>
-              <button className="btn small" onClick={() => setReload((n) => n + 1)}>
+              <button className="btn small" onClick={reload}>
                 <RefreshCw size={13} />
                 {t('common.retry')}
               </button>
@@ -478,8 +299,8 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             rows={rows}
             tableName={name}
             exportName={`${schema}.${table}`}
-            rowClass={rowClass}
-            cellClass={cellClass}
+            rowClass={changes.rowClass}
+            cellClass={changes.cellClass}
             rowLabel={rowLabel}
             rowOffset={query.offset}
             onActivate={editable ? (r, c) => startEdit(r, c) : undefined}
@@ -500,7 +321,7 @@ export default function DataEditor({ tabId, db, schema, table, active, onOpenCon
             footer={
               <>
                 {loading && <Loader2 size={12} className="spin" />}
-                {data.keyColumns?.length ? <span className="muted">{t('db.key', { k: data.hiddenCtid ? rowIdName(dialect) : data.keyColumns.join(', ') })}</span> : null}
+                {data.keyColumns?.length ? <span className="muted">{t('db.key', { k: data.hiddenCtid ? capsOf(dialect).rowId : data.keyColumns.join(', ') })}</span> : null}
               </>
             }
           />

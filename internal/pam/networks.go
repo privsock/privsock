@@ -3,13 +3,7 @@ package pam
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"sort"
-
-	"github.com/cyberark/idsec-sdk-golang/pkg/common"
-	"github.com/cyberark/idsec-sdk-golang/pkg/common/isp"
-	"github.com/cyberark/idsec-sdk-golang/pkg/services"
 
 	"privsock/internal/i18n"
 )
@@ -53,9 +47,7 @@ func (c *Client) ListNetworks() ([]Network, error) {
 	if _, err := c.currentToken(); err != nil {
 		return nil, err
 	}
-	svc, err := services.NewIdsecISPBaseService(c.isp, "connectormanagement", ".", "", func(cl *common.IdsecClient) error {
-		return isp.RefreshClient(cl, c.isp)
-	})
+	svc, err := ispService(c.isp, "connectormanagement")
 	if err != nil {
 		return nil, i18n.Errorf("pam.networks_request_failed", err)
 	}
@@ -64,7 +56,7 @@ func (c *Client) ListNetworks() ([]Network, error) {
 
 // listNetworks reads the networks, then the pools (optional: their failure
 // only leaves the pool names out).
-func listNetworks(g getter) ([]Network, error) {
+func listNetworks(g restClient) ([]Network, error) {
 	nets, err := listPoolService(g, networksRoute)
 	if err != nil {
 		return nil, err
@@ -92,25 +84,17 @@ func listNetworks(g getter) ([]Network, error) {
 }
 
 // listPoolService reads every page of a pool service list.
-func listPoolService(g getter, route string) ([]poolResource, error) {
+func listPoolService(g restClient, route string) ([]poolResource, error) {
 	var all []poolResource
 	seen := map[string]bool{}
 	var query map[string]string
 	for range poolsMaxPages {
-		resp, err := g.Get(context.Background(), route, query)
+		body, err := readBody(g.Get(context.Background(), route, query))
+		if status, text, ok := statusBody(err); ok {
+			return nil, i18n.Errorf("pam.networks_http_error", status, text)
+		}
 		if err != nil {
 			return nil, i18n.Errorf("pam.networks_request_failed", err)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, i18n.Errorf("pam.networks_request_failed", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			if len(body) > 2000 {
-				body = body[:2000]
-			}
-			return nil, i18n.Errorf("pam.networks_http_error", resp.StatusCode, body)
 		}
 		var page poolServicePage
 		if err := json.Unmarshal(body, &page); err != nil {

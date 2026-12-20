@@ -1,6 +1,7 @@
 import { ReactNode, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import { t } from '../i18n';
+import { IconButton } from './IconButton';
 import { useFocusTrap, useLayer } from './layers';
 
 /** Dialog widths, defined once in styles.css: 440, 560 and 840 px. */
@@ -57,9 +58,7 @@ export function Modal({
     <ModalFrame onClose={onClose} closeOnBackdrop={closeOnBackdrop} className={`${size} ${className || ''}`} labelledBy={titleId}>
       <div className="modal-header">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')} title={t('common.close')}>
-          <X size={16} />
-        </button>
+        <IconButton icon={<X size={16} />} label={t('common.close')} onClick={onClose} />
       </div>
       <div className="modal-body">{children}</div>
       {footer && <div className="modal-footer">{footer}</div>}

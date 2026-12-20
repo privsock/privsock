@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Settings, ViewerInfo } from '../api';
 import { AskProvider } from '../components/Ask';
-import TerminalTab from '../components/TerminalTab';
+import TerminalTab from './TerminalTab';
 import { t } from '../i18n';
 import DetachedTerminal from './DetachedTerminal';
 import { plain } from '../testText';

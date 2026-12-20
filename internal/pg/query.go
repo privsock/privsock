@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // console is a SQL console: its own connection, created on first use.
@@ -35,21 +35,11 @@ type console struct {
 
 // console returns the console of a tab, created on first use.
 func (t *tab) console(id string) (*console, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return nil, errNotConnected()
-	}
-	c := t.consoles[id]
-	if c == nil {
-		c = &console{auto: true}
-		t.consoles[id] = c
-	}
-	return c, nil
+	return t.consoles.GetOrCreate(id, func() *console { return &console{auto: true} })
 }
 
 func (m *Manager) console(tabID, consoleID string) (*tab, *console, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -116,8 +106,8 @@ func (c *console) takeNotices() []string {
 	return n
 }
 
-// close cancels the running statement and closes the connection.
-func (c *console) close() {
+// Close cancels the running statement and closes the connection.
+func (c *console) Close() {
 	c.cancelRunning()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,7 +130,7 @@ func (c *console) dropConn() {
 // with ctx (Cancel of the console) or after the connection timeout.
 func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	if c.closed {
-		return errNotConnected()
+		return sqldb.ErrNotConnected()
 	}
 	if c.conn != nil && (c.db != db || c.conn.IsClosed()) {
 		c.dropConn()
@@ -154,7 +144,7 @@ func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	}
 	cfg, err := pgx.ParseConfig(cs)
 	if err != nil {
-		return i18n.Errorf("pg.invalid_connection_parameters", err)
+		return i18n.Errorf("db.invalid_connection_parameters", err)
 	}
 	configureConn(cfg)
 	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { c.addNotice(n) }
@@ -191,10 +181,10 @@ func txStatus(pc *pgconn.PgConn) string {
 // The statements run one by one (as psql does with a script): in auto-commit
 // each one is committed on its own; in manual mode BEGIN is issued first
 // when no transaction is open.
-func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, sql string, maxRows int) (QueryResult, error) {
+func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, sql string, maxRows int) (sqldb.QueryResult, error) {
 	t, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	if db == "" {
 		db = t.params.Database
@@ -209,11 +199,11 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, sql string, m
 		cancel()
 	}()
 	if err := c.ensureConn(ctx, t, db); err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	c.takeNotices()
 
-	res := QueryResult{Sets: []ResultSet{}}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}}
 	pc := c.conn.PgConn()
 	for _, st := range splitStatements(sql) {
 		if !c.auto && pc.TxStatus() == 'I' {
@@ -231,9 +221,7 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, sql string, m
 		}
 		res.Sets = append(res.Sets, sets...)
 		if qerr != nil {
-			if qerr.Position > 0 {
-				qerr.Position += utf8.RuneCountInString(sql[:st.Offset])
-			}
+			qerr.Position = st.ScriptPosition(sql, qerr.Position)
 			res.Error = qerr
 			break
 		}
@@ -254,24 +242,24 @@ func (c *console) txStatus() string {
 }
 
 // lost handles a connection problem of a console (c.mu held).
-func (c *console) lost(err error) (QueryResult, error) {
+func (c *console) lost(err error) (sqldb.QueryResult, error) {
 	if c.conn != nil && c.conn.IsClosed() {
 		c.dropConn()
 	}
-	return QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
+	return sqldb.QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
 }
 
 // runSQL runs SQL (normally one statement) with the simple protocol and
 // returns its result sets with the values as text. A PostgreSQL error is
 // returned as a QueryError (with the sets before it); the error return is
 // for connection problems.
-func runSQL(ctx context.Context, pc *pgconn.PgConn, sql string, maxRows int) ([]ResultSet, *QueryError, error) {
-	var sets []ResultSet
+func runSQL(ctx context.Context, pc *pgconn.PgConn, sql string, maxRows int) ([]sqldb.ResultSet, *sqldb.QueryError, error) {
+	var sets []sqldb.ResultSet
 	start := time.Now()
 	mrr := pc.Exec(ctx, sql)
 	for mrr.NextResult() {
 		rr := mrr.ResultReader()
-		var set ResultSet
+		var set sqldb.ResultSet
 		var cols []pgconn.FieldDescription
 		for rr.NextRow() {
 			if cols == nil {
@@ -297,13 +285,13 @@ func runSQL(ctx context.Context, pc *pgconn.PgConn, sql string, maxRows int) ([]
 			set.Rows = [][]*string{}
 		}
 		now := time.Now()
-		set.DurationMs = float64(now.Sub(start).Microseconds()) / 1000
+		set.DurationMs = sqldb.Millis(now.Sub(start))
 		start = now
 		if set.Command == "" && len(set.Columns) == 0 {
 			continue // empty query
 		}
 		if set.Columns == nil {
-			set.Columns = []ResultColumn{}
+			set.Columns = []sqldb.ResultColumn{}
 		}
 		sets = append(sets, set)
 	}
@@ -319,13 +307,13 @@ func runSQL(ctx context.Context, pc *pgconn.PgConn, sql string, maxRows int) ([]
 	// connection: it is gone, not a statement error.
 	if !pc.IsClosed() {
 		// Context done before the statement was sent: the connection is fine.
-		return sets, &QueryError{Message: err.Error()}, nil
+		return sets, &sqldb.QueryError{Message: err.Error()}, nil
 	}
 	return sets, nil, err
 }
 
-func queryError(e *pgconn.PgError) *QueryError {
-	return &QueryError{Message: e.Message, Detail: e.Detail, Hint: e.Hint, Code: e.Code, Position: int(e.Position)}
+func queryError(e *pgconn.PgError) *sqldb.QueryError {
+	return &sqldb.QueryError{Message: e.Message, Detail: e.Detail, Hint: e.Hint, Code: e.Code, Position: int(e.Position)}
 }
 
 // textRow copies a row of text values (nil = NULL).
@@ -348,13 +336,13 @@ var numericOIDs = map[uint32]bool{
 	pgtype.Float4OID: true, pgtype.Float8OID: true, pgtype.OIDOID: true, 790: true, // money
 }
 
-func resultColumns(fields []pgconn.FieldDescription) []ResultColumn {
+func resultColumns(fields []pgconn.FieldDescription) []sqldb.ResultColumn {
 	if fields == nil {
 		return nil
 	}
-	cols := make([]ResultColumn, len(fields))
+	cols := make([]sqldb.ResultColumn, len(fields))
 	for i, f := range fields {
-		cols[i] = ResultColumn{Name: f.Name, Numeric: numericOIDs[f.DataTypeOID]}
+		cols[i] = sqldb.ResultColumn{Name: f.Name, Numeric: numericOIDs[f.DataTypeOID]}
 		if typ, ok := typeMap.TypeForOID(f.DataTypeOID); ok {
 			cols[i].Type = typ.Name
 		} else {
@@ -366,33 +354,17 @@ func resultColumns(fields []pgconn.FieldDescription) []ResultColumn {
 
 // oidKey is the provisional type name of an OID unknown to pgtype, replaced
 // by nameTypes.
-func oidKey(oid uint32) string { return "\x00" + itoa(int64(oid)) }
+func oidKey(oid uint32) string { return "\x00" + strconv.FormatUint(uint64(oid), 10) }
 
-func itoa(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
+// keyOID is the OID of a provisional type name (oidKey).
+func keyOID(key string) uint32 {
+	n, _ := strconv.ParseUint(key[1:], 10, 32)
+	return uint32(n)
 }
 
 // nameTypes replaces the provisional names of the types unknown to pgtype
 // (enums, domains, extensions…) by their pg_type name, cached per database.
-func (t *tab) nameTypes(db string, sets []ResultSet) {
+func (t *tab) nameTypes(db string, sets []sqldb.ResultSet) {
 	var missing []uint32
 	t.mu.Lock()
 	cache := t.types[db]
@@ -404,7 +376,7 @@ func (t *tab) nameTypes(db string, sets []ResultSet) {
 	for _, s := range sets {
 		for _, col := range s.Columns {
 			if strings.HasPrefix(col.Type, "\x00") {
-				oid := parseOID(col.Type[1:])
+				oid := keyOID(col.Type)
 				if _, ok := cache[oid]; !ok && !seen[oid] {
 					seen[oid] = true
 					missing = append(missing, oid)
@@ -447,7 +419,7 @@ func (t *tab) nameTypes(db string, sets []ResultSet) {
 	for si := range sets {
 		for ci, col := range sets[si].Columns {
 			if strings.HasPrefix(col.Type, "\x00") {
-				oid := parseOID(col.Type[1:])
+				oid := keyOID(col.Type)
 				if n, ok := cache[oid]; ok {
 					sets[si].Columns[ci].Type = n
 				} else {
@@ -458,25 +430,12 @@ func (t *tab) nameTypes(db string, sets []ResultSet) {
 	}
 }
 
-func parseOID(s string) uint32 {
-	var n uint32
-	for i := 0; i < len(s); i++ {
-		n = n*10 + uint32(s[i]-'0')
-	}
-	return n
-}
-
 // Cancel cancels the statement running in a console.
 func (m *Manager) Cancel(tabID, consoleID string) {
-	t, err := m.tab(tabID)
-	if err != nil {
-		return
-	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	t.mu.Unlock()
-	if c != nil {
-		c.cancelRunning()
+	if t, err := m.tabs.Get(tabID); err == nil {
+		if c, err := t.consoles.Get(consoleID); err == nil {
+			c.cancelRunning()
+		}
 	}
 }
 
@@ -491,7 +450,7 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if auto && !c.auto && c.conn != nil && c.conn.PgConn().TxStatus() != 'I' {
-		ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
+		ctx, cancel := sqldb.MetaCtx()
 		defer cancel()
 		// In a failed transaction COMMIT is answered by a ROLLBACK, without
 		// error: roll back explicitly and say so (the console stays in manual
@@ -518,23 +477,23 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 }
 
 // Commit commits the transaction of a console.
-func (m *Manager) Commit(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Commit(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, "COMMIT")
 }
 
 // Rollback rolls back the transaction of a console.
-func (m *Manager) Rollback(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Rollback(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, "ROLLBACK")
 }
 
-func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
+func (m *Manager) endTx(tabID, consoleID, cmd string) (sqldb.QueryResult, error) {
 	_, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	if c.conn == nil || c.conn.PgConn().TxStatus() == 'I' {
 		return res, nil
 	}
@@ -559,16 +518,8 @@ func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
 
 // CloseConsole closes the connection of a console.
 func (m *Manager) CloseConsole(tabID, consoleID string) {
-	t, err := m.tab(tabID)
-	if err != nil {
-		return
-	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	delete(t.consoles, consoleID)
-	t.mu.Unlock()
-	if c != nil {
-		c.close()
+	if t, err := m.tabs.Get(tabID); err == nil {
+		t.consoles.Remove(consoleID)
 	}
 }
 
@@ -607,10 +558,10 @@ var (
 // DATABASE cannot run in a transaction block, which a multi-statement simple
 // query is). Before DROP / ALTER DATABASE, the connections of the tab to that
 // database (pools, consoles) are closed: the server refuses while they exist.
-func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
-	t, err := m.tab(tabID)
+func (m *Manager) Exec(tabID, db, sql string) (sqldb.QueryResult, error) {
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	var closedNotices []string
 	// On the statements' own words: a comment or a string that mentions DROP
@@ -620,7 +571,7 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	}
 	pool, err := t.pool(db)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	ctx, cancelExec := context.WithTimeout(context.Background(), execTimeout)
 	defer cancelExec()
@@ -628,10 +579,10 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	conn, err := pool.Acquire(acq)
 	cancel()
 	if err != nil {
-		return QueryResult{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
+		return sqldb.QueryResult{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	defer conn.Release()
-	res := QueryResult{Sets: []ResultSet{}}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}}
 	pc := conn.Conn().PgConn()
 	sink := t.collectNotices(pc)
 	defer t.stopNotices(pc)
@@ -641,15 +592,13 @@ func (m *Manager) Exec(tabID, db, sql string) (QueryResult, error) {
 	defer resetPooled(conn)
 	_, _, _ = runSQL(ctx, pc, "SET lock_timeout = '"+strconv.Itoa(int(execLockTimeout/time.Millisecond))+"ms'", 0)
 	for _, st := range splitStatements(sql) {
-		sets, qerr, err := runSQL(ctx, pc, st.SQL, defaultPageSize)
+		sets, qerr, err := runSQL(ctx, pc, st.SQL, sqldb.DefaultPageSize)
 		if err != nil {
-			return QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
+			return sqldb.QueryResult{}, i18n.Errorf("pg.postgresql_connection_lost", err)
 		}
 		res.Sets = append(res.Sets, sets...)
 		if qerr != nil {
-			if qerr.Position > 0 {
-				qerr.Position += utf8.RuneCountInString(sql[:st.Offset])
-			}
+			qerr.Position = st.ScriptPosition(sql, qerr.Position)
 			res.Error = qerr
 			break
 		}

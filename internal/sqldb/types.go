@@ -266,6 +266,20 @@ type DataRequest struct {
 	Offset  int    `json:"offset"`
 }
 
+// DefaultPageSize is the page of the data editor when the request gives
+// none, and the rows kept per result of an administration script.
+const DefaultPageSize = 500
+
+// Page is the page asked: its size (DefaultPageSize by default) and offset
+// (0 or more).
+func (r DataRequest) Page() (limit, offset int) {
+	limit = r.Limit
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	return limit, max(r.Offset, 0)
+}
+
 // TableData is a page of a table for the data editor.
 type TableData struct {
 	Result     ResultSet `json:"result"`

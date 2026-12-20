@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage, Settings } from '../../api';
+import { useLoad } from '../../db/useLoad';
 import { t } from '../../i18n';
 import { Modal } from '../Modal';
 import { useToast } from '../Toasts';
@@ -36,10 +37,11 @@ export default function SettingsDialog({
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((prev) => ({ ...prev, [k]: v }));
   const toast = useToast();
 
+  useLoad(() => api.keyboardInfo(), [], setKbd, () => {});
+
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    api.keyboardInfo().then((k) => alive.current && setKbd(k)).catch(() => {});
     runDetect(opened.freerdpPath);
     return () => {
       alive.current = false;

@@ -49,7 +49,7 @@ func TestNoServerSidePrepare(t *testing.T) {
 	p, _ := strconv.Atoi(port)
 	m := NewManager()
 	defer m.CloseAll()
-	info, err := m.Open("t", ConnParams{Host: host, Port: p, User: "root", SSLMode: "disable"})
+	info, err := m.Open("t", sqldb.ConnParams{Host: host, Port: p, User: "root", SSLMode: "disable"})
 	if err != nil || !info.Superuser {
 		t.Fatalf("open %+v %v", info, err)
 	}
@@ -65,7 +65,7 @@ func TestNoServerSidePrepare(t *testing.T) {
 	exec("n?p", "CREATE VIEW `w?` AS SELECT * FROM `t?x`")
 
 	// Explorer and editor metadata (information_schema queries with arguments).
-	if dbs, err := m.Databases("t"); err != nil || !slices.ContainsFunc(dbs, func(d Database) bool { return d.Name == "n?p" }) {
+	if dbs, err := m.Databases("t"); err != nil || !slices.ContainsFunc(dbs, func(d sqldb.Database) bool { return d.Name == "n?p" }) {
 		t.Fatalf("databases %+v %v", dbs, err)
 	}
 	if s, err := m.Schemas("t", "n?p"); err != nil || len(s) != 1 {
@@ -112,17 +112,17 @@ func TestNoServerSidePrepare(t *testing.T) {
 	if _, err := m.ApplyChanges("t", "n?p", "n?p", "t?x", changes, false); err != nil {
 		t.Fatal(err)
 	}
-	page, err := m.TableData("t", "n?p", "n?p", "t?x", DataRequest{Where: "`v'?` LIKE '%?%'", Limit: 10})
+	page, err := m.TableData("t", "n?p", "n?p", "t?x", sqldb.DataRequest{Where: "`v'?` LIKE '%?%'", Limit: 10})
 	if err != nil || page.Total != 1 || len(page.Result.Rows) != 1 || cell(page.Result.Rows[0][1]) != hostile+"!" || cell(page.Result.Rows[0][2]) != "0x00013F" {
 		t.Fatalf("page %+v %v", page, err)
 	}
 
 	// Administration SQL that reads the server first.
-	for _, op := range []Operation{
-		{Kind: "alter_column", Schema: "n?p", Name: "t?x", Column: "v'?", Columns: []ColumnDef{{Name: "v'?", Type: "VARCHAR(80)", Nullable: true}}},
+	for _, op := range []sqldb.Operation{
+		{Kind: "alter_column", Schema: "n?p", Name: "t?x", Column: "v'?", Columns: []sqldb.ColumnDef{{Name: "v'?", Type: "VARCHAR(80)", Nullable: true}}},
 		{Kind: "comment", Target: "column", Schema: "n?p", Name: "t?x", Column: "v'?", Comment: "why?"},
 		{Kind: "create_index", Schema: "n?p", Name: "t?x", NewName: "i?2", IndexColumns: []string{"v'?", "id?"}},
-		{Kind: "create_role", Role: &RoleDef{Name: "u?", Host: "%", Password: "p?w'", Login: true}},
+		{Kind: "create_role", Role: &sqldb.RoleDef{Name: "u?", Host: "%", Password: "p?w'", Login: true}},
 	} {
 		q, err := m.BuildSQL("t", op)
 		if err != nil {
@@ -130,7 +130,7 @@ func TestNoServerSidePrepare(t *testing.T) {
 		}
 		exec("n?p", q)
 	}
-	if q, err := m.BuildSQL("t", Operation{Kind: "alter_role", Name: "u?@%", Role: &RoleDef{Name: "u?", Host: "%", Login: false}}); err != nil || !strings.Contains(q, "ACCOUNT LOCK") {
+	if q, err := m.BuildSQL("t", sqldb.Operation{Kind: "alter_role", Name: "u?@%", Role: &sqldb.RoleDef{Name: "u?", Host: "%", Login: false}}); err != nil || !strings.Contains(q, "ACCOUNT LOCK") {
 		t.Fatalf("alter_role %q %v", q, err)
 	}
 

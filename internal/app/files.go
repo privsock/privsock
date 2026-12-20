@@ -15,6 +15,7 @@ import (
 
 	"privsock/internal/files"
 	"privsock/internal/launch"
+	"privsock/internal/osutil"
 	"privsock/internal/sshterm"
 	"privsock/internal/store"
 
@@ -331,7 +332,7 @@ func (a *App) FilesDelete(tabID, side string, paths []string) error {
 }
 
 // FilesOpenLocal opens a local file with the default application.
-func (a *App) FilesOpenLocal(p string) error { return launch.OpenWithSystem(p) }
+func (a *App) FilesOpenLocal(p string) error { return osutil.OpenWithSystem(p) }
 
 // checkName checks a name typed for an item of f: a single path element
 // (files.ValidName), and never "\", even where it is valid (POSIX): typed,
@@ -529,5 +530,5 @@ func (a *App) OpenDropFolder() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return launch.OpenWithSystem(dir)
+	return osutil.OpenWithSystem(dir)
 }

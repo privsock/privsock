@@ -12,6 +12,7 @@ import (
 // fakePoolService serves the networks (two pages) and the pools of the
 // connector management service; poolsCode != 200 refuses the pools.
 type fakePoolService struct {
+	restStub
 	networksCode int
 	poolsCode    int
 	calls        []string
@@ -79,7 +80,10 @@ func TestListNetworksRefused(t *testing.T) {
 }
 
 // A service that keeps returning the same token does not loop forever.
-type stuckPoolService struct{ calls int }
+type stuckPoolService struct {
+	restStub
+	calls int
+}
 
 func (s *stuckPoolService) Get(context.Context, string, interface{}) (*http.Response, error) {
 	s.calls++

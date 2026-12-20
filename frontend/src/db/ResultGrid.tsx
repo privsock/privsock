@@ -5,70 +5,39 @@ import {
   Ref,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { Braces, Copy, Download, Eye, FileJson, FileSpreadsheet, Tag } from 'lucide-react';
+import { FileJson, FileSpreadsheet } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import ContextMenu, { MenuItem } from '../components/ContextMenu';
 import { useToast } from '../components/Toasts';
-import { useDragResize } from '../components/useDragResize';
 import { locale, t } from '../i18n';
-import { shortcutLabel } from '../shortcuts';
 import type { Cell, ResultColumn } from './dbapi';
-import { columnWidth, download, toCSV, toInsert, toJSON, toTSV } from './grid-format';
+import { download, toCSV, toInsert, toJSON, toTSV } from './grid-format';
 import { isolateKeys } from './grid-keys';
+import { CopyFormat, gridMenuItems } from './grid-menu';
+import { CellPos, emptySel, GridSelection, inRange, moveSelection, SelectionAction, selectedCols, selectedRows, selectionReducer } from './grid-selection';
 import ValueViewer from './grid-viewer';
 import { quoteIdentFor, useDialect } from './dialect';
+import { useColumnWidths } from './useColumnWidths';
 import './console.css';
 
 export const ROW_H = 22;
 const HEAD_H = 34;
 const OVERSCAN = 8;
 
-export interface CellPos {
-  row: number;
-  col: number;
-}
-/** Rectangle of cells; r1/c1 is the anchor, r2/c2 the moving end. */
-export interface CellRange {
-  r1: number;
-  c1: number;
-  r2: number;
-  c2: number;
-}
-export interface GridSelection {
-  ranges: CellRange[];
-  focus: CellPos | null;
-}
+export type { CellPos, CellRange, GridSelection } from './grid-selection';
+export { selectedCols, selectedRows } from './grid-selection';
 
 export interface GridHandle {
   focus: () => void;
   selection: () => GridSelection;
   selectCell: (row: number, col: number) => void;
-}
-
-const emptySel: GridSelection = { ranges: [], focus: null };
-
-const lo = (a: number, b: number) => Math.min(a, b);
-const hi = (a: number, b: number) => Math.max(a, b);
-const inRange = (r: CellRange, row: number, col: number) => row >= lo(r.r1, r.r2) && row <= hi(r.r1, r.r2) && col >= lo(r.c1, r.c2) && col <= hi(r.c1, r.c2);
-
-/** Rows touched by the selection, sorted. */
-export function selectedRows(sel: GridSelection): number[] {
-  const s = new Set<number>();
-  for (const r of sel.ranges) for (let i = lo(r.r1, r.r2); i <= hi(r.r1, r.r2); i++) s.add(i);
-  return [...s].sort((a, b) => a - b);
-}
-
-/** Columns touched by the selection, sorted. */
-export function selectedCols(sel: GridSelection): number[] {
-  const s = new Set<number>();
-  for (const r of sel.ranges) for (let i = lo(r.c1, r.c2); i <= hi(r.c1, r.c2); i++) s.add(i);
-  return [...s].sort((a, b) => a - b);
 }
 
 export interface ResultGridProps {
@@ -105,7 +74,6 @@ export default function ResultGrid(p: ResultGridProps) {
   const dialect = useDialect();
   const { columns, rows } = p;
   const toast = useToast();
-  const drag = useDragResize();
   const scroll = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
@@ -115,24 +83,7 @@ export default function ResultGrid(p: ResultGridProps) {
   const [viewer, setViewer] = useState<CellPos | null>(null);
   const dragging = useRef<null | 'cells' | 'rows'>(null);
 
-  // Column widths, kept while the column list stays the same.
-  const signature = columns.map((c) => `${c.name}:${c.type}`).join('|');
-  const [widths, setWidths] = useState<{ sig: string; w: number[] }>({ sig: '', w: [] });
-  const w = widths.sig === signature ? widths.w : null;
-  useLayoutEffect(() => {
-    if (widths.sig !== signature) setWidths({ sig: signature, w: columns.map((c, i) => columnWidth(c, rows, i)) });
-  }, [signature]); // eslint-disable-line react-hooks/exhaustive-deps
-  const colW = w || columns.map((c, i) => columnWidth(c, rows, i));
-  const offsets = useMemo(() => {
-    const o: number[] = [];
-    let x = 0;
-    for (const cw of colW) {
-      o.push(x);
-      x += cw;
-    }
-    o.push(x);
-    return o;
-  }, [colW]);
+  const { colW, offsets, startResize } = useColumnWidths(columns, rows);
   const gutter = Math.max(38, String(rows.length + (p.rowOffset || 0)).length * 7 + 18);
   const totalW = gutter + offsets[offsets.length - 1];
 
@@ -143,20 +94,19 @@ export default function ResultGrid(p: ResultGridProps) {
     setSelState(s);
     onSelChange.current?.(s);
   }, []);
+  const size = { rows: rows.length, cols: columns.length };
+  /** Applies a selection action; nothing when it changes nothing. */
+  const dispatch = (a: SelectionAction) => {
+    const s = selRef.current;
+    const next = selectionReducer(s, a, size);
+    if (next !== s) setSel(next);
+  };
 
   // Keep the selection inside the data when rows or columns go away.
   useEffect(() => {
     const s = selRef.current;
-    if (!s.focus) return;
-    const maxR = rows.length - 1;
-    const maxC = columns.length - 1;
-    if (maxR < 0 || maxC < 0) return setSel(emptySel);
-    if (s.focus.row <= maxR && s.focus.col <= maxC && s.ranges.every((r) => hi(r.r1, r.r2) <= maxR && hi(r.c1, r.c2) <= maxC)) return;
-    const clamp = (v: number, m: number) => Math.min(v, m);
-    setSel({
-      focus: { row: clamp(s.focus.row, maxR), col: clamp(s.focus.col, maxC) },
-      ranges: s.ranges.map((r) => ({ r1: clamp(r.r1, maxR), r2: clamp(r.r2, maxR), c1: clamp(r.c1, maxC), c2: clamp(r.c2, maxC) })),
-    });
+    const next = selectionReducer(s, { type: 'clamp' }, { rows: rows.length, cols: columns.length });
+    if (next !== s) setSel(next);
   }, [rows.length, columns.length, setSel]);
 
   useLayoutEffect(() => {
@@ -190,7 +140,7 @@ export default function ResultGrid(p: ResultGridProps) {
   };
 
   const selectCell = (row: number, col: number) => {
-    setSel({ ranges: [{ r1: row, c1: col, r2: row, c2: col }], focus: { row, col } });
+    setSel(selectionReducer(selRef.current, { type: 'select', row, col }, size));
     ensureVisible(row, col);
   };
 
@@ -221,72 +171,45 @@ export default function ResultGrid(p: ResultGridProps) {
     else download(`${base}.json`, toJSON(columns, rows), 'application/json');
   };
 
+  const copyAs = (format: CopyFormat, d: ReturnType<typeof selectionData>) => {
+    switch (format) {
+      case 'tsv':
+        return copyText(toTSV(d.cols, d.rows));
+      case 'tsv-headers':
+        return copyText(toTSV(d.cols, d.rows, true));
+      case 'insert':
+        return copyText(toInsert(p.tableName || 'my_table', d.cols, d.rows, (n) => quoteIdentFor(dialect, n)));
+      case 'csv':
+        return copyText(toCSV(d.cols, d.rows));
+      case 'json':
+        return copyText(toJSON(d.cols, d.rows));
+    }
+  };
+
   // ------------------------------------------------------------ mouse
   const cellDown = (e: ReactMouseEvent, row: number, col: number) => {
     if ((e.target as HTMLElement).closest('input, textarea, select, button')) return;
-    const s = selRef.current;
-    if (e.button === 2) {
-      if (!s.ranges.some((r) => inRange(r, row, col))) setSel({ ranges: [{ r1: row, c1: col, r2: row, c2: col }], focus: { row, col } });
-      return;
-    }
-    if (e.shiftKey && s.focus) {
-      const ranges = s.ranges.length ? s.ranges.slice() : [{ r1: s.focus.row, c1: s.focus.col, r2: row, c2: col }];
-      const last = ranges[ranges.length - 1];
-      ranges[ranges.length - 1] = { ...last, r2: row, c2: col };
-      setSel({ ranges, focus: s.focus });
-    } else if (e.metaKey || e.ctrlKey) {
-      setSel({ ranges: [...s.ranges, { r1: row, c1: col, r2: row, c2: col }], focus: { row, col } });
-    } else {
-      setSel({ ranges: [{ r1: row, c1: col, r2: row, c2: col }], focus: { row, col } });
-    }
-    dragging.current = 'cells';
+    dispatch({ type: 'cell', row, col, button: e.button, shift: e.shiftKey, mod: e.metaKey || e.ctrlKey });
+    if (e.button !== 2) dragging.current = 'cells';
   };
 
   const cellEnter = (row: number, col: number) => {
     if (!dragging.current) return;
-    const s = selRef.current;
-    if (!s.ranges.length) return;
-    const ranges = s.ranges.slice();
-    const last = ranges[ranges.length - 1];
-    ranges[ranges.length - 1] = dragging.current === 'rows' ? { ...last, r2: row } : { ...last, r2: row, c2: col };
-    setSel({ ranges, focus: s.focus });
+    dispatch({ type: 'drag', row, col, rows: dragging.current === 'rows' });
   };
 
   const rowDown = (e: ReactMouseEvent, row: number) => {
-    const s = selRef.current;
-    const lastCol = columns.length - 1;
-    if (lastCol < 0) return;
-    if (e.button === 2) {
-      if (!s.ranges.some((r) => inRange(r, row, 0))) setSel({ ranges: [{ r1: row, c1: 0, r2: row, c2: lastCol }], focus: { row, col: 0 } });
-      return;
-    }
-    const range = { r1: row, c1: 0, r2: row, c2: lastCol };
-    if (e.shiftKey && s.focus) setSel({ ranges: [{ ...range, r1: s.focus.row }], focus: s.focus });
-    else if (e.metaKey || e.ctrlKey) setSel({ ranges: [...s.ranges, range], focus: { row, col: 0 } });
-    else setSel({ ranges: [range], focus: { row, col: 0 } });
-    dragging.current = 'rows';
+    if (!columns.length) return;
+    dispatch({ type: 'row', row, button: e.button, shift: e.shiftKey, mod: e.metaKey || e.ctrlKey });
+    if (e.button !== 2) dragging.current = 'rows';
   };
 
   const headDown = (e: ReactMouseEvent, col: number) => {
-    if (e.button !== 0 || !rows.length) return;
-    const s = selRef.current;
-    const range = { r1: 0, c1: col, r2: rows.length - 1, c2: col };
-    if (e.shiftKey && s.focus) setSel({ ranges: [{ ...range, c1: s.focus.col }], focus: s.focus });
-    else if (e.metaKey || e.ctrlKey) setSel({ ranges: [...s.ranges, range], focus: { row: 0, col } });
-    else setSel({ ranges: [range], focus: { row: 0, col } });
+    if (e.button !== 0) return;
+    dispatch({ type: 'column', col, shift: e.shiftKey, mod: e.metaKey || e.ctrlKey });
   };
 
-  const startResize = (e: ReactMouseEvent, col: number) => {
-    e.stopPropagation();
-    const x0 = e.clientX;
-    const w0 = colW[col];
-    const base = colW.slice();
-    drag(e, (ev) => {
-      const nw = base.slice();
-      nw[col] = Math.max(40, w0 + ev.clientX - x0);
-      setWidths({ sig: signature, w: nw });
-    });
-  };
+  const selectAll = () => dispatch({ type: 'all', resetFocus: true });
 
   const activate = (row: number, col: number) => {
     if (p.onActivate) p.onActivate(row, col);
@@ -297,24 +220,18 @@ export default function ResultGrid(p: ResultGridProps) {
     e.preventDefault();
     const s = selRef.current;
     const data = selectionData(s);
-    const has = data.rows.length > 0 && data.cols.length > 0;
     const col = headerCol ?? s.focus?.col;
-    const items: MenuItem[] = [];
-    const extra = p.menuItems?.(s) || [];
-    if (extra.length) items.push(...extra, { label: '', separator: true });
-    items.push(
-      { label: t('common.copy'), icon: <Copy size={14} />, shortcut: shortcutLabel('Mod+C'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows)) },
-      { label: t('db.copy_with_headers'), disabled: !has, onClick: () => copyText(toTSV(data.cols, data.rows, true)) },
-      { label: t('db.copy_as_insert'), icon: <Braces size={14} />, disabled: !has, onClick: () => copyText(toInsert(p.tableName || 'my_table', data.cols, data.rows, (n) => quoteIdentFor(dialect, n))) },
-      { label: t('db.copy_as_csv'), icon: <FileSpreadsheet size={14} />, disabled: !has, onClick: () => copyText(toCSV(data.cols, data.rows)) },
-      { label: t('db.copy_as_json'), icon: <FileJson size={14} />, disabled: !has, onClick: () => copyText(toJSON(data.cols, data.rows)) },
-      { label: t('db.copy_column_name'), icon: <Tag size={14} />, disabled: col === undefined, onClick: () => col !== undefined && copyText(columns[col].name) },
-      { label: '', separator: true },
-      { label: t('db.view_value'), icon: <Eye size={14} />, disabled: !s.focus || !rows.length, onClick: () => s.focus && setViewer(s.focus) },
-      { label: '', separator: true },
-      { label: t('db.export_to_csv'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('csv') },
-      { label: t('db.export_to_json'), icon: <Download size={14} />, disabled: !rows.length, onClick: () => exportAs('json') },
-    );
+    const items = gridMenuItems({
+      extra: p.menuItems?.(s) || [],
+      canCopy: data.rows.length > 0 && data.cols.length > 0,
+      column: col === undefined ? undefined : columns[col]?.name,
+      canView: !!s.focus && rows.length > 0,
+      canExport: rows.length > 0,
+      copy: (format) => copyAs(format, data),
+      copyText,
+      view: () => s.focus && setViewer(s.focus),
+      exportAs,
+    });
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
@@ -337,7 +254,7 @@ export default function ResultGrid(p: ResultGridProps) {
     }
     if (mod && k.toLowerCase() === 'a') {
       e.preventDefault();
-      if (rows.length && columns.length) setSel({ ranges: [{ r1: 0, c1: 0, r2: rows.length - 1, c2: columns.length - 1 }], focus: s.focus || { row: 0, col: 0 } });
+      dispatch({ type: 'all' });
       return;
     }
     if (!rows.length || !columns.length) return;
@@ -348,34 +265,11 @@ export default function ResultGrid(p: ResultGridProps) {
       return;
     }
     const page = Math.max(1, Math.floor((height - HEAD_H) / ROW_H) - 1);
-    const extend = e.shiftKey && s.ranges.length > 0;
-    const end = s.ranges[s.ranges.length - 1];
-    let row = extend ? end.r2 : f.row;
-    let col = extend ? end.c2 : f.col;
-    if (k === 'ArrowDown') row = mod ? rows.length - 1 : row + 1;
-    else if (k === 'ArrowUp') row = mod ? 0 : row - 1;
-    else if (k === 'ArrowRight') col = mod ? columns.length - 1 : col + 1;
-    else if (k === 'ArrowLeft') col = mod ? 0 : col - 1;
-    else if (k === 'PageDown') row += page;
-    else if (k === 'PageUp') row -= page;
-    else if (k === 'Home') {
-      col = 0;
-      if (mod) row = 0;
-    } else if (k === 'End') {
-      col = columns.length - 1;
-      if (mod) row = rows.length - 1;
-    } else return; // Tab included: the focus leaves the grid (arrows move inside it)
+    const move = moveSelection(s, { key: k, shift: e.shiftKey, mod }, size, page);
+    if (!move) return; // Tab included: the focus leaves the grid (arrows move inside it)
     e.preventDefault();
-    row = Math.max(0, Math.min(rows.length - 1, row));
-    col = Math.max(0, Math.min(columns.length - 1, col));
-    if (extend) {
-      const ranges = s.ranges.slice();
-      ranges[ranges.length - 1] = { ...end, r2: row, c2: col };
-      setSel({ ranges, focus: s.focus || f });
-      ensureVisible(row, col);
-      return;
-    }
-    selectCell(row, col);
+    setSel(move.sel);
+    ensureVisible(move.to.row, move.to.col);
   };
 
   // ------------------------------------------------------------ render
@@ -384,14 +278,18 @@ export default function ResultGrid(p: ResultGridProps) {
   const selRows = useMemo(() => new Set(selectedRows(sel)), [sel]);
   const focus = sel.focus;
   const nf = (n: number) => n.toLocaleString(locale());
+  // The keyboard focus stays on the grid: the focused cell is its active descendant.
+  const gridId = useId();
+  const cellId = (r: number, c: number) => `${gridId}-${r}-${c}`;
+  const focusShown = !!focus && focus.row >= first && focus.row < last && focus.col < columns.length;
 
   const body: ReactNode[] = [];
   for (let r = first; r < last; r++) {
     const row = rows[r];
     const rc = p.rowClass?.(r);
     body.push(
-      <div key={r} className={`rg-row ${r % 2 ? 'odd' : ''} ${rc || ''} ${selRows.has(r) ? 'has-sel' : ''}`} style={{ top: r * ROW_H, width: totalW }}>
-        <div className="rg-gutter" style={{ width: gutter }} onMouseDown={(e) => rowDown(e, r)} onMouseEnter={() => cellEnter(r, 0)}>
+      <div key={r} role="row" aria-rowindex={r + 2} className={`rg-row ${r % 2 ? 'odd' : ''} ${rc || ''} ${selRows.has(r) ? 'has-sel' : ''}`} style={{ top: r * ROW_H, width: totalW }}>
+        <div role="rowheader" aria-colindex={1} className="rg-gutter" style={{ width: gutter }} onMouseDown={(e) => rowDown(e, r)} onMouseEnter={() => cellEnter(r, 0)}>
           {p.rowLabel ? p.rowLabel(r) : r + 1}
         </div>
         {columns.map((c, ci) => {
@@ -403,6 +301,10 @@ export default function ResultGrid(p: ResultGridProps) {
           return (
             <div
               key={ci}
+              id={isFocus ? cellId(r, ci) : undefined}
+              role="gridcell"
+              aria-colindex={ci + 2}
+              aria-selected={selected}
               className={cls}
               style={{ width: colW[ci] }}
               onMouseDown={(e) => cellDown(e, r, ci)}
@@ -425,20 +327,38 @@ export default function ResultGrid(p: ResultGridProps) {
         className="rg-scroll"
         ref={scroll}
         tabIndex={0}
+        role="grid"
+        aria-multiselectable
+        aria-rowcount={rows.length + 1}
+        aria-colcount={columns.length + 1}
+        aria-activedescendant={focusShown ? cellId(focus.row, focus.col) : undefined}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         onKeyDown={onKeyDown}
         onContextMenu={(e) => openMenu(e)}
       >
-        <div className="rg-head" style={{ width: totalW, height: HEAD_H }}>
-          <div
-            className="rg-corner"
-            style={{ width: gutter }}
-            title={t('db.select_all')}
-            onMouseDown={() => rows.length && columns.length && setSel({ ranges: [{ r1: 0, c1: 0, r2: rows.length - 1, c2: columns.length - 1 }], focus: { row: 0, col: 0 } })}
-          />
+        <div className="rg-head" role="row" aria-rowindex={1} style={{ width: totalW, height: HEAD_H }}>
+          <div className="rg-corner" role="columnheader" aria-colindex={1} style={{ width: gutter }}>
+            {/* Out of the tab order (Mod+A selects all from the grid); a mouse
+                down keeps the keyboard on the grid, like a click on its cells. */}
+            <button
+              type="button"
+              className="rg-corner-btn"
+              tabIndex={-1}
+              title={t('db.select_all')}
+              aria-label={t('db.select_all')}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                scroll.current?.focus({ preventScroll: true });
+                selectAll();
+              }}
+              onClick={(e) => e.detail === 0 && selectAll()}
+            />
+          </div>
           {columns.map((c, ci) => (
             <div
               key={ci}
+              role="columnheader"
+              aria-colindex={ci + 2}
               className={`rg-hcell ${c.numeric ? 'num' : ''} ${focus?.col === ci ? 'focus' : ''}`}
               style={{ width: colW[ci] }}
               title={`${c.name} (${c.type})`}
@@ -454,7 +374,7 @@ export default function ResultGrid(p: ResultGridProps) {
             </div>
           ))}
         </div>
-        <div className="rg-body" style={{ width: totalW, height: rows.length * ROW_H }}>
+        <div className="rg-body" role="rowgroup" style={{ width: totalW, height: rows.length * ROW_H }}>
           {body}
         </div>
         {!rows.length && <div className="rg-empty">{p.emptyText || t('db.no_rows')}</div>}

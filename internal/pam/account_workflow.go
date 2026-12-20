@@ -4,14 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
 
 	"privsock/internal/i18n"
 )
@@ -137,25 +133,13 @@ func (c *Client) AccountDetails(accountID string) (AccountDetails, error) {
 	if accountID == "" || accountID == "." || accountID == ".." || strings.ContainsAny(accountID, "/\\?#%") {
 		return AccountDetails{}, i18n.Errorf("pam.invalid_account_id", accountID)
 	}
-	if _, err := c.currentToken(); err != nil {
-		return AccountDetails{}, err
-	}
-	vault, err := accounts.NewIdsecPCloudAccountsService(c.isp)
+	cl, err := c.vaultClient()
 	if err != nil {
 		return AccountDetails{}, err
 	}
-	cl := vault.ISPClient()
-	resp, err := cl.Get(context.Background(), extendedAccountRoute+accountID, nil)
+	data, err := readBody(cl.Get(context.Background(), extendedAccountRoute+accountID, nil))
 	if err != nil {
 		return AccountDetails{}, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return AccountDetails{}, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return AccountDetails{}, fmt.Errorf("%s", vaultError(resp.StatusCode, data))
 	}
 	return parseAccountDetails(data)
 }

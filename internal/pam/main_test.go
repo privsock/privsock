@@ -1,7 +1,10 @@
 package pam
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -47,3 +50,17 @@ func insecureTLS(t *testing.T) {
 		}
 	})
 }
+
+// restStub completes a fake restClient: the calls a test does not expect fail.
+type restStub struct{}
+
+func (restStub) Get(context.Context, string, interface{}) (*http.Response, error) {
+	return nil, errors.New("unexpected GET")
+}
+func (restStub) Post(context.Context, string, interface{}) (*http.Response, error) {
+	return nil, errors.New("unexpected POST")
+}
+func (restStub) Delete(context.Context, string, interface{}, interface{}) (*http.Response, error) {
+	return nil, errors.New("unexpected DELETE")
+}
+func (restStub) SetHeader(string, string) {}

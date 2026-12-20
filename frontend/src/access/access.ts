@@ -49,7 +49,8 @@ export function requestFor(list: AccessRequest[], connectionId: string): AccessR
   return own.find((r) => r.status === 'pending') ?? own.find((r) => r.status === 'approved') ?? own[0];
 }
 
-export function statusLabel(s: AccessStatus | ApprovalState): string {
+/** Status of an access request or of a target's approval, as a word. */
+export function accessStatusLabel(s: AccessStatus | ApprovalState): string {
   switch (s) {
     case 'pending':
       return t('access.status_pending');

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
-	"net/http"
 	"path"
 	"strings"
 
@@ -38,18 +37,16 @@ func (c *Client) oracleWalletToken(walletType, field string) ([]byte, error) {
 	if _, err := c.currentToken(); err != nil {
 		return nil, err
 	}
-	resp, err := c.sso.ISPClient().Post(context.Background(), acquireSSOTokenRoute, map[string]any{
+	body, err := readBody(c.sso.ISPClient().Post(context.Background(), acquireSSOTokenRoute, map[string]any{
 		"token_type":       "oracle_wallet",
 		"service":          "DPA-DB",
 		"token_parameters": map[string]any{"walletType": walletType},
-	})
+	}))
+	if status, _, ok := statusBody(err); ok {
+		return nil, i18n.Errorf("pam.oracle_wallet_failed", i18n.Tf("pam.http_status", status))
+	}
 	if err != nil {
 		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return nil, i18n.Errorf("pam.oracle_wallet_failed", i18n.Tf("pam.http_status", resp.StatusCode))
 	}
 	var result struct {
 		Token map[string]any `json:"token"`

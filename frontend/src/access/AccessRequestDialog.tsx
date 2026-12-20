@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import type { AccessForm, AccessFormField, AccessRequest, Connection } from '../api';
-import { Modal } from '../components/Modal';
+import { FormModal, useSubmit } from '../components/FormModal';
 import { t } from '../i18n';
 import { defaultPeriod, fromLocalInput, periodError, toDateInput, toLocalInput } from './access';
 import './access.css';
@@ -84,8 +84,6 @@ export default function AccessRequestDialog({ conn, onClose, onCreated }: { conn
   const [ticketingSystem, setTicketingSystem] = useState('');
   const [ticketId, setTicketId] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
 
   useEffect(() => {
     let live = true;
@@ -110,46 +108,34 @@ export default function AccessRequestDialog({ conn, onClose, onCreated }: { conn
   const missing = questions.find((x) => x.required && x.type !== 'BOOL' && !(values[x.key] ?? '').trim());
   const invalid = !form || (reasonRequired && !reason.trim()) || !!badPeriod || !!missing;
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!form || invalid || busy) return;
-    const from = fromLocalInput(period.from);
-    const to = fromLocalInput(period.to);
-    if (!from || !to) return;
-    setBusy(true);
-    setError('');
-    try {
-      const r = await api.requestAccess(conn.id, {
-        reason: reason.trim(),
-        from: from.toISOString(),
-        to: to.toISOString(),
-        multiple: form.kind === 'vault' && multiple,
-        ticketingSystem: ticketId.trim() ? ticketingSystem : '',
-        ticketId: ticketId.trim(),
-        fields: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '')),
-      });
-      onCreated(r);
-    } catch (err) {
-      setError(errorMessage(err) || t('common.error'));
-      setBusy(false);
-    }
+  const { submit: send, busy, error } = useSubmit(async () => {
+    const r = await api.requestAccess(conn.id, {
+      reason: reason.trim(),
+      from: fromLocalInput(period.from)!.toISOString(),
+      to: fromLocalInput(period.to)!.toISOString(),
+      multiple: form!.kind === 'vault' && multiple,
+      ticketingSystem: ticketId.trim() ? ticketingSystem : '',
+      ticketId: ticketId.trim(),
+      fields: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '')),
+    });
+    onCreated(r);
+  });
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!form || invalid || !fromLocalInput(period.from) || !fromLocalInput(period.to)) return;
+    void send();
   };
 
-  const formId = `access-request-${conn.id}`;
   return (
-    <Modal
+    <FormModal
       title={t('access.request_title', { name: conn.name })}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {t('common.cancel')}
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={invalid || busy}>
-            {busy ? <Loader2 size={16} className="spin" /> : <Send size={16} />} {t('access.send')}
-          </button>
-        </>
-      }
+      onSubmit={submit}
+      submitLabel={t('access.send')}
+      submitIcon={<Send size={16} />}
+      busy={busy}
+      disabled={invalid}
+      formClassName="access-form"
     >
       {loadError ? (
         <div className="alert error" role="alert">
@@ -160,7 +146,7 @@ export default function AccessRequestDialog({ conn, onClose, onCreated }: { conn
           <Loader2 size={14} className="spin" /> {t('access.loading_form')}
         </p>
       ) : (
-        <form id={formId} onSubmit={submit} className="access-form">
+        <>
           <label className="field">
             <span>
               {t('access.reason')}
@@ -213,9 +199,9 @@ export default function AccessRequestDialog({ conn, onClose, onCreated }: { conn
               {error}
             </div>
           )}
-        </form>
+        </>
       )}
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -232,50 +218,33 @@ export function JustificationDialog({
   const [system, setSystem] = useState(systems[0] ?? '');
   const [ticketId, setTicketId] = useState('');
   const invalid = conn.requireReason && !reason.trim();
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
     if (!invalid) onDone({ reason: reason.trim(), ticketingSystem: ticketId.trim() ? system : '', ticketId: ticketId.trim() });
   };
-  const formId = `psm-justification-${conn.id}`;
   return (
-    <Modal
-      size="sm"
-      title={t('app.psm_reason_title', { name: conn.name })}
-      onClose={() => onDone(null)}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={() => onDone(null)}>
-            {t('common.cancel')}
-          </button>
-          <button type="submit" form={formId} className="btn primary" disabled={invalid}>
-            {t('common.open_session')}
-          </button>
-        </>
-      }
-    >
-      <form id={formId} onSubmit={submit}>
-        <label className="field">
-          <span>
-            {t('app.psm_reason_label')}
-            {conn.requireReason && <span className="access-required" aria-hidden="true"> *</span>}
-          </span>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus spellCheck={false} />
-        </label>
-        <label className="field">
-          <span>{t('access.ticketing_system')}</span>
-          <select value={system} onChange={(e) => setSystem(e.target.value)}>
-            {systems.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>{t('access.ticket_id')}</span>
-          <input value={ticketId} onChange={(e) => setTicketId(e.target.value)} spellCheck={false} />
-        </label>
-      </form>
-    </Modal>
+    <FormModal size="sm" title={t('app.psm_reason_title', { name: conn.name })} onClose={() => onDone(null)} onSubmit={submit} submitLabel={t('common.open_session')} disabled={invalid}>
+      <label className="field">
+        <span>
+          {t('app.psm_reason_label')}
+          {conn.requireReason && <span className="access-required" aria-hidden="true"> *</span>}
+        </span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus spellCheck={false} />
+      </label>
+      <label className="field">
+        <span>{t('access.ticketing_system')}</span>
+        <select value={system} onChange={(e) => setSystem(e.target.value)}>
+          {systems.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>{t('access.ticket_id')}</span>
+        <input value={ticketId} onChange={(e) => setTicketId(e.target.value)} spellCheck={false} />
+      </label>
+    </FormModal>
   );
 }

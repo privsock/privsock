@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // metadataTypes are the DBMS_METADATA object types of the DDL kinds.
@@ -22,7 +23,7 @@ func (m *Manager) DDL(tabID, db, kind, schema, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	if i := strings.IndexByte(name, '('); i > 0 {
 		name = name[:i]

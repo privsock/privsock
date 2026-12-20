@@ -111,3 +111,25 @@ export function ConnectCard({
     </div>
   );
 }
+
+/**
+ * Connect card of a session tab by phase: the steps while connecting, the
+ * failed step with its message and Retry once failed, nothing otherwise.
+ */
+export function SessionConnectOverlay({
+  phase,
+  ...card
+}: {
+  phase: 'connecting' | 'failed' | null;
+  title: string;
+  kind: StepperKind;
+  progress?: Progress;
+  error?: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+  children?: ReactNode;
+}) {
+  if (phase === 'connecting') return <ConnectCard title={card.title} kind={card.kind} progress={card.progress} />;
+  if (phase === 'failed') return <ConnectCard {...card} />;
+  return null;
+}

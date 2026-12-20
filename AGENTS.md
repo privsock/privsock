@@ -261,12 +261,17 @@ internal/app                The application: Wails service App (bindings exposed
                             stages.go, diagnostics.go, version.go, and their tests
 internal/pam/identity       MFA dialog (Start/AdvanceAuthentication) driven by the UI
 internal/pam/client         SDK services: portal assets, SSO (password, SSH key,
-                            RDP file) – token refresh handled by the SDK
-internal/launch             FreeRDP arguments, external FreeRDP client, external terminal
+                            RDP file) – token refresh handled by the SDK; REST calls
+                            without SDK method through the SDK's clients (http.go: readBody)
+internal/launch             FreeRDP arguments, external FreeRDP client, connection strings, CLI commands
+internal/osutil             OS helpers: open with the system, detached / hidden processes, argument splitting and shell quoting, secret temporary files
 internal/rdpembed           Embedded RDP: libfreerdp (cgo, "freerdp" tag), local WebSocket stream
                             (manager.go, session.go, framebuffer.go, encode.go, input.go, viewer.go)
-frontend/src/rdp            <canvas> display, keyboard/mouse, tab and detached window
-internal/sshterm            Embedded SSH and SFTP sessions (OpenSSH or x/crypto/ssh, TOFU on the gateway)
+frontend/src/app            Application shell: header, sidebar, status bar, tiles, views, dialogs
+                            (AppDialogs), and App's hooks (useBootstrap, useInventory, useConnect,
+                            useSessionTabs, useTray)
+frontend/src/rdp            <canvas> display (stream.ts, pointer.ts, hooks), keyboard/mouse, tab and detached window
+internal/sshterm            Embedded SSH and SFTP sessions (OpenSSH or x/crypto/ssh, TOFU on the gateway), external terminal
 internal/files              Listing, rename, delete and recursive copies local ⇄ SFTP
 frontend/src/sftp           File transfer tab (two panes, transfer queue)
 frontend/src/psm            PSM tab: follows the session window (or offers the browser)
@@ -276,6 +281,7 @@ internal/pg                 PostgreSQL engine (pgx): introspection, queries, DDL
 internal/mysql              MySQL / MariaDB engine (go-sql-driver/mysql), same API as internal/pg
 internal/oracle             Oracle engine (go-ora, pure Go), same API as internal/pg
 frontend/src/db             Database tab: explorer, SQL consoles, data editor, administration
+                            (admin-forms/; hooks useDbConnection, useExplorerTree, useConsoleTx…)
 internal/netproxy           Network proxy: routing, CONNECT tunnels, system settings, local relay
 internal/i18n               Go translations and system language detection
 internal/testutil           Test helpers: in-process SSH / SFTP server (sshtest), fake HTTP CONNECT proxy (proxytest)
@@ -454,7 +460,7 @@ mentions MySQL or MariaDB, and local entries of type MySQL) open in the same dat
 PostgreSQL.
 
 - **One API, two engines**: `internal/mysql` has the methods of `internal/pg`, on the types
-  of `internal/sqldb` (`internal/pg/types.go` only aliases them). `internal/app/db.go` keeps the engine
+  of `internal/sqldb` (no aliases: the engines take and return the `sqldb` types). `internal/app/db.go` keeps the engine
   of each tab (`dbEngine`, chosen at `DBOpen` from the target's protocol); the bindings are
   shared. `ServerInfo.Dialect` (`postgres`, `mysql`) tells the interface, which reads it
   from `DialectContext` (`frontend/src/db/dialect.ts`): quoting (backticks), server name
@@ -739,7 +745,7 @@ server).
   the backend. Otherwise (builds without session windows) the request stays in the
   backend (`App.psmPending`, by tab, 5 minutes, `PSMClose` when the tab closes) and the tab
   offers **Open in browser** (`PSMOpenInBrowser`: a private temporary page that auto-posts
-  the request, `launch.PSMGatewayPage`, 0600, removed after 2 minutes; the request is used
+  the request, `psmwindow.BrowserPage`, 0600, removed after 2 minutes; the request is used
   once; works when that browser is signed in to the portal). Neither the request, the token
   nor the page is ever logged.
 - **Tab** (`frontend/src/psm/PsmTab.tsx`): `SessionBar` (title, Show the window, Reload,
@@ -1121,10 +1127,15 @@ PostgreSQL targets from the portal (and local entries of type PostgreSQL) open i
   `BEGIN ATOMIC`; the stage tracker is detached once `Open` returns; going back to auto-commit from a failed transaction
   rolls back explicitly and reports it.
 - Shared engine helpers (`internal/sqldb/helpers.go`): `RequireAll` (labels `db.field_*`),
-  `NoChanges` (every engine answers "no changes" with the comment `-- <pg.no_changes>`),
+  `NoChanges` (every engine answers "no changes" with the comment `-- <db.no_changes>`),
   `FormatValue`, `OrderedKeys`, `IsConnError`, `Privilege` (privilege names of GRANT /
-  REVOKE: upper-case words, no keyword injection). Diagnostic trace: `pg.SetTrace` /
-  `oracle.SetTrace` (atomic), read with `Tracing()`.
+  REVOKE: upper-case words, no keyword injection), `QuoteList`, `LimitClause`, `Statement`
+  (split scripts, `ScriptPosition`), `EndsTransaction`; `changes.go`: the data editor's
+  statements for every engine (`BuildChanges` with a `ChangeDialect`: quoting, literals,
+  placeholders, row ID; `ExecChanges`: one transaction, each UPDATE / DELETE exactly one
+  row); `registry.go`: `Registry` of tabs and consoles (a replaced or removed session is
+  closed), `MetaCtx`; `trace.go`: `Trace` (atomic), behind `pg.SetTrace` /
+  `oracle.SetTrace`, read with `Tracing()`.
 - Development without the PAM proxy: `go run ./tools/devpg` starts a local PostgreSQL with
   sample data, then `PRIVSOCK_DB_DEV="host=127.0.0.1 port=55432 user=postgres
   password=postgres dbname=shop"` opens a database tab on that server directly (no PAM
@@ -1321,7 +1332,7 @@ Functional tests, run by the CI `test` job on every push:
 | Frontend | `frontend/src/**/*.test.ts(x)` (vitest, jsdom) | RDP keyboard conversion on the 9 server layouts (dead keys, AltGr, shortcuts, macOS Option), key maps, resolution, navigation tree, SQL splitting, result grid (exports, change tracking), explorer model, translation catalogs, `Ask` and `Login` components, connection stepper (stage order, skipped / late events, failures, pending RDP tab), notifications history (cap, unread, filters, panel, Escape order, toasts with their source), RDP session bar (Keyboard submenu: radio modes with hints, server layouts), connection info dialog (MFA secrets per protocol), confirmation checkbox, shortcut labels per platform, tiles (`app/tiles`: layout functions — insert, move, split, collapse, rename, sync, neighbours, ratios —, drop zones and drag-out, tab menu, drag and drop between tiles and tab bars, splitters, moving a tab without remounting its session, collapse on close, tile shortcuts), App inventory loading (latest answer wins, failed refresh keeps the list, banner and Retry, tray events) and tabs closed while connecting, RDP view (buttons released outside the view, wheel accumulation) and detached viewer settings, SFTP tab (late open after close, selection anchor), terminal lifecycle (ended before start resolves), Login (stale answers after Back, fields prefilled once), custom views saves, failing actions shown (`runAction`), source guard against key symbols (`shortcutLiterals.test.ts`); database UI: data editor (edit back to the original, delete / insert, exact changes, page change while dirty, selection), explorer (dialect labels, stale answers after reconnecting) and its menus per dialect with shortcuts doing what their menu item does, result grid keyboard (Tab leaves it), console durations and output scroll, settings dialog (merged save, Defaults, errors), proxy test (stale result dropped), RDP settings; use-case flows (`*.flows.test.tsx`, `App.shell.test.tsx`): sign-in by every step, opening each protocol from the tree (RDP, SSH, SFTP, database, PSM with component / machine / justification), close confirmations, sign-out and per-tenant sign-out, tray, SFTP (out-of-order listings, drops, overwrite confirmation, rename, delete, keyboard), SQL console with a real CodeMirror (one file per platform: CodeMirror reads it when it loads), database tab (stepper, Oracle service name, data editor), file drops, access requests, notifications |
 | Bindings | `internal/app/*_test.go` | the `App` methods as the UI calls them: settings, local entries, connection strings with an offline PAM session (locally signed token), several tenants (IDs, local entries, per-tenant sign-out, legacy favorites), tabs closed while connecting (database, SSH, CLI, SFTP, PSM), sign-out closing every session, `settings:changed` on save, recents only after a successful connection, SFTP queued transfers canceled with their tab, case-only rename, RDP values refused, detached windows / events / tray through a fake `shell`, diagnostics and report, local / SFTP file panes and transfers, exchange folder drops, the whole PostgreSQL chain on the `dev:local` connection, `connect:stage` events in order (`stages_test.go`: RDP with an external client script, SSH / SFTP failures, PostgreSQL and MySQL development connections; fake MFA caching secrets through `pamSecrets`); use cases end to end (`*_scenarios_test.go`, `platform_*_test.go`): SSH with both engines against `sshtest` (stages, output offsets, input, resize, scrollback, close, port 443 fallback, host key pinning, external terminal), SFTP (homes, tree transfers with times, close during a transfer), SSH / SFTP / OpenSSH ProxyCommand through a fake proxy, embedded RDP with the `rdptest` engine (stages, viewer protocol, detach, failures, proxy reason, no secret in events or logs), the `.rdp` file mode, domain machines, external FreeRDP, databases across engines (`db_scenarios_test.go`: data editor with composite keys, binary, time zones, hostile values; consoles; administration with hostile names) and their CLIs (wallet folder, missing client, service name), sign-in, inventory, renewal, PSM and access requests against the `pamtest` platform |
 | Settings | `internal/store` | defaults, persistence, old configs (`testdata/configs/`: what each past version wrote; the former `rdpNoHiDpi` migrated to `rdpResolution` on read), corrupted files, a leftover `config.json.tmp`, entries, favorites, recents (the 100 latest kept), concurrency |
-| Launch | `internal/launch` | `FindFreeRDP` order (configured, next to the executable, standard locations, PATH; isolated folders), `KillAll`, `CleanupTempFiles`, FreeRDP arguments for every option (exact argv, hermetic settings), RDP connection string values refused (blanks, leading `/`), external terminal command per OS (`terminalCommand`: Windows Terminal escaping, Linux preference order, osascript, `{ssh}` required), hostile values (no argument injection), `ShellQuote` through a real `sh`, SSH / DB strings, external terminal, secret files |
+| Launch | `internal/launch`, `internal/osutil`, `internal/sshterm/external_test.go` | `FindFreeRDP` order (configured, next to the executable, standard locations, PATH; isolated folders), `Processes.KillAll`, FreeRDP arguments for every option (exact argv, hermetic settings), RDP connection string values refused (blanks, leading `/`), external terminal command per OS (`terminalCommand`: Windows Terminal escaping, Linux preference order, osascript, `{ssh}` required), hostile values (no argument injection), SSH / DB strings; `osutil`: `ShellQuote` through a real `sh`, secret files, `CleanupTempFiles` |
 | PAM | `internal/pam` | every SDK-wired client method against the fake platform (`pamtest`: success, 401 refresh, 403 / 500 / malformed / empty answers, pagination, renewal), the identity error table, authentication flows (password, push, OTP, IdP redirect, PIN, expired password) against a fake identity service (10 ms polls set by `TestMain`; `insecureTLS` restores certificate checks), transient poll failures, an answer during a push stopping its poll, cancellation races (Cancel never blocks, no sign-in after cancel), asset list pagination (token cycle, page guard, later page failing), status normalisation (negated words), time zones, PSM connect, Oracle wallet parsing, asset → connection mapping, protocol inference, token claims |
 | Embedded RDP | `internal/rdpembed`, `rdpembed/rdptest` | manager start / stop (unique tokens, nothing left after a failed start, 403 after Stop), messages of 4 MB and one byte more, malformed messages, ack timeout; the viewer protocol with a fake engine: token checks, first frame, tiles and fills, pacing, flow control, input order, caps, detach / re-attach, close, trace, connection stages, Stop during Start, Start replacing a session, viewers closed by Stop, write timeout, bounded control queue; shared clipboard (announcements, change counter, own writes) |
 | Clipboard | `internal/clipboard` | native macOS clipboard, rich text without plain text (real clipboard: `PRIVSOCK_CLIPBOARD_TESTS=1`) |

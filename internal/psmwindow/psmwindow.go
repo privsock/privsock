@@ -77,18 +77,38 @@ func cookieList(cs []Cookie) string {
 	return b.String()
 }
 
-// postTemplate posts the request to the gateway as soon as it is loaded (the
-// window's first document, where the engine cannot post a request itself).
+// postTemplate posts the request to the gateway as soon as it is loaded:
+// the session window's first document (where the engine cannot post a
+// request itself), or the page a browser opens (Browser: shown as such, with
+// a button when scripts are off).
 var postTemplate = template.Must(template.New("post").Parse(`<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>{{.Title}}</title></head>
-<body onload="document.forms[0].submit()" style="background:#1d1f24">
-<form method="post" action="{{.URL}}"><input type="hidden" name="PSMGWRequest" value="{{.Request}}"></form>
+{{if .Browser}}<body onload="document.forms[0].submit()" style="font-family:sans-serif;color:#555;margin:3em">
+{{else}}<body onload="document.forms[0].submit()" style="background:#1d1f24">
+{{end}}<form method="post" action="{{.URL}}"><input type="hidden" name="PSMGWRequest" value="{{.Request}}">{{if .Browser}}
+<noscript><button type="submit">{{.Title}}</button></noscript>{{end}}</form>
 </body></html>
 `))
 
-// postPage is the page that posts the session's request.
+type postData struct {
+	Title, URL, Request string
+	Browser             bool
+}
+
+// postPage is the page that posts the session's request in its window.
 func postPage(s Session) (string, error) {
+	return execute(postData{Title: s.Title, URL: s.URL, Request: s.Request})
+}
+
+// BrowserPage is the page that opens a PSM session in the default browser
+// (url: the gateway, request: its one-time token), from a private temporary
+// file: the fallback of the builds without session windows (Supported false).
+func BrowserPage(title, url, request string) (string, error) {
+	return execute(postData{Title: title, URL: url, Request: request, Browser: true})
+}
+
+func execute(d postData) (string, error) {
 	var b bytes.Buffer
-	err := postTemplate.Execute(&b, s)
+	err := postTemplate.Execute(&b, d)
 	return b.String(), err
 }

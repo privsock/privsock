@@ -106,7 +106,6 @@ type Tenant struct {
 	NetworkPageSize int // resources per page (default 2: pages followed)
 
 	overrides map[string]Handler // "service METHOD /path" (path lower case)
-	prefixes  map[string]Handler // "service METHOD /prefix" overrides of every path under it
 }
 
 type authSession struct {
@@ -138,7 +137,6 @@ func (p *Platform) AddTenant(subdomain string) *Tenant {
 		PlatformSessions: map[int]string{},
 		GatewayURL:       "https://" + subdomain + "." + ServiceGateway + "." + p.Domain + "/guac/direct",
 		overrides:        map[string]Handler{},
-		prefixes:         map[string]Handler{},
 	}
 	p.mu.Lock()
 	p.tenants[subdomain] = t
@@ -167,18 +165,6 @@ func (t *Tenant) On(service, method, path string, h Handler) {
 		return
 	}
 	t.overrides[key] = h
-}
-
-// OnPrefix overrides every route of a service under a path prefix; nil removes it.
-func (t *Tenant) OnPrefix(service, method, prefix string, h Handler) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	key := service + " " + method + " " + strings.ToLower(prefix)
-	if h == nil {
-		delete(t.prefixes, key)
-		return
-	}
-	t.prefixes[key] = h
 }
 
 // Calls returns the requests received by one service of the tenant ("" = all).
@@ -265,14 +251,6 @@ func (t *Tenant) serve(service string, w http.ResponseWriter, r *http.Request, b
 	key := service + " " + r.Method + " " + strings.ToLower(r.URL.Path)
 	t.mu.Lock()
 	h := t.overrides[key]
-	if h == nil {
-		best := ""
-		for k, ph := range t.prefixes {
-			if strings.HasPrefix(key, k) && len(k) > len(best) {
-				best, h = k, ph
-			}
-		}
-	}
 	t.mu.Unlock()
 	if h != nil && h(w, r) {
 		return

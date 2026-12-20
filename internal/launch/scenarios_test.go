@@ -147,8 +147,8 @@ func TestFreeRDPArgsScale(t *testing.T) {
 		}
 	}
 	for in, want := range map[int]int{0: 100, 139: 100, 140: 140, 179: 140, 180: 180, 300: 180} {
-		if got := DeviceScale(in); got != want {
-			t.Errorf("DeviceScale(%d) = %d, want %d", in, got, want)
+		if got := deviceScale(in); got != want {
+			t.Errorf("deviceScale(%d) = %d, want %d", in, got, want)
 		}
 	}
 }
@@ -335,13 +335,13 @@ func TestFreeRDPArgsDrives(t *testing.T) {
 	// The exchange folder alone, when it does not exist yet, is skipped.
 	s.RDPDrives = nil
 	s.RDPDropDir = filepath.Join(root, "missing")
-	if got := RedirectedDrives(s); len(got) != 0 {
+	if got := redirectedDrives(s); len(got) != 0 {
 		t.Fatalf("missing exchange folder redirected: %v", got)
 	}
 	// Exchange folder disabled, no folder: nothing redirected.
 	s.RDPDropDir = drop
 	s.RDPDropFolder = false
-	if got := RedirectedDrives(s); len(got) != 0 {
+	if got := redirectedDrives(s); len(got) != 0 {
 		t.Fatalf("disabled exchange folder redirected: %v", got)
 	}
 }
@@ -458,23 +458,23 @@ func TestKeyboardArgAndLayouts(t *testing.T) {
 		{0x20409, true, "/kbd:layout:0x00020409,unicode:on"},
 	}
 	for _, c := range cases {
-		if got := KeyboardArg(c.layout, c.unicode); got != c.want {
-			t.Errorf("KeyboardArg(%#x, %v) = %q, want %q", c.layout, c.unicode, got, c.want)
+		if got := keyboardArg(c.layout, c.unicode); got != c.want {
+			t.Errorf("keyboardArg(%#x, %v) = %q, want %q", c.layout, c.unicode, got, c.want)
 		}
 	}
 	for in, want := range map[string]uint32{
 		"0x0000040C": 0x40C, "0X0000040c": 0x40C, " 0000080c ": 0x80C, "00020409": 0x20409,
 		"": 0, "none": 0, "0x": 0, "zz": 0, "-1": 0, "0x100000000": 0,
 	} {
-		if got := ParseKeyboardLayout(in); got != want {
-			t.Errorf("ParseKeyboardLayout(%q) = %#x, want %#x", in, got, want)
+		if got := parseKeyboardLayout(in); got != want {
+			t.Errorf("parseKeyboardLayout(%q) = %#x, want %#x", in, got, want)
 		}
 	}
 	for cfg, want := range map[string]uint32{"none": 0, "0x00000407": 0x407, "garbage": 0} {
 		s := baseSettings()
 		s.RDPKeyboardLayout = cfg
-		if got := AnnouncedKeyboardLayout(s); got != want {
-			t.Errorf("AnnouncedKeyboardLayout(%q) = %#x, want %#x", cfg, got, want)
+		if got := announcedKeyboardLayout(s); got != want {
+			t.Errorf("announcedKeyboardLayout(%q) = %#x, want %#x", cfg, got, want)
 		}
 	}
 	// Every layout detected from the local system can be selected in the settings.
@@ -561,116 +561,11 @@ func TestSSHAndDBStrings(t *testing.T) {
 	}
 }
 
-func TestSplitArgsEdgeCases(t *testing.T) {
-	t.Parallel()
-	cases := map[string][]string{
-		"":                        nil,
-		"   \t\n ":                nil,
-		`a  b`:                    {"a", "b"},
-		"a\tb\nc":                 {"a", "b", "c"},
-		`""`:                      {""},
-		`a"b c"d`:                 {"ab cd"},
-		`"it's" 'say "hi"'`:       {"it's", `say "hi"`},
-		`/drive:x,"C:\My Dir"`:    {`/drive:x,C:\My Dir`},
-		`--title '{title}' {ssh}`: {"--title", "{title}", "{ssh}"},
-		`/sound /drive:home,"/Users/John Doe" 'a b'  c`: {"/sound", "/drive:home,/Users/John Doe", "a b", "c"},
-	}
-	for in, want := range cases {
-		got, err := SplitArgs(in)
-		if err != nil {
-			t.Errorf("SplitArgs(%q): %v", in, err)
-			continue
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("SplitArgs(%q) = %q, want %q", in, got, want)
-		}
-	}
-	for _, bad := range []string{`'open`, `a "b`, `"`} {
-		if _, err := SplitArgs(bad); err == nil {
-			t.Errorf("SplitArgs(%q) must fail", bad)
-		}
-	}
-}
-
 func TestExpand(t *testing.T) {
 	t.Parallel()
 	got := Expand("{subdomain}.rdp.{platformDomain}/{unknown}", map[string]string{"subdomain": "acme", "platformDomain": "example.cloud"})
 	if got != "acme.rdp.example.cloud/{unknown}" {
 		t.Fatalf("Expand = %q", got)
-	}
-}
-
-func TestShellQuoteSafeForShell(t *testing.T) {
-	t.Parallel()
-	inputs := []string{
-		"", "plain", "a b", "it's", `"double"`, `back\slash`, "$HOME", "`id`", "$(id)",
-		"a;b", "a&&b", "a|b", "a>b", "a<b", "*", "?", "[x]", "{a,b}", "~", "!", "#c",
-		"john@acme#sub@root@srv:2222#net@acme.ssh.example.cloud", "new\nline", "tab\there",
-		"'; rm -rf / #",
-	}
-	if got := ShellQuote("a#b@c"); got != "'a#b@c'" {
-		t.Errorf("ShellQuote(a#b@c) = %s", got)
-	}
-	if got := ShellQuote("it's"); got != `'it'\''s'` {
-		t.Errorf("ShellQuote(it's) = %s", got)
-	}
-	for _, in := range inputs {
-		q := ShellQuote(in)
-		if in != "" && q == in && strings.ContainsAny(in, " \t\n'\"\\$`;&|<>*?[]{}~!#@()") {
-			t.Errorf("ShellQuote(%q) left a special character unquoted", in)
-		}
-	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no POSIX shell")
-	}
-	// Round trip through a real shell: each value must come back unchanged as one word.
-	for _, in := range inputs {
-		out, err := exec.Command(sh, "-c", "printf '%s|' "+ShellQuote(in)).Output()
-		if err != nil {
-			t.Errorf("sh failed for %q: %v", in, err)
-			continue
-		}
-		if string(out) != in+"|" {
-			t.Errorf("shell round trip of %q gave %q", in, out)
-		}
-	}
-}
-
-func TestWriteSecretFile(t *testing.T) {
-	t.Parallel()
-	path, err := WriteSecretFile("pam_test_*", "KEY-MATERIAL", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(path) })
-	raw, err := os.ReadFile(path)
-	if err != nil || string(raw) != "KEY-MATERIAL" {
-		t.Fatalf("content = %q, %v", raw, err)
-	}
-	if runtime.GOOS != "windows" {
-		info, _ := os.Stat(path)
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("secret file mode %o, want 600", perm)
-		}
-	}
-
-	short, err := WriteSecretFile("pam_test_*", "x", 20*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(short); os.IsNotExist(err) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("secret file not removed after its TTL")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -685,87 +580,6 @@ func TestFindFreeRDPCustomPath(t *testing.T) {
 	}
 	if _, err := FindFreeRDP(filepath.Join(t.TempDir(), "absent-freerdp")); err == nil {
 		t.Fatal("a missing custom client must be reported")
-	}
-}
-
-// fakeTerminal writes a script that records its arguments, one per line.
-func fakeTerminal(t *testing.T) (script, out string) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX shell script")
-	}
-	dir := t.TempDir()
-	out = filepath.Join(dir, "argv.txt")
-	script = filepath.Join(dir, "term")
-	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + ShellQuote(out+".tmp") + " && mv " + ShellQuote(out+".tmp") + " " + ShellQuote(out) + "\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return script, out
-}
-
-func waitFile(t *testing.T, path string) string {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(path); err == nil {
-			return string(raw)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("%s never written", path)
-	return ""
-}
-
-func TestLaunchExternalSSHCustomTerminal(t *testing.T) {
-	t.Parallel()
-	script, out := fakeTerminal(t)
-	title := `srv "01"; rm -rf ~ $(id)`
-	connUser := "john@acme#acme@root@srv:2222#net"
-	tpl := "'" + script + "' --title '{title}' -- {ssh}"
-	if err := LaunchExternalSSH("/usr/bin/ssh", tpl, title, "PRIVATE-KEY", connUser, "acme.ssh.example.cloud", SSHGatewayPort); err != nil {
-		t.Fatal(err)
-	}
-	argv := strings.Split(strings.TrimSuffix(waitFile(t, out), "\n"), "\n")
-	if len(argv) != 11 {
-		t.Fatalf("argv = %q", argv)
-	}
-	keyPath := argv[5]
-	want := []string{"--title", title, "--", "/usr/bin/ssh", "-i", keyPath, "-o", "IdentitiesOnly=yes", "-p", "22", connUser + "@acme.ssh.example.cloud"}
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("terminal argv:\n got %q\nwant %q", argv, want)
-	}
-	t.Cleanup(func() { os.Remove(keyPath) })
-	raw, err := os.ReadFile(keyPath)
-	if err != nil || string(raw) != "PRIVATE-KEY" {
-		t.Fatalf("key file = %q, %v", raw, err)
-	}
-	if info, _ := os.Stat(keyPath); info.Mode().Perm() != 0o600 {
-		t.Fatalf("key file mode %o", info.Mode().Perm())
-	}
-	if strings.Contains(strings.Join(argv, " "), "PRIVATE-KEY") {
-		t.Fatal("key material on the command line")
-	}
-}
-
-func TestLaunchExternalSSHDefaultsAndErrors(t *testing.T) {
-	t.Parallel()
-	script, out := fakeTerminal(t)
-	// Empty ssh path: "ssh" is used.
-	if err := LaunchExternalSSH("", "'"+script+"' {ssh}", "t", "k", "u", "gw", SSHGatewayPort); err != nil {
-		t.Fatal(err)
-	}
-	argv := strings.Split(strings.TrimSuffix(waitFile(t, out), "\n"), "\n")
-	if argv[0] != "ssh" || argv[len(argv)-1] != "u@gw" {
-		t.Fatalf("argv = %q", argv)
-	}
-	t.Cleanup(func() { os.Remove(argv[2]) })
-
-	if err := LaunchExternalSSH("ssh", "   ", "t", "k", "u", "gw", SSHGatewayPort); err == nil {
-		t.Fatal("blank terminal command must be reported")
-	}
-	if err := LaunchExternalSSH("ssh", `"unterminated {ssh}`, "t", "k", "u", "gw", SSHGatewayPort); err == nil {
-		t.Fatal("unterminated quote must be reported")
 	}
 }
 

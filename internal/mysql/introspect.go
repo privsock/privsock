@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,29 +42,18 @@ func queryRows(ctx context.Context, q interface {
 	return rows.Err()
 }
 
-func atoi64(s sql.NullString) int64 {
-	var n int64
-	for _, c := range strings.TrimSpace(s.String) {
-		if c < '0' || c > '9' {
-			return n
-		}
-		n = n*10 + int64(c-'0')
-	}
-	return n
-}
-
 // Databases lists the databases of the server (system ones included, last).
-func (m *Manager) Databases(tabID string) ([]Database, error) {
+func (m *Manager) Databases(tabID string) ([]sqldb.Database, error) {
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
-	out := []Database{}
+	out := []sqldb.Database{}
 	err = queryRows(ctx, pool, `SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA`, nil,
 		func(c []sql.NullString) {
-			out = append(out, Database{Name: c[0].String, Encoding: c[1].String, Collation: c[2].String, SizeBytes: -1, AllowConn: true})
+			out = append(out, sqldb.Database{Name: c[0].String, Encoding: c[1].String, Collation: c[2].String, SizeBytes: -1, AllowConn: true})
 		})
 	if err != nil {
 		return nil, metaError(err)
@@ -72,7 +62,7 @@ func (m *Manager) Databases(tabID string) ([]Database, error) {
 	// sizes are shown as unknown, not wrong).
 	sizes := map[string]int64{}
 	_ = queryRows(ctx, pool, `SELECT TABLE_SCHEMA, SUM(COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) FROM information_schema.TABLES GROUP BY TABLE_SCHEMA`, nil,
-		func(c []sql.NullString) { sizes[c[0].String] = atoi64(c[1]) })
+		func(c []sql.NullString) { sizes[c[0].String] = sqldb.Atoi64(c[1].String) })
 	for i := range out {
 		if n, ok := sizes[out[i].Name]; ok {
 			out[i].SizeBytes = n
@@ -90,45 +80,45 @@ func (m *Manager) Databases(tabID string) ([]Database, error) {
 
 // Schemas returns the database itself: MySQL has no schemas inside a
 // database (the interface does not show that level).
-func (m *Manager) Schemas(tabID, db string) ([]Schema, error) {
-	if _, err := m.tab(tabID); err != nil {
+func (m *Manager) Schemas(tabID, db string) ([]sqldb.Schema, error) {
+	if _, err := m.tabs.Get(tabID); err != nil {
 		return nil, err
 	}
-	return []Schema{{Name: db, System: systemDatabases[db]}}, nil
+	return []sqldb.Schema{{Name: db, System: systemDatabases[db]}}, nil
 }
 
 // Objects lists the tables, views and routines of a database (schema is the
 // database).
-func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
+func (m *Manager) Objects(tabID, db, schema string) (sqldb.SchemaObjects, error) {
 	if schema == "" {
 		schema = db
 	}
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
-		return SchemaObjects{}, err
+		return sqldb.SchemaObjects{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
-	out := SchemaObjects{Relations: []Relation{}, Routines: []Routine{}, Types: []string{}}
+	out := sqldb.SchemaObjects{Relations: []sqldb.Relation{}, Routines: []sqldb.Routine{}, Types: []string{}}
 	err = queryRows(ctx, pool, `SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, TABLE_ROWS, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)
 		FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME`, []any{schema},
 		func(c []sql.NullString) {
-			r := Relation{Name: c[0].String, Kind: "table", RowEstimate: -1, SizeBytes: -1}
+			r := sqldb.Relation{Name: c[0].String, Kind: "table", RowEstimate: -1, SizeBytes: -1}
 			if strings.Contains(strings.ToUpper(c[1].String), "VIEW") {
 				r.Kind = "view"
 			} else {
 				r.Comment = c[2].String
 				if c[3].Valid {
-					r.RowEstimate = atoi64(c[3])
+					r.RowEstimate = sqldb.Atoi64(c[3].String)
 				}
 				if c[4].Valid {
-					r.SizeBytes = atoi64(c[4])
+					r.SizeBytes = sqldb.Atoi64(c[4].String)
 				}
 			}
 			out.Relations = append(out.Relations, r)
 		})
 	if err != nil {
-		return SchemaObjects{}, metaError(err)
+		return sqldb.SchemaObjects{}, metaError(err)
 	}
 	args := map[string]string{}
 	err = queryRows(ctx, pool, `SELECT SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER FROM information_schema.PARAMETERS
@@ -141,40 +131,40 @@ func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
 			args[c[0].String] = a
 		})
 	if err != nil {
-		return SchemaObjects{}, metaError(err)
+		return sqldb.SchemaObjects{}, metaError(err)
 	}
 	err = queryRows(ctx, pool, `SELECT ROUTINE_NAME, ROUTINE_TYPE, DTD_IDENTIFIER, ROUTINE_COMMENT, DEFINER
 		FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? ORDER BY ROUTINE_NAME`, []any{schema},
 		func(c []sql.NullString) {
 			kind := strings.ToLower(c[1].String)
-			r := Routine{Name: c[0].String, Kind: kind, Arguments: args[c[0].String], Language: "sql", Owner: c[4].String, Comment: c[3].String}
+			r := sqldb.Routine{Name: c[0].String, Kind: kind, Arguments: args[c[0].String], Language: "sql", Owner: c[4].String, Comment: c[3].String}
 			if kind == "function" {
 				r.Returns = c[2].String
 			}
 			out.Routines = append(out.Routines, r)
 		})
 	if err != nil {
-		return SchemaObjects{}, metaError(err)
+		return sqldb.SchemaObjects{}, metaError(err)
 	}
 	return out, nil
 }
 
 // TableDetails describes a table or view (schema is the database).
-func (m *Manager) TableDetails(tabID, db, schema, table string) (TableDetails, error) {
+func (m *Manager) TableDetails(tabID, db, schema, table string) (sqldb.TableDetails, error) {
 	if schema == "" {
 		schema = db
 	}
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
-		return TableDetails{}, err
+		return sqldb.TableDetails{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	return tableDetails(ctx, pool, schema, table, m.noBackslash(tabID))
 }
 
-func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBackslash bool) (TableDetails, error) {
-	d := TableDetails{Schema: schema, Name: table, Columns: []Column{}, Constraints: []Constraint{}, Indexes: []Index{}, Triggers: []Trigger{}, PrimaryKey: []string{}}
+func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBackslash bool) (sqldb.TableDetails, error) {
+	d := sqldb.TableDetails{Schema: schema, Name: table, Columns: []sqldb.Column{}, Constraints: []sqldb.Constraint{}, Indexes: []sqldb.Index{}, Triggers: []sqldb.Trigger{}, PrimaryKey: []string{}}
 	found := false
 	err := queryRows(ctx, pool, `SELECT TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
 		[]any{schema, table}, func(c []sql.NullString) {
@@ -192,11 +182,32 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 	if !found {
 		return d, i18n.Errorf("mysql.table_not_found", schema, table)
 	}
+	pri, err := tableColumns(ctx, pool, &d, noBackslash)
+	if err != nil {
+		return d, err
+	}
+	if err := tableIndexes(ctx, pool, &d, pri); err != nil {
+		return d, err
+	}
+	if err := tableConstraints(ctx, pool, &d); err != nil {
+		return d, err
+	}
+	if err := tableTriggers(ctx, pool, &d); err != nil {
+		return d, err
+	}
+	return d, nil
+}
+
+// tableColumns reads the columns of a table; it returns the columns with
+// COLUMN_KEY = 'PRI' (the primary key, or the unique NOT NULL index MySQL
+// promotes to it).
+func tableColumns(ctx context.Context, pool *sql.DB, d *sqldb.TableDetails, noBackslash bool) ([]string, error) {
+	schema, table := d.Schema, d.Name
 	var pri []string // COLUMN_KEY = 'PRI': the primary key, or the unique NOT NULL index standing for it
-	err = queryRows(ctx, pool, `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, ORDINAL_POSITION, COLUMN_KEY
+	err := queryRows(ctx, pool, `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, ORDINAL_POSITION, COLUMN_KEY
 		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`,
 		[]any{schema, table}, func(c []sql.NullString) {
-			col := Column{Name: c[0].String, Type: c[1].String, Nullable: strings.EqualFold(c[2].String, "YES"), Comment: c[5].String, Position: int(atoi64(c[6]))}
+			col := sqldb.Column{Name: c[0].String, Type: c[1].String, Nullable: strings.EqualFold(c[2].String, "YES"), Comment: c[5].String, Position: int(sqldb.Atoi64(c[6].String))}
 			extra := strings.ToLower(c[4].String)
 			if c[3].Valid {
 				col.Default = defaultExpr(c[3].String, col.Type, extra, noBackslash)
@@ -213,18 +224,24 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 			}
 		})
 	if err != nil {
-		return d, metaError(err)
+		return nil, metaError(err)
 	}
+	return pri, nil
+}
 
-	// Indexes (SHOW INDEX lists them in order, PRIMARY included).
-	byName := map[string]*Index{}
+// tableIndexes reads the indexes (SHOW INDEX lists them in order, PRIMARY
+// included) with the primary key and unique constraints they stand for; pri
+// is the primary key when there is no PRIMARY index.
+func tableIndexes(ctx context.Context, pool *sql.DB, d *sqldb.TableDetails, pri []string) error {
+	schema, table := d.Schema, d.Name
+	byName := map[string]*sqldb.Index{}
 	var order []string
-	err = queryRows(ctx, pool, "SHOW INDEX FROM "+qualify(schema, table), nil, func(c []sql.NullString) {
+	err := queryRows(ctx, pool, "SHOW INDEX FROM "+qualify(schema, table), nil, func(c []sql.NullString) {
 		// Table, Non_unique, Key_name, Seq_in_index, Column_name, …, Index_type (10), …, Expression (14, MySQL 8)
 		name := c[2].String
 		ix := byName[name]
 		if ix == nil {
-			ix = &Index{Name: name, Unique: c[1].String == "0", Primary: name == "PRIMARY", Columns: []string{}}
+			ix = &sqldb.Index{Name: name, Unique: c[1].String == "0", Primary: name == "PRIMARY", Columns: []string{}}
 			if len(c) > 10 {
 				ix.Method = strings.ToLower(c[10].String)
 			}
@@ -238,7 +255,7 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 		ix.Columns = append(ix.Columns, col)
 	})
 	if err != nil {
-		return d, metaError(err)
+		return metaError(err)
 	}
 	for _, n := range order {
 		ix := byName[n]
@@ -247,25 +264,30 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 		switch {
 		case ix.Primary:
 			d.PrimaryKey = ix.Columns
-			d.Constraints = append(d.Constraints, Constraint{Name: "PRIMARY", Kind: "primary", Columns: ix.Columns, Definition: "PRIMARY KEY (" + quoteList(ix.Columns) + ")", RefColumns: []string{}})
+			d.Constraints = append(d.Constraints, sqldb.Constraint{Name: "PRIMARY", Kind: "primary", Columns: ix.Columns, Definition: "PRIMARY KEY (" + sqldb.QuoteList(ix.Columns, QuoteIdent) + ")", RefColumns: []string{}})
 		case ix.Unique:
-			d.Constraints = append(d.Constraints, Constraint{Name: ix.Name, Kind: "unique", Columns: ix.Columns, Definition: "UNIQUE (" + quoteList(ix.Columns) + ")", RefColumns: []string{}})
+			d.Constraints = append(d.Constraints, sqldb.Constraint{Name: ix.Name, Kind: "unique", Columns: ix.Columns, Definition: "UNIQUE (" + sqldb.QuoteList(ix.Columns, QuoteIdent) + ")", RefColumns: []string{}})
 		}
 	}
 	if len(d.PrimaryKey) == 0 && len(pri) > 0 {
 		d.PrimaryKey = pri
 	}
+	return nil
+}
 
+// tableConstraints reads the foreign keys and the check constraints.
+func tableConstraints(ctx context.Context, pool *sql.DB, d *sqldb.TableDetails) error {
+	schema, table := d.Schema, d.Name
 	// Foreign keys.
-	fks := map[string]*Constraint{}
+	fks := map[string]*sqldb.Constraint{}
 	var fkOrder []string
-	err = queryRows(ctx, pool, `SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+	err := queryRows(ctx, pool, `SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
 		FROM information_schema.KEY_COLUMN_USAGE
 		WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL
 		ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION`, []any{schema, table}, func(c []sql.NullString) {
 		fk := fks[c[0].String]
 		if fk == nil {
-			fk = &Constraint{Name: c[0].String, Kind: "foreign", Columns: []string{}, RefSchema: c[2].String, RefTable: c[3].String, RefColumns: []string{}}
+			fk = &sqldb.Constraint{Name: c[0].String, Kind: "foreign", Columns: []string{}, RefSchema: c[2].String, RefTable: c[3].String, RefColumns: []string{}}
 			fks[c[0].String] = fk
 			fkOrder = append(fkOrder, c[0].String)
 		}
@@ -273,7 +295,7 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 		fk.RefColumns = append(fk.RefColumns, c[4].String)
 	})
 	if err != nil {
-		return d, metaError(err)
+		return metaError(err)
 	}
 	for _, n := range fkOrder {
 		fk := fks[n]
@@ -281,7 +303,7 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 		if fk.RefSchema != "" && fk.RefSchema != schema {
 			ref = qualify(fk.RefSchema, fk.RefTable)
 		}
-		fk.Definition = "FOREIGN KEY (" + quoteList(fk.Columns) + ") REFERENCES " + ref + " (" + quoteList(fk.RefColumns) + ")"
+		fk.Definition = "FOREIGN KEY (" + sqldb.QuoteList(fk.Columns, QuoteIdent) + ") REFERENCES " + ref + " (" + sqldb.QuoteList(fk.RefColumns, QuoteIdent) + ")"
 		d.Constraints = append(d.Constraints, *fk)
 	}
 
@@ -290,19 +312,23 @@ func tableDetails(ctx context.Context, pool *sql.DB, schema, table string, noBac
 	_ = queryRows(ctx, pool, `SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS cc
 		JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
 		WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK'`, []any{schema, table}, func(c []sql.NullString) {
-		d.Constraints = append(d.Constraints, Constraint{Name: c[0].String, Kind: "check", Columns: []string{}, Definition: "CHECK (" + c[1].String + ")", RefColumns: []string{}})
+		d.Constraints = append(d.Constraints, sqldb.Constraint{Name: c[0].String, Kind: "check", Columns: []string{}, Definition: "CHECK (" + c[1].String + ")", RefColumns: []string{}})
 	})
+	return nil
+}
 
-	// Triggers.
-	err = queryRows(ctx, pool, `SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT FROM information_schema.TRIGGERS
+// tableTriggers reads the triggers.
+func tableTriggers(ctx context.Context, pool *sql.DB, d *sqldb.TableDetails) error {
+	schema, table := d.Schema, d.Name
+	err := queryRows(ctx, pool, `SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT FROM information_schema.TRIGGERS
 		WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY ACTION_ORDER`, []any{schema, table}, func(c []sql.NullString) {
-		d.Triggers = append(d.Triggers, Trigger{Name: c[0].String, Enabled: true,
+		d.Triggers = append(d.Triggers, sqldb.Trigger{Name: c[0].String, Enabled: true,
 			Definition: "CREATE TRIGGER " + QuoteIdent(c[0].String) + " " + c[1].String + " " + c[2].String + " ON " + QuoteIdent(table) + " FOR EACH ROW " + c[3].String})
 	})
 	if err != nil {
-		return d, metaError(err)
+		return metaError(err)
 	}
-	return d, nil
+	return nil
 }
 
 // defaultExpr writes COLUMN_DEFAULT as an SQL expression: MySQL gives the
@@ -325,27 +351,15 @@ func defaultExpr(v, typ, extra string, noBackslash bool) string {
 	return quoteString(v, noBackslash)
 }
 
-func quoteList(cols []string) string {
-	q := make([]string, len(cols))
-	for i, c := range cols {
-		if strings.HasPrefix(c, "(") {
-			q[i] = c
-		} else {
-			q[i] = QuoteIdent(c)
-		}
-	}
-	return strings.Join(q, ", ")
-}
-
-func indexDefinition(schema, table string, ix Index) string {
+func indexDefinition(schema, table string, ix sqldb.Index) string {
 	if ix.Primary {
-		return "ALTER TABLE " + qualify(schema, table) + " ADD PRIMARY KEY (" + quoteList(ix.Columns) + ")"
+		return "ALTER TABLE " + qualify(schema, table) + " ADD PRIMARY KEY (" + sqldb.QuoteList(ix.Columns, QuoteIdent) + ")"
 	}
 	kw := "CREATE INDEX "
 	if ix.Unique {
 		kw = "CREATE UNIQUE INDEX "
 	}
-	def := kw + QuoteIdent(ix.Name) + " ON " + qualify(schema, table) + " (" + quoteList(ix.Columns) + ")"
+	def := kw + QuoteIdent(ix.Name) + " ON " + qualify(schema, table) + " (" + sqldb.QuoteList(ix.Columns, QuoteIdent) + ")"
 	if m := strings.ToUpper(ix.Method); m == "HASH" || m == "BTREE" {
 		def += " USING " + m
 	}
@@ -355,25 +369,25 @@ func indexDefinition(schema, table string, ix Index) string {
 // Roles lists the accounts of the server ('user'@'host') with their global
 // privileges and granted roles (MySQL 8). Needs read access to mysql.user;
 // otherwise the accounts seen by information_schema.USER_PRIVILEGES.
-func (m *Manager) Roles(tabID string) ([]Role, error) {
+func (m *Manager) Roles(tabID string) ([]sqldb.Role, error) {
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	return rolesOf(ctx, pool)
 }
 
-func rolesOf(ctx context.Context, pool *sql.DB) ([]Role, error) {
-	accounts := map[string]*Role{}
+func rolesOf(ctx context.Context, pool *sql.DB) ([]sqldb.Role, error) {
+	accounts := map[string]*sqldb.Role{}
 	var order []string
-	add := func(user, host string) *Role {
+	add := func(user, host string) *sqldb.Role {
 		key := user + "@" + host
 		if r := accounts[key]; r != nil {
 			return r
 		}
-		r := &Role{Name: user, Host: host, Login: true, Inherit: true, ConnLimit: -1, Privileges: []string{}, MemberOf: []string{}, Members: []string{},
+		r := &sqldb.Role{Name: user, Host: host, Login: true, Inherit: true, ConnLimit: -1, Privileges: []string{}, MemberOf: []string{}, Members: []string{},
 			System: strings.HasPrefix(user, "mysql.") || user == "mariadb.sys"}
 		accounts[key] = r
 		order = append(order, key)
@@ -408,12 +422,12 @@ func rolesOf(ctx context.Context, pool *sql.DB) ([]Role, error) {
 		grantee.MemberOf = append(grantee.MemberOf, accountName(c[0].String, c[1].String))
 		role.Members = append(role.Members, accountName(c[2].String, c[3].String))
 	})
-	out := make([]Role, 0, len(order))
+	out := make([]sqldb.Role, 0, len(order))
 	for _, k := range order {
 		r := accounts[k]
 		r.Superuser = hasAll(r.Privileges)
-		r.CreateDB = contains(r.Privileges, "CREATE")
-		r.CreateRole = contains(r.Privileges, "CREATE USER")
+		r.CreateDB = slices.Contains(r.Privileges, "CREATE")
+		r.CreateRole = slices.Contains(r.Privileges, "CREATE USER")
 		sort.Strings(r.Privileges)
 		out = append(out, *r)
 	}
@@ -450,35 +464,26 @@ func unquoteAccountPart(s string) string {
 	return s
 }
 
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
 // hasAll reports the privileges of an administrator account.
 func hasAll(privs []string) bool {
-	return contains(privs, "SUPER") || (contains(privs, "CREATE USER") && contains(privs, "GRANT OPTION") && contains(privs, "CREATE") && contains(privs, "DROP"))
+	return slices.Contains(privs, "SUPER") || (slices.Contains(privs, "CREATE USER") && slices.Contains(privs, "GRANT OPTION") && slices.Contains(privs, "CREATE") && slices.Contains(privs, "DROP"))
 }
 
 // Completion returns the databases, and the columns of the tables of db
 // (as "table" and "db.table").
-func (m *Manager) Completion(tabID, db string) (Completion, error) {
+func (m *Manager) Completion(tabID, db string) (sqldb.Completion, error) {
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
-		return Completion{}, err
+		return sqldb.Completion{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
-	out := Completion{Schemas: []string{}, Tables: map[string][]string{}}
+	out := sqldb.Completion{Schemas: []string{}, Tables: map[string][]string{}}
 	err = queryRows(ctx, pool, `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME`, nil, func(c []sql.NullString) {
 		out.Schemas = append(out.Schemas, c[0].String)
 	})
 	if err != nil {
-		return Completion{}, metaError(err)
+		return sqldb.Completion{}, metaError(err)
 	}
 	if db == "" {
 		return out, nil
@@ -489,7 +494,7 @@ func (m *Manager) Completion(tabID, db string) (Completion, error) {
 			out.Tables[db+"."+c[0].String] = append(out.Tables[db+"."+c[0].String], c[1].String)
 		})
 	if err != nil {
-		return Completion{}, metaError(err)
+		return sqldb.Completion{}, metaError(err)
 	}
 	return out, nil
 }

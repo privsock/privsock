@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { MonitorUp, Power } from 'lucide-react';
-import type { Terminal } from '@xterm/xterm';
-import type { FitAddon } from '@xterm/addon-fit';
-import { api, errorMessage, isDatabase, Protocol, Settings, ViewerInfo } from '../api';
+import { api, errorMessage, isDatabase, ViewerInfo } from '../api';
 import { useAsk } from '../components/Ask';
 import { ClosedBanner } from '../components/ClosedBanner';
 import { confirmCloseSession } from '../components/confirmClose';
-import { IconButton } from '../components/IconButton';
+import { DetachActions } from '../components/DetachActions';
 import SessionBar from '../components/SessionBar';
-import { createTerminal } from '../components/TerminalTab';
+import { useWindowSettings } from '../components/useWindowSettings';
 import { t } from '../i18n';
+import { asProtocol } from '../protocols';
 import { decodeBase64, joinStream, subscribeStream } from './sshStream';
 import { resolveTerminalTheme } from './themes';
-
-const PROTOCOLS: readonly Protocol[] = ['rdp', 'ssh', 'postgres', 'mysql', 'oracle'];
+import { useXterm } from './useXterm';
 
 /**
  * Root of a detached terminal window (SSH, or a database command-line
@@ -26,38 +23,18 @@ export default function DetachedTerminal({ info }: { info: ViewerInfo }) {
   const id = info.sessionId;
   const ask = useAsk();
   const host = useRef<HTMLDivElement>(null);
-  const term = useRef<Terminal | null>(null);
-  const fit = useRef<FitAddon | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useWindowSettings();
   const [status, setStatus] = useState<'connecting' | 'connected' | 'closed'>('connecting');
   const [message, setMessage] = useState('');
-  const protocol = PROTOCOLS.find((p) => p === info.protocol);
+  const protocol = asProtocol(info.protocol);
   const kind = protocol && isDatabase(protocol) ? 'psql' : 'ssh';
+  // The terminal, once the settings are known; this window drives the session's size.
+  const { term, fit, created } = useXterm(host, id, settings);
 
   useEffect(() => {
-    api.settings().then(setSettings).catch(() => {});
-    const off = api.on('settings:changed', () => api.settings().then(setSettings).catch(() => {}));
-    return off;
-  }, []);
-  useEffect(() => {
-    document.documentElement.dataset.theme = settings?.theme || 'dark';
     const xt = term.current;
-    if (xt && settings) {
-      xt.options.fontSize = settings.terminalFontSize || 14;
-      xt.options.fontFamily = settings.terminalFont;
-      xt.options.theme = resolveTerminalTheme(settings);
-      fit.current?.fit();
-    }
-  }, [settings]);
-
-  // The terminal, once the settings are known.
-  const ready = !!settings;
-  useEffect(() => {
-    if (!settings || !host.current) return;
-    const { xt, fit: f } = createTerminal(settings);
-    xt.open(host.current);
-    term.current = xt;
-    fit.current = f;
+    const f = fit.current;
+    if (!created || !xt || !f) return;
     const join = joinStream((b) => xt.write(b));
     const off = subscribeStream(id, {
       data: join.data,
@@ -67,12 +44,6 @@ export default function DetachedTerminal({ info }: { info: ViewerInfo }) {
         setMessage(reason);
       },
     });
-    const dataSub = xt.onData((d) => api.sshWrite(id, d).catch(() => {}));
-    const resizeSub = xt.onResize(({ cols, rows }) => api.sshResize(id, cols, rows).catch(() => {}));
-    const ro = new ResizeObserver(() => {
-      if (host.current && host.current.offsetWidth > 0) f.fit();
-    });
-    ro.observe(host.current);
     let alive = true;
     api
       .sshScrollback(id)
@@ -93,13 +64,9 @@ export default function DetachedTerminal({ info }: { info: ViewerInfo }) {
       });
     return () => {
       alive = false;
-      ro.disconnect();
-      dataSub.dispose();
-      resizeSub.dispose();
       off();
-      xt.dispose();
     };
-  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [created]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const disconnect = async () => {
     if (status === 'connected' && !(await confirmCloseSession(ask, settings, info.title))) return;
@@ -110,8 +77,7 @@ export default function DetachedTerminal({ info }: { info: ViewerInfo }) {
   return (
     <div className="viewer-root" style={{ background: settings ? resolveTerminalTheme(settings).background : undefined }}>
       <SessionBar kind={kind} status={status} protocol={protocol} title={info.title}>
-        <IconButton icon={<MonitorUp size={16} />} label={t('rdp.reattach')} onClick={() => api.sessionAttach(id)} />
-        <IconButton icon={<Power size={16} />} label={t('rdp.disconnect')} danger onClick={disconnect} />
+        <DetachActions detached onAttach={() => api.sessionAttach(id)} onClose={disconnect} />
       </SessionBar>
       <div className="terminal-body">
         <div className="terminal-host" ref={host} />

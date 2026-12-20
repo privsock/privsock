@@ -26,7 +26,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -151,9 +150,6 @@ func New() (*Platform, error) {
 
 // ProxyURL is the address of the platform's proxy (http://127.0.0.1:port).
 func (p *Platform) ProxyURL() string { return "http://" + p.ln.Addr().String() }
-
-// CAPEM is the authority of the platform's certificates (PEM).
-func (p *Platform) CAPEM() string { return p.caPEM }
 
 // Install points the SDK at the platform (proxy address, trusted authority)
 // and returns the function restoring the previous configuration.
@@ -452,20 +448,6 @@ func Once(h Handler) Handler {
 		mu.Unlock()
 		return first && h(w, r)
 	}
-}
-
-// errUnknown is returned for a tenant that does not exist.
-var errUnknown = errors.New("pamtest: unknown tenant")
-
-// Tenant returns a tenant registered on the platform.
-func (p *Platform) Tenant(subdomain string) (*Tenant, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	t, ok := p.tenants[subdomain]
-	if !ok {
-		return nil, errUnknown
-	}
-	return t, nil
 }
 
 // RemoveTenant forgets a tenant and its calls (its hosts answer 404 from

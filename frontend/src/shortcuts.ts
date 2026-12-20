@@ -40,9 +40,6 @@ export function ariaShortcut(keys: string): string {
     .join('+');
 }
 
-/** Modifier prefix in texts ("⌘" or "Ctrl+"), followed by a key. */
-export const modPrefix = () => (mac ? '⌘' : 'Ctrl+');
-
 /**
  * Label of the "delete" shortcut of lists and trees: macOS laptops have no
  * forward delete key, the handlers take ⌘⌫ there; "Del" elsewhere.

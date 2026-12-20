@@ -60,7 +60,7 @@ async function setup() {
   render(
     <ToastProvider>
       <AskProvider>
-        <DataEditor tabId="tab" db="shop" schema="public" table="orders" kind="table" active={false} onOpenConsole={() => {}} onDirty={onDirty} />
+        <DataEditor tabId="tab" db="shop" schema="public" table="orders" active={false} onOpenConsole={() => {}} onDirty={onDirty} />
       </AskProvider>
     </ToastProvider>,
   );

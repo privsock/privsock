@@ -11,7 +11,7 @@ import (
 
 // vaultAt is the session's target platforms service (SDK) and vault client,
 // sending to baseURL instead of the vault host they resolved from the token.
-func vaultAt(t *testing.T, baseURL string) (platformsFn, getterFn) {
+func vaultAt(t *testing.T, baseURL string) (platformsFn, restClient) {
 	t.Helper()
 	c := testPAMClient(t)
 	platforms, err := targetplatforms.NewIdsecPCloudTargetPlatformsService(c.isp)
@@ -27,7 +27,7 @@ func vaultAt(t *testing.T, baseURL string) (platformsFn, getterFn) {
 		t.Fatal(err)
 	}
 	vault.ISPClient().BaseURL = baseURL
-	return platforms.List, vault.ISPClient().Get
+	return platforms.List, vault.ISPClient()
 }
 
 // The vault's answers seen on a tenant (target platforms, then the PSM

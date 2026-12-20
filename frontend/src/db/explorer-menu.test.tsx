@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
 import type { Column, Database, Relation, RelationKind, Role, Schema } from './dbapi';
-import { Dialect, qualifiedFor, quoteIdentFor } from './dialect';
-import { consoleFor, copyTextFor, ExplorerActions, menuFor } from './explorer-menu';
+import { capsOf, Dialect, qualifiedFor, quoteIdentFor } from './dialect';
+import type { ExplorerActions } from './explorer-actions';
+import { consoleFor, copyTextFor, menuFor } from './explorer-menu';
 import { DATABASES_ID, ROLES_ID, ROOT_ID, TreeNode } from './explorer-model';
 
 const copy = vi.hoisted(() => vi.fn());
@@ -12,8 +13,7 @@ function actions(dialect: Dialect) {
   const props = { onOpenConsole: vi.fn(), onOpenPsql: vi.fn(), onOpenRole: vi.fn(), onOpenData: vi.fn(), onOpenProperties: vi.fn() };
   const a: ExplorerActions = {
     dialect,
-    my: dialect === 'mysql',
-    ora: dialect === 'oracle',
+    caps: capsOf(dialect),
     quoteIdent: (n) => quoteIdentFor(dialect, n),
     qualified: (s, n) => qualifiedFor(dialect, s, n),
     objectsNodeId: () => 'objects',

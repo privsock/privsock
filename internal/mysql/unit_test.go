@@ -163,7 +163,7 @@ func TestBuildSQL(t *testing.T) {
 // arguments): the driver must escape the arguments into the statement.
 func TestConfigInterpolatesParams(t *testing.T) {
 	for _, mode := range []string{"verify-full", "require", "disable"} {
-		cfg, err := config(ConnParams{Host: "acme.mysql.example.test", Port: 3306, User: "u", Password: "p", SSLMode: mode}, "shop")
+		cfg, err := config(sqldb.ConnParams{Host: "acme.mysql.example.test", Port: 3306, User: "u", Password: "p", SSLMode: mode}, "shop")
 		if err != nil {
 			t.Fatal(err)
 		}

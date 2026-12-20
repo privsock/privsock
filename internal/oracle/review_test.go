@@ -82,10 +82,10 @@ func TestNonStringValues(t *testing.T) {
 // Two concurrent Open of the same tab: the tab stored first is closed.
 func TestStoreClosesReplacedTab(t *testing.T) {
 	m := NewManager()
-	a := &tab{consoles: map[string]*console{}}
-	b := &tab{consoles: map[string]*console{}}
-	m.store("t", a)
-	m.store("t", b)
+	a := &tab{}
+	b := &tab{}
+	m.tabs.Put("t", a)
+	m.tabs.Put("t", b)
 	if !a.closed || b.closed {
 		t.Fatalf("closed: first %v, second %v", a.closed, b.closed)
 	}
@@ -217,8 +217,9 @@ func (t fakeTx) Rollback() error {
 func fakeConsole(t *testing.T, d *fakeDriver) (*Manager, *console) {
 	t.Helper()
 	m := NewManager()
-	m.tabs["t"] = &tab{consoles: map[string]*console{}}
-	c, err := m.tabs["t"].console("c")
+	tb := &tab{}
+	m.tabs.Put("t", tb)
+	c, err := tb.console("c")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +282,7 @@ func TestSetAutoCommitCommitFails(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	err := m.SetAutoCommit("t", "c", true)
-	if err == nil || err.Error() != i18n.Errorf("pg.commit_failed", d.commitErr).Error() {
+	if err == nil || err.Error() != i18n.Errorf("db.commit_failed", d.commitErr).Error() {
 		t.Fatalf("err = %v", err)
 	}
 	if c.tx != nil || c.auto || c.inTx {

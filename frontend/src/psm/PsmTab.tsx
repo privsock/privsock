@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppWindow, ExternalLink, Power, RotateCw, ShieldCheck } from 'lucide-react';
 import { api, errorMessage, Protocol } from '../api';
-import { ConnectCard } from '../components/ConnectStepper';
+import { SessionConnectOverlay } from '../components/ConnectStepper';
 import { useTabProgress } from '../components/connectStages';
 import { IconButton } from '../components/IconButton';
 import SessionBar from '../components/SessionBar';
@@ -9,7 +9,6 @@ import { t } from '../i18n';
 
 export interface PsmTabProps {
   tabId: string;
-  connectionId: string;
   title: string;
   /** Protocol of the target (icon colour). */
   protocol?: Protocol;
@@ -107,15 +106,20 @@ export default function PsmTab(p: PsmTabProps) {
             )}
           </div>
         )}
-        {(p.status === 'connecting' || p.status === 'error') && (
-          <ConnectCard title={p.title} kind="psm" progress={progress} onRetry={p.status === 'error' ? p.onReload : undefined} retryLabel={t('common.reconnect')}>
-            {p.status === 'error' && p.onRequestAccess && (
-              <button type="button" className="btn small" onClick={p.onRequestAccess}>
-                <ShieldCheck size={14} /> {t('access.request_access')}
-              </button>
-            )}
-          </ConnectCard>
-        )}
+        <SessionConnectOverlay
+          phase={p.status === 'connecting' ? 'connecting' : p.status === 'error' ? 'failed' : null}
+          title={p.title}
+          kind="psm"
+          progress={progress}
+          onRetry={p.onReload}
+          retryLabel={t('common.reconnect')}
+        >
+          {p.onRequestAccess && (
+            <button type="button" className="btn small" onClick={p.onRequestAccess}>
+              <ShieldCheck size={14} /> {t('access.request_access')}
+            </button>
+          )}
+        </SessionConnectOverlay>
       </div>
     </div>
   );

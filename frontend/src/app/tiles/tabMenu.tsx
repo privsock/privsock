@@ -2,12 +2,11 @@
 // Shift+F10 on a focused tab): the keyboard alternative to dragging tabs.
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns2, ExternalLink, MonitorUp, Rows2, SquareSplitHorizontal, X } from 'lucide-react';
 import type { MenuItem } from '../../components/ContextMenu';
+import { menu, sep } from '../../components/menu';
 import { t } from '../../i18n';
 import type { SessionTab } from '../../sessions';
 import { shortcutLabel } from '../../shortcuts';
 import { Direction, Layout, neighbours, Side, tileOfTab } from './layout';
-
-const sep: MenuItem = { separator: true, label: '' };
 
 /**
  * Whether a tab can be shown in a window of its own. SFTP tabs cannot; nor
@@ -51,7 +50,7 @@ export function tabMenuItems(layout: Layout, tab: SessionTab, a: TabMenuActions)
   const alone = !tile || tile.tabs.length < 2;
   const near = tile ? neighbours(layout, tile.id) : {};
   const moves: MenuItem[] = DIRECTIONS.filter((d) => near[d.dir]).map((d) => ({ label: d.label(), icon: d.icon, onClick: () => a.moveTo(near[d.dir]!) }));
-  return [
+  return menu(
     { label: t('tiles.split_right'), icon: <Columns2 size={14} />, onClick: () => a.split('right'), disabled: alone, shortcut: shortcutLabel('Mod+\\') },
     { label: t('tiles.split_down'), icon: <Rows2 size={14} />, onClick: () => a.split('bottom'), disabled: alone },
     moves.length
@@ -69,5 +68,5 @@ export function tabMenuItems(layout: Layout, tab: SessionTab, a: TabMenuActions)
         },
     sep,
     { label: t('common.close'), icon: <X size={14} />, onClick: a.close, shortcut: shortcutLabel('Mod+Shift+W') },
-  ];
+  );
 }

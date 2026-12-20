@@ -38,14 +38,14 @@ import (
 //   - comment: Target (database, schema, table, partitioned, foreign, view,
 //     matview, sequence, index, column, function, procedure, role), Schema,
 //     Name (the table for a column), Column, Comment ("" removes it).
-func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
+func (m *Manager) BuildSQL(tabID string, op sqldb.Operation) (string, error) {
 	switch op.Kind {
 	case "alter_column", "alter_role":
 		pool, err := m.poolOf(tabID, op.Database)
 		if err != nil {
 			return "", err
 		}
-		ctx, cancel := metaCtx()
+		ctx, cancel := sqldb.MetaCtx()
 		defer cancel()
 		if op.Kind == "alter_column" {
 			return alterColumnSQL(ctx, pool, op)
@@ -56,7 +56,7 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 		// the table is quoted as a name whatever its characters (spaces,
 		// quotes); anything else stays an expression (indexColumn).
 		if pool, err := m.poolOf(tabID, op.Database); err == nil {
-			ctx, cancel := metaCtx()
+			ctx, cancel := sqldb.MetaCtx()
 			defer cancel()
 			if info, err := relationInfo(ctx, pool, op.Schema, op.Name); err == nil {
 				op.IndexColumns = sqldb.QuoteColumns(op.IndexColumns, info.Columns, quoteIdent)
@@ -66,7 +66,7 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 		// The kind of object decides the statement (DROP FOREIGN TABLE,
 		// DROP PROCEDURE…): looked up when possible.
 		if pool, err := m.poolOf(tabID, op.Database); err == nil {
-			ctx, cancel := metaCtx()
+			ctx, cancel := sqldb.MetaCtx()
 			defer cancel()
 			if kind := objectKind(ctx, pool, op); kind != "" {
 				op.Target = kind
@@ -78,7 +78,7 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 
 // objectKind returns "foreign" for a foreign table (drop_table), "function",
 // "procedure" or "aggregate" for a routine (drop_function), "" when unknown.
-func objectKind(ctx context.Context, pool *pgxpool.Pool, op Operation) string {
+func objectKind(ctx context.Context, pool *pgxpool.Pool, op sqldb.Operation) string {
 	var kind string
 	if op.Kind == "drop_table" {
 		if pool.QueryRow(ctx, `
@@ -108,10 +108,33 @@ func cascade(on bool) string {
 	return ""
 }
 
-// buildSQL generates the operations that do not need the server.
-func buildSQL(op Operation) (string, error) {
+// buildSQL generates the operations that do not need the server, by object
+// family.
+func buildSQL(op sqldb.Operation) (string, error) {
+	switch op.Kind {
+	case "create_database", "drop_database", "rename_database", "alter_database_owner", "create_schema",
+		"drop_schema", "rename_schema":
+		return databaseSQL(op)
+	case "create_table", "drop_table", "drop_view", "drop_matview", "drop_sequence", "drop_index",
+		"rename_table", "truncate_table", "add_column", "drop_column", "rename_column":
+		return tableSQL(op)
+	case "create_index":
+		return createIndexSQL(op)
+	case "refresh_matview", "drop_function":
+		return objectSQL(op)
+	case "create_role", "drop_role", "rename_role", "grant_role", "revoke_role":
+		return roleSQL(op)
+	case "comment":
+		return commentOpSQL(op)
+	}
+	return "", unknownOperation(op.Kind)
+}
+
+func unknownOperation(kind string) error { return i18n.Errorf("db.unknown_operation", kind) }
+
+// databaseSQL generates the operations on databases and schemas.
+func databaseSQL(op sqldb.Operation) (string, error) {
 	name := quoteIdent(op.Name)
-	qname := qualify(op.Schema, op.Name)
 	switch op.Kind {
 	case "create_database":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
@@ -151,7 +174,6 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER DATABASE %s OWNER TO %s;\n", name, quoteIdent(op.Owner)), nil
-
 	case "create_schema":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
@@ -171,7 +193,15 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER SCHEMA %s RENAME TO %s;\n", name, quoteIdent(op.NewName)), nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
+// tableSQL generates the operations on tables and columns, and the DROP of
+// every relation (views, sequences and indexes take the same form).
+func tableSQL(op sqldb.Operation) (string, error) {
+	qname := qualify(op.Schema, op.Name)
+	switch op.Kind {
 	case "create_table":
 		return createTableSQL(op)
 	case "drop_table", "drop_view", "drop_matview", "drop_sequence", "drop_index":
@@ -194,30 +224,12 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		return "TRUNCATE TABLE " + qname + cascade(op.Cascade) + ";\n", nil
-	case "refresh_matview":
-		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
-			return "", err
-		}
-		return "REFRESH MATERIALIZED VIEW " + qname + ";\n", nil
-	case "drop_function":
-		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
-			return "", err
-		}
-		what := "FUNCTION"
-		switch op.Target {
-		case "procedure":
-			what = "PROCEDURE"
-		case "aggregate":
-			what = "AGGREGATE"
-		}
-		return "DROP " + what + " " + routineName(op.Schema, op.Name) + cascade(op.Cascade) + ";\n", nil
-
 	case "add_column":
 		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table")); err != nil {
 			return "", err
 		}
 		if len(op.Columns) == 0 {
-			return "", i18n.Error("pg.missing_column_definition")
+			return "", i18n.Error("db.missing_column_definition")
 		}
 		c := op.Columns[0]
 		def, err := columnSQL(c, true)
@@ -236,32 +248,67 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;\n", qname, quoteIdent(op.Column), quoteIdent(op.NewName)), nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
-	case "create_index":
-		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table")); err != nil {
+// createIndexSQL generates CREATE INDEX.
+func createIndexSQL(op sqldb.Operation) (string, error) {
+	qname := qualify(op.Schema, op.Name)
+	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_table")); err != nil {
+		return "", err
+	}
+	if len(op.IndexColumns) == 0 {
+		return "", i18n.Error("db.missing_index_columns")
+	}
+	s := "CREATE "
+	if op.Unique {
+		s += "UNIQUE "
+	}
+	s += "INDEX "
+	if op.NewName != "" {
+		s += quoteIdent(op.NewName) + " "
+	}
+	s += "ON " + qname
+	if op.Method != "" && !strings.EqualFold(op.Method, "btree") {
+		s += " USING " + quoteIdent(strings.ToLower(op.Method))
+	}
+	cols := make([]string, len(op.IndexColumns))
+	for i, c := range op.IndexColumns {
+		cols[i] = sqldb.IndexColumn(c, quoteIdent, "")
+	}
+	return s + " (" + strings.Join(cols, ", ") + ");\n", nil
+}
+
+// objectSQL generates the operations on materialized views and routines.
+func objectSQL(op sqldb.Operation) (string, error) {
+	qname := qualify(op.Schema, op.Name)
+	switch op.Kind {
+	case "refresh_matview":
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 			return "", err
 		}
-		if len(op.IndexColumns) == 0 {
-			return "", i18n.Error("pg.missing_index_columns")
+		return "REFRESH MATERIALIZED VIEW " + qname + ";\n", nil
+	case "drop_function":
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
+			return "", err
 		}
-		s := "CREATE "
-		if op.Unique {
-			s += "UNIQUE "
+		what := "FUNCTION"
+		switch op.Target {
+		case "procedure":
+			what = "PROCEDURE"
+		case "aggregate":
+			what = "AGGREGATE"
 		}
-		s += "INDEX "
-		if op.NewName != "" {
-			s += quoteIdent(op.NewName) + " "
-		}
-		s += "ON " + qname
-		if op.Method != "" && !strings.EqualFold(op.Method, "btree") {
-			s += " USING " + quoteIdent(strings.ToLower(op.Method))
-		}
-		cols := make([]string, len(op.IndexColumns))
-		for i, c := range op.IndexColumns {
-			cols[i] = indexColumn(c)
-		}
-		return s + " (" + strings.Join(cols, ", ") + ");\n", nil
+		return "DROP " + what + " " + routineName(op.Schema, op.Name) + cascade(op.Cascade) + ";\n", nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
+// roleSQL generates the operations on roles.
+func roleSQL(op sqldb.Operation) (string, error) {
+	name := quoteIdent(op.Name)
+	switch op.Kind {
 	case "create_role":
 		return createRoleSQL(op)
 	case "drop_role":
@@ -284,21 +331,8 @@ func buildSQL(op Operation) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REVOKE %s FROM %s;\n", quoteIdent(op.Target), name), nil
-
-	case "comment":
-		return commentOpSQL(op)
 	}
-	return "", i18n.Errorf("pg.unknown_operation", op.Kind)
-}
-
-// indexColumn quotes a column name of an index; expressions (with
-// parentheses, spaces or operators) and "col DESC" stay as written.
-func indexColumn(c string) string {
-	c = strings.TrimSpace(c)
-	if strings.ContainsAny(c, "() +-*/|:'\"") {
-		return c
-	}
-	return quoteIdent(c)
+	return "", unknownOperation(op.Kind)
 }
 
 // routineName quotes schema.fname(arguments), the arguments as given.
@@ -312,7 +346,7 @@ func routineName(schema, name string) string {
 }
 
 // columnSQL is a column definition of CREATE TABLE / ADD COLUMN.
-func columnSQL(c ColumnDef, inlinePK bool) (string, error) {
+func columnSQL(c sqldb.ColumnDef, inlinePK bool) (string, error) {
 	if err := sqldb.RequireAll(c.Name, i18n.T("db.field_column_name"), c.Type, i18n.T("db.field_column_type")); err != nil {
 		return "", err
 	}
@@ -331,7 +365,7 @@ func columnSQL(c ColumnDef, inlinePK bool) (string, error) {
 	return s, nil
 }
 
-func createTableSQL(op Operation) (string, error) {
+func createTableSQL(op sqldb.Operation) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_schema"), op.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
@@ -365,7 +399,7 @@ func createTableSQL(op Operation) (string, error) {
 	return b.String(), nil
 }
 
-func commentOpSQL(op Operation) (string, error) {
+func commentOpSQL(op sqldb.Operation) (string, error) {
 	var kind, object string
 	switch op.Target {
 	case "database", "schema", "role":
@@ -439,9 +473,9 @@ func normType(t string) string {
 	return base + mod + arr
 }
 
-func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string, error) {
+func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op sqldb.Operation) (string, error) {
 	if len(op.Columns) == 0 {
-		return "", i18n.Error("pg.missing_column_definition")
+		return "", i18n.Error("db.missing_column_definition")
 	}
 	if op.Column == "" {
 		op.Column = op.Columns[0].Name
@@ -453,7 +487,7 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 	if err != nil {
 		return "", err
 	}
-	var cur *Column
+	var cur *sqldb.Column
 	for i := range d.Columns {
 		if d.Columns[i].Name == op.Column {
 			cur = &d.Columns[i]
@@ -499,10 +533,10 @@ func alterColumnSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (stri
 
 // createRoleSQL creates a role with the attributes that differ from the
 // CREATE ROLE defaults (LOGIN/NOLOGIN always written).
-func createRoleSQL(op Operation) (string, error) {
+func createRoleSQL(op sqldb.Operation) (string, error) {
 	r := op.Role
 	if r == nil {
-		return "", i18n.Error("pg.missing_role_definition")
+		return "", i18n.Error("db.missing_role_definition")
 	}
 	if err := sqldb.RequireAll(r.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
@@ -568,10 +602,10 @@ func parseTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op Operation) (string, error) {
+func alterRoleSQL(ctx context.Context, pool *pgxpool.Pool, op sqldb.Operation) (string, error) {
 	r := op.Role
 	if r == nil {
-		return "", i18n.Error("pg.missing_role_definition")
+		return "", i18n.Error("db.missing_role_definition")
 	}
 	target := op.Name
 	if target == "" {

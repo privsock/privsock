@@ -1,20 +1,17 @@
 package pg
 
-import "strings"
-
-// statement is a statement of a script.
-type statement struct {
-	SQL    string // text, trimmed, without the terminating semicolon
-	Offset int    // byte offset of SQL in the script
-}
+import (
+	"privsock/internal/sqldb"
+	"strings"
+)
 
 // splitStatements splits a script on the semicolons that end statements,
 // like psql: quotes ('…', E'…', "…"), dollar quotes ($$…$$, $tag$…$tag$),
 // comments (--, nested /* */), parentheses (the actions of CREATE RULE … DO
 // ALSO (…; …)) and the BEGIN ATOMIC … END bodies of SQL functions are
 // respected. Statements made only of comments are dropped.
-func splitStatements(s string) []statement {
-	var out []statement
+func splitStatements(s string) []sqldb.Statement {
+	var out []sqldb.Statement
 	start := 0
 	hasCode := false
 	var words []string // first words of the statement, upper case
@@ -24,7 +21,7 @@ func splitStatements(s string) []statement {
 		if hasCode {
 			text := s[start:end]
 			lead := len(text) - len(strings.TrimLeft(text, " \t\r\n\f\v"))
-			out = append(out, statement{SQL: strings.TrimSpace(text), Offset: start + lead})
+			out = append(out, sqldb.Statement{SQL: strings.TrimSpace(text), Offset: start + lead})
 		}
 		start = end + 1
 		hasCode = false

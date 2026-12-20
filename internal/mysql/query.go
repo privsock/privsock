@@ -15,6 +15,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // console is a SQL console: its own connection (its own pool of one, so that
@@ -44,21 +45,11 @@ type console struct {
 }
 
 func (t *tab) console(id string) (*console, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return nil, errNotConnected()
-	}
-	c := t.consoles[id]
-	if c == nil {
-		c = &console{auto: true}
-		t.consoles[id] = c
-	}
-	return c, nil
+	return t.consoles.GetOrCreate(id, func() *console { return &console{auto: true} })
 }
 
 func (m *Manager) console(tabID, consoleID string) (*tab, *console, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,16 +96,16 @@ func (c *console) endStatement() {
 
 // runStatementOf runs a statement of the call that holds c.mu, unless Cancel
 // stopped the call (a canceled QueryError then).
-func (c *console) runStatementOf(ctx context.Context, stmt string, maxRows int) ([]ResultSet, []string, *QueryError, error) {
+func (c *console) runStatementOf(ctx context.Context, stmt string, maxRows int) ([]sqldb.ResultSet, []string, *sqldb.QueryError, error) {
 	if !c.beginStatement() {
-		return nil, nil, &QueryError{Message: i18n.T("mysql.query_canceled")}, nil
+		return nil, nil, &sqldb.QueryError{Message: i18n.T("mysql.query_canceled")}, nil
 	}
 	defer c.endStatement()
 	return statementRunner(ctx, c.conn, stmt, maxRows)
 }
 
-// close closes the connection (the server rolls back an open transaction).
-func (c *console) close() {
+// Close closes the connection (the server rolls back an open transaction).
+func (c *console) Close() {
 	c.cancelMu.Lock()
 	if c.cancel != nil {
 		c.cancel()
@@ -146,7 +137,7 @@ func (c *console) dropConn() {
 // console) or after the connection timeout.
 func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	if c.closed {
-		return errNotConnected()
+		return sqldb.ErrNotConnected()
 	}
 	if c.conn != nil && c.dbName != db {
 		c.dropConn()
@@ -160,7 +151,7 @@ func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return i18n.Errorf("pg.invalid_connection_parameters", err)
+		return i18n.Errorf("db.invalid_connection_parameters", err)
 	}
 	pool := sql.OpenDB(connector)
 	pool.SetMaxOpenConns(1)
@@ -195,10 +186,10 @@ func (c *console) ensureConn(ctx context.Context, t *tab, db string) error {
 // the statements are returned in QueryResult.Error, the error return is for
 // connection problems. The statements run one by one; in manual mode the
 // session has autocommit off, the transaction lasts until Commit / Rollback.
-func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string, maxRows int) (QueryResult, error) {
+func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string, maxRows int) (sqldb.QueryResult, error) {
 	t, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	if db == "" {
 		db = t.params.Database
@@ -213,9 +204,9 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 		cancel()
 	}()
 	if err := c.ensureConn(ctx, t, db); err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}}
 	for _, st := range splitStatements(script) {
 		sets, notices, qerr, err := c.runStatementOf(ctx, st.SQL, maxRows)
 		if ctx.Err() != nil {
@@ -230,12 +221,12 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 				return c.lost(err)
 			}
 			// Refused by the driver: the session (and its transaction) goes on.
-			qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
+			qerr = &sqldb.QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)
 		if !c.auto {
-			c.inTx = !endsTransaction(st.SQL)
+			c.inTx = !sqldb.EndsTransaction(st.SQL)
 		}
 		if qerr != nil {
 			qerr.Position = errorPosition(script, st, qerr)
@@ -254,16 +245,10 @@ func (c *console) txStatus() string {
 	return "idle"
 }
 
-var reEndTx = regexp.MustCompile(`(?i)^\s*(COMMIT|ROLLBACK)\b`)
-
-func endsTransaction(stmt string) bool {
-	return reEndTx.MatchString(stmt) && !strings.Contains(strings.ToUpper(stmt), "TO SAVEPOINT")
-}
-
 // lost handles a connection problem of a console (c.mu held).
-func (c *console) lost(err error) (QueryResult, error) {
+func (c *console) lost(err error) (sqldb.QueryResult, error) {
 	c.dropConn()
-	return QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
+	return sqldb.QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
 }
 
 // canceled handles a statement stopped by its context (the fallback of
@@ -272,7 +257,7 @@ func (c *console) lost(err error) (QueryResult, error) {
 // next statement reconnects) and the error says what was lost with it: the
 // open transaction of the manual mode. nil when the connection is still
 // usable (canceled before the statement was sent).
-func (c *console) canceled() *QueryError {
+func (c *console) canceled() *sqldb.QueryError {
 	if c.conn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err := c.conn.PingContext(ctx)
@@ -284,9 +269,9 @@ func (c *console) canceled() *QueryError {
 	inTx := !c.auto && c.inTx
 	c.dropConn()
 	if inTx {
-		return &QueryError{Message: i18n.T("mysql.canceled_transaction_rolled_back")}
+		return &sqldb.QueryError{Message: i18n.T("mysql.canceled_transaction_rolled_back")}
 	}
-	return &QueryError{Message: i18n.T("mysql.canceled_connection_closed")}
+	return &sqldb.QueryError{Message: i18n.T("mysql.canceled_connection_closed")}
 }
 
 // statementRunner runs the statements of the consoles (a variable for the
@@ -296,7 +281,7 @@ var statementRunner = runStatement
 // runStatement runs one statement and returns its result sets (several for a
 // CALL), its warnings (as the notices of the console) and its error: a
 // server error is a QueryError, the error return is for connection problems.
-func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int) ([]ResultSet, []string, *QueryError, error) {
+func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int) ([]sqldb.ResultSet, []string, *sqldb.QueryError, error) {
 	start := time.Now()
 	if !returnsRows(stmt) {
 		return execStatement(ctx, conn, stmt, start)
@@ -308,7 +293,7 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		}
 		return nil, nil, nil, err
 	}
-	var sets []ResultSet
+	var sets []sqldb.ResultSet
 	var scanErr error // a row that cannot be read: the result is not complete
 	for scanErr == nil {
 		cols, err := rows.ColumnTypes()
@@ -318,7 +303,7 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		if len(cols) == 0 {
 			break
 		}
-		set := ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
+		set := sqldb.ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
 		binary := make([]bool, len(cols))
 		for i, c := range set.Columns {
 			binary[i] = isBinaryType(c.Type)
@@ -351,7 +336,7 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		set.RowsAffected = int64(len(set.Rows))
 		set.Command = "SELECT " + strconv.Itoa(len(set.Rows))
 		now := time.Now()
-		set.DurationMs = float64(now.Sub(start).Microseconds()) / 1000
+		set.DurationMs = sqldb.Millis(now.Sub(start))
 		start = now
 		sets = append(sets, set)
 		if scanErr != nil || !rows.NextResultSet() {
@@ -370,8 +355,8 @@ func runStatement(ctx context.Context, conn *sql.Conn, stmt string, maxRows int)
 		return sets, nil, nil, err
 	}
 	if len(sets) == 0 { // a statement guessed to return rows that did not
-		sets = append(sets, ResultSet{Command: commandTag(stmt, 0), Columns: []ResultColumn{},
-			DurationMs: float64(time.Since(start).Microseconds()) / 1000})
+		sets = append(sets, sqldb.ResultSet{Command: commandTag(stmt, 0), Columns: []sqldb.ResultColumn{},
+			DurationMs: sqldb.Millis(time.Since(start))})
 	}
 	return sets, warnings(conn), nil, nil
 }
@@ -394,7 +379,7 @@ func returnsRows(stmt string) bool {
 }
 
 // execStatement runs a statement without result set.
-func execStatement(ctx context.Context, conn *sql.Conn, stmt string, start time.Time) ([]ResultSet, []string, *QueryError, error) {
+func execStatement(ctx context.Context, conn *sql.Conn, stmt string, start time.Time) ([]sqldb.ResultSet, []string, *sqldb.QueryError, error) {
 	r, err := conn.ExecContext(ctx, stmt)
 	if err != nil {
 		if qerr := toQueryError(err); qerr != nil {
@@ -403,9 +388,9 @@ func execStatement(ctx context.Context, conn *sql.Conn, stmt string, start time.
 		return nil, nil, nil, err
 	}
 	affected, _ := r.RowsAffected()
-	set := ResultSet{Command: commandTag(stmt, affected), Columns: []ResultColumn{}, RowsAffected: affected,
-		DurationMs: float64(time.Since(start).Microseconds()) / 1000}
-	return []ResultSet{set}, warnings(conn), nil, nil
+	set := sqldb.ResultSet{Command: commandTag(stmt, affected), Columns: []sqldb.ResultColumn{}, RowsAffected: affected,
+		DurationMs: sqldb.Millis(time.Since(start))}
+	return []sqldb.ResultSet{set}, warnings(conn), nil, nil
 }
 
 // warnings returns the warnings of the last statement, as "Warning 1365: …"
@@ -480,20 +465,20 @@ func stripLeadingComments(s string) string {
 }
 
 // toQueryError converts a server error; nil for other errors.
-func toQueryError(err error) *QueryError {
+func toQueryError(err error) *sqldb.QueryError {
 	var myErr *mysql.MySQLError
 	if errors.As(err, &myErr) {
-		q := &QueryError{Message: myErr.Message, Code: strconv.Itoa(int(myErr.Number))}
+		q := &sqldb.QueryError{Message: myErr.Message, Code: strconv.Itoa(int(myErr.Number))}
 		if myErr.SQLState != [5]byte{} {
 			q.Detail = "SQLSTATE " + string(myErr.SQLState[:])
 		}
 		return q
 	}
 	if errors.Is(err, context.Canceled) {
-		return &QueryError{Message: i18n.T("mysql.query_canceled")}
+		return &sqldb.QueryError{Message: i18n.T("mysql.query_canceled")}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return &QueryError{Message: i18n.T("db.statement_timeout")}
+		return &sqldb.QueryError{Message: i18n.T("db.statement_timeout")}
 	}
 	return nil
 }
@@ -502,7 +487,7 @@ var reNear = regexp.MustCompile(`near '((?s).*?)' at line (\d+)`)
 
 // errorPosition is the 1-based character position, in the script, of a
 // syntax error ("… near 'xyz' at line 2"), 0 if unknown.
-func errorPosition(script string, st statement, q *QueryError) int {
+func errorPosition(script string, st sqldb.Statement, q *sqldb.QueryError) int {
 	m := reNear.FindStringSubmatch(q.Message)
 	if m == nil {
 		return 0
@@ -537,11 +522,11 @@ var numericTypes = map[string]bool{
 	"DECIMAL": true, "NUMERIC": true, "FLOAT": true, "DOUBLE": true, "YEAR": true,
 }
 
-func resultColumns(cols []*sql.ColumnType) []ResultColumn {
-	out := make([]ResultColumn, len(cols))
+func resultColumns(cols []*sql.ColumnType) []sqldb.ResultColumn {
+	out := make([]sqldb.ResultColumn, len(cols))
 	for i, c := range cols {
 		t := strings.ToUpper(c.DatabaseTypeName())
-		out[i] = ResultColumn{Name: c.Name(), Type: strings.ToLower(t), Numeric: numericTypes[strings.TrimPrefix(t, "UNSIGNED ")]}
+		out[i] = sqldb.ResultColumn{Name: c.Name(), Type: strings.ToLower(t), Numeric: numericTypes[strings.TrimPrefix(t, "UNSIGNED ")]}
 	}
 	return out
 }
@@ -560,14 +545,12 @@ var beforeKill func()
 // connection is dropped. KILL QUERY is sent only while that statement runs:
 // once it has ended, the next one (or the next call) waits until it is sent.
 func (m *Manager) Cancel(tabID, consoleID string) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return
 	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	t.mu.Unlock()
-	if c == nil {
+	c, err := t.consoles.Get(consoleID)
+	if err != nil {
 		return
 	}
 	c.cancelMu.Lock()
@@ -630,7 +613,7 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 		return nil
 	}
 	if c.conn != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
+		ctx, cancel := sqldb.MetaCtx()
 		defer cancel()
 		mode := "0"
 		if auto {
@@ -649,23 +632,23 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 }
 
 // Commit commits the transaction of a console.
-func (m *Manager) Commit(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Commit(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, "COMMIT")
 }
 
 // Rollback rolls back the transaction of a console.
-func (m *Manager) Rollback(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Rollback(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, "ROLLBACK")
 }
 
-func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
+func (m *Manager) endTx(tabID, consoleID, cmd string) (sqldb.QueryResult, error) {
 	_, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	if c.conn == nil {
 		return res, nil
 	}
@@ -686,7 +669,7 @@ func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
 		if isConnError(err) {
 			return c.lost(err)
 		}
-		qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
+		qerr = &sqldb.QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 	}
 	res.Sets, res.Notices, res.Error = sets, append(res.Notices, notices...), qerr
 	c.inTx = false
@@ -695,16 +678,8 @@ func (m *Manager) endTx(tabID, consoleID, cmd string) (QueryResult, error) {
 
 // CloseConsole closes the connection of a console.
 func (m *Manager) CloseConsole(tabID, consoleID string) {
-	t, err := m.tab(tabID)
-	if err != nil {
-		return
-	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	delete(t.consoles, consoleID)
-	t.mu.Unlock()
-	if c != nil {
-		c.close()
+	if t, err := m.tabs.Get(tabID); err == nil {
+		t.consoles.Remove(consoleID)
 	}
 }
 
@@ -718,10 +693,10 @@ var (
 
 // Exec runs administration SQL in auto-commit, statement by statement, on a
 // connection of the pool that is closed afterwards.
-func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
+func (m *Manager) Exec(tabID, db, script string) (sqldb.QueryResult, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	ctx, cancelExec := context.WithTimeout(context.Background(), execTimeout)
 	defer cancelExec()
@@ -729,7 +704,7 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 	conn, err := pool.Conn(acq)
 	cancel()
 	if err != nil {
-		return QueryResult{}, connectError(err)
+		return sqldb.QueryResult{}, connectError(err)
 	}
 	// The script may leave session state (USE, SET ROLE, variables, an open
 	// transaction…) that the explorer and the data editors must not inherit:
@@ -740,14 +715,14 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 		_ = conn.Close()
 	}()
 	_, _ = conn.ExecContext(ctx, "SET SESSION lock_wait_timeout = "+strconv.Itoa(max(int(execLockTimeout/time.Second), 1)))
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	for _, st := range splitStatements(script) {
-		sets, notices, qerr, err := runStatement(ctx, conn, st.SQL, defaultPageSize)
+		sets, notices, qerr, err := runStatement(ctx, conn, st.SQL, sqldb.DefaultPageSize)
 		if err != nil {
 			if isConnError(err) {
-				return QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
+				return sqldb.QueryResult{}, i18n.Errorf("mysql.connection_lost", err)
 			}
-			qerr = &QueryError{Message: i18n.Tf("mysql.request_failed", err)}
+			qerr = &sqldb.QueryError{Message: i18n.Tf("mysql.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)

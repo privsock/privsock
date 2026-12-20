@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"sync"
 
-	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
 	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/targetplatforms"
 	tpmodels "github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/targetplatforms/models"
 )
@@ -28,9 +25,6 @@ import (
 
 const platformSessionRoute = "/PasswordVault/API/Platforms/Targets/%d/PrivilegedSessionManagement"
 
-// getterFn is the HTTP GET of the vault client.
-type getterFn func(ctx context.Context, route string, params interface{}) (*http.Response, error)
-
 // platformsFn lists the vault's target platforms (the SDK's
 // IdsecPCloudTargetPlatformsService.List).
 type platformsFn func() ([]*tpmodels.IdsecPCloudTargetPlatform, error)
@@ -48,21 +42,18 @@ type psmComponentCache struct {
 // "UnixSSHKeys", the asset's PlatformID). An error when the vault refuses to describe its platforms
 // (the caller then keeps the configured component).
 func (c *Client) PSMComponents(platform string) ([]string, error) {
-	if _, err := c.currentToken(); err != nil {
+	vault, err := c.vaultClient()
+	if err != nil {
 		return nil, err
 	}
 	platforms, err := targetplatforms.NewIdsecPCloudTargetPlatformsService(c.isp)
 	if err != nil {
 		return nil, err
 	}
-	vault, err := accounts.NewIdsecPCloudAccountsService(c.isp)
-	if err != nil {
-		return nil, err
-	}
-	return c.psmCache.lookup(platforms.List, vault.ISPClient().Get, platform)
+	return c.psmCache.lookup(platforms.List, vault, platform)
 }
 
-func (pc *psmComponentCache) lookup(listPlatforms platformsFn, get getterFn, platform string) ([]string, error) {
+func (pc *psmComponentCache) lookup(listPlatforms platformsFn, vault restClient, platform string) ([]string, error) {
 	key := strings.ToLower(strings.TrimSpace(platform))
 	if key == "" {
 		return nil, fmt.Errorf("no platform")
@@ -100,7 +91,11 @@ func (pc *psmComponentCache) lookup(listPlatforms platformsFn, get getterFn, pla
 			Enabled bool   `json:"Enabled"`
 		} `json:"PSMConnectors"`
 	}
-	if err := getJSON(get, fmt.Sprintf(platformSessionRoute, id), &psm); err != nil {
+	data, err := readBody(vault.Get(context.Background(), fmt.Sprintf(platformSessionRoute, id), nil))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &psm); err != nil {
 		return nil, err
 	}
 	var enabled []string
@@ -117,22 +112,6 @@ func (pc *psmComponentCache) lookup(listPlatforms platformsFn, get getterFn, pla
 	pc.components[key] = list
 	pc.mu.Unlock()
 	return list, nil
-}
-
-func getJSON(get getterFn, route string, out any) error {
-	resp, err := get(context.Background(), route, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s", vaultError(resp.StatusCode, data))
-	}
-	return json.Unmarshal(data, out)
 }
 
 // ChoosePSMComponent picks the connection component of a PSM connection to an

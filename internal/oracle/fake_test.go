@@ -50,7 +50,7 @@ func fakeTable(pk ...string) func(string, []any) ([]string, [][]driver.Value, er
 func fakeTab(t *testing.T, d *fakeDriver) *Manager {
 	t.Helper()
 	m := NewManager()
-	m.tabs["t"] = &tab{consoles: map[string]*console{}, pool: sql.OpenDB(d)}
+	m.tabs.Put("t", &tab{pool: sql.OpenDB(d)})
 	t.Cleanup(func() { m.CloseAll() })
 	return m
 }
@@ -134,7 +134,7 @@ INSERT INTO APP.ITEMS (ID) VALUES (DEFAULT);
 
 	// A ROWID is required.
 	_, err = m.ApplyChanges("t", "", "APP", "ITEMS", []sqldb.RowChange{{Kind: "delete", Key: map[string]any{"ROWID": nil}}}, true)
-	if err == nil || err.Error() != i18n.Tf("pg.missing_value_key", "ROWID") {
+	if err == nil || err.Error() != i18n.Tf("db.missing_value_key", "ROWID") {
 		t.Fatalf("missing ROWID: %v", err)
 	}
 }
@@ -168,7 +168,7 @@ func TestApplyChangesPrimaryKey(t *testing.T) {
 	}
 	// A key column missing from the change.
 	_, err = m.ApplyChanges("t", "", "APP", "ITEMS", []sqldb.RowChange{{Kind: "delete", Key: map[string]any{"ID": "2"}}}, true)
-	if err == nil || err.Error() != i18n.Tf("pg.missing_value_key", "NAME") {
+	if err == nil || err.Error() != i18n.Tf("db.missing_value_key", "NAME") {
 		t.Fatalf("missing key part: %v", err)
 	}
 }
@@ -179,7 +179,7 @@ func TestApplyChangesPrimaryKey(t *testing.T) {
 func TestTableDataPaging(t *testing.T) {
 	d := &fakeDriver{query: fakeTable("ID")}
 	m := fakeTab(t, d)
-	page, err := m.TableData("t", "", "APP", "ITEMS", DataRequest{Where: "NAME = 'a;b'", Limit: 5, Offset: 10})
+	page, err := m.TableData("t", "", "APP", "ITEMS", sqldb.DataRequest{Where: "NAME = 'a;b'", Limit: 5, Offset: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestTableDataPaging(t *testing.T) {
 
 	d = &fakeDriver{query: fakeTable()}
 	m = fakeTab(t, d)
-	page, err = m.TableData("t", "", "APP", "ITEMS", DataRequest{OrderBy: `"note" DESC`})
+	page, err = m.TableData("t", "", "APP", "ITEMS", sqldb.DataRequest{OrderBy: `"note" DESC`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestTableDataPaging(t *testing.T) {
 		!page.Editable || !page.HiddenCtid || !slices.Equal(page.KeyColumns, []string{"ROWID"}) {
 		t.Fatalf("page without key %+v", page)
 	}
-	if _, err := m.TableData("t", "", "APP", "ITEMS", DataRequest{Where: "1=1; DROP TABLE x"}); err == nil || err.Error() != i18n.T("oracle.one_statement_only") {
+	if _, err := m.TableData("t", "", "APP", "ITEMS", sqldb.DataRequest{Where: "1=1; DROP TABLE x"}); err == nil || err.Error() != i18n.T("oracle.one_statement_only") {
 		t.Fatalf("chained statement: %v", err)
 	}
 }
@@ -278,7 +278,7 @@ func TestManualTransactionLifecycle(t *testing.T) {
 	if err := m.SetAutoCommit("t", "c", false); err != nil {
 		t.Fatal(err)
 	}
-	step := func(what string, res QueryResult, err error, status string, begins, commits, rollbacks int) {
+	step := func(what string, res sqldb.QueryResult, err error, status string, begins, commits, rollbacks int) {
 		t.Helper()
 		if err != nil || res.Error != nil || res.TxStatus != status {
 			t.Fatalf("%s: %+v %v", what, res, err)
@@ -329,7 +329,7 @@ func TestManualTransactionLifecycle(t *testing.T) {
 func TestCreateIndexQuotesColumns(t *testing.T) {
 	d := &fakeDriver{query: fakeTable()}
 	m := fakeTab(t, d)
-	q, err := m.BuildSQL("t", Operation{Kind: "create_index", Schema: "APP", Name: "ITEMS", NewName: "IX", IndexColumns: []string{"A (B)", "note", "NAME", "UPPER(NAME)"}})
+	q, err := m.BuildSQL("t", sqldb.Operation{Kind: "create_index", Schema: "APP", Name: "ITEMS", NewName: "IX", IndexColumns: []string{"A (B)", "note", "NAME", "UPPER(NAME)"}})
 	if err != nil || q != `CREATE INDEX APP.IX ON APP.ITEMS ("A (B)", "note", NAME, UPPER(NAME));`+"\n" {
 		t.Fatalf("%q %v", q, err)
 	}
@@ -339,7 +339,7 @@ func TestCreateIndexQuotesColumns(t *testing.T) {
 func TestUnsupportedOperations(t *testing.T) {
 	m := fakeTab(t, &fakeDriver{})
 	for _, kind := range []string{"create_database", "drop_database", "rename_database", "alter_database_owner", "create_schema", "rename_schema", "rename_role"} {
-		_, err := m.BuildSQL("t", Operation{Kind: kind, Name: "x", NewName: "y"})
+		_, err := m.BuildSQL("t", sqldb.Operation{Kind: kind, Name: "x", NewName: "y"})
 		if err == nil || err.Error() != i18n.Tf("oracle.operation_not_supported", kind) {
 			t.Errorf("%s: %v", kind, err)
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // DDL returns the SQL that recreates an object. kind: database, schema,
@@ -20,7 +21,7 @@ func (m *Manager) DDL(tabID, db, kind, schema, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	var out string
 	switch kind {

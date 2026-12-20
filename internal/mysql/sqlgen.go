@@ -37,7 +37,7 @@ import (
 //     Target (role, user@host) granted to / revoked from Name.
 //   - comment: Target (table, column, function, procedure), Schema, Name (the
 //     table for a column), Column, Comment.
-func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
+func (m *Manager) BuildSQL(tabID string, op sqldb.Operation) (string, error) {
 	nb := m.noBackslash(tabID)
 	switch op.Kind {
 	case "create_index":
@@ -45,7 +45,7 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 		// the table is quoted as a name whatever its characters; anything
 		// else stays an expression or a prefix (indexColumn).
 		if pool, err := m.poolOf(tabID, ""); err == nil {
-			ctx, cancel := metaCtx()
+			ctx, cancel := sqldb.MetaCtx()
 			defer cancel()
 			if d, err := tableDetails(ctx, pool, op.Schema, op.Name, nb); err == nil {
 				op.IndexColumns = sqldb.QuoteColumns(op.IndexColumns, columnNames(d), QuoteIdent)
@@ -56,7 +56,7 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		ctx, cancel := metaCtx()
+		ctx, cancel := sqldb.MetaCtx()
 		defer cancel()
 		switch {
 		case op.Kind == "alter_column":
@@ -72,11 +72,35 @@ func (m *Manager) BuildSQL(tabID string, op Operation) (string, error) {
 
 func unsupported(kind string) error { return i18n.Errorf("mysql.operation_not_supported", kind) }
 
-// buildSQL generates the operations that do not need the server
-// (noBackslash: sql_mode of the server, for the string literals).
-func buildSQL(op Operation, noBackslash bool) (string, error) {
+// buildSQL generates the operations that do not need the server, by object
+// family (noBackslash: sql_mode of the server, for the string literals).
+func buildSQL(op sqldb.Operation, noBackslash bool) (string, error) {
+	switch op.Kind {
+	case "create_database", "drop_database":
+		return databaseSQL(op)
+	case "create_table", "drop_table", "drop_view", "rename_table", "truncate_table", "add_column",
+		"drop_column", "rename_column":
+		return tableSQL(op, noBackslash)
+	case "create_index", "drop_index":
+		return indexSQL(op)
+	case "drop_function":
+		return dropFunctionSQL(op)
+	case "create_role", "drop_role", "rename_role", "grant_role", "revoke_role":
+		return roleSQL(op, noBackslash)
+	case "comment":
+		return commentOpSQL(op, noBackslash)
+	case "rename_database", "alter_database_owner", "create_schema", "drop_schema", "rename_schema",
+		"drop_matview", "refresh_matview", "drop_sequence":
+		return "", unsupported(op.Kind)
+	}
+	return "", unknownOperation(op.Kind)
+}
+
+func unknownOperation(kind string) error { return i18n.Errorf("db.unknown_operation", kind) }
+
+// databaseSQL generates the operations on databases.
+func databaseSQL(op sqldb.Operation) (string, error) {
 	name := QuoteIdent(op.Name)
-	qname := qualify(op.Schema, op.Name)
 	switch op.Kind {
 	case "create_database":
 		if err := sqldb.RequireAll(op.Name, i18n.T("db.field_name")); err != nil {
@@ -101,7 +125,15 @@ func buildSQL(op Operation, noBackslash bool) (string, error) {
 			return "", err
 		}
 		return "DROP DATABASE " + name + ";\n", nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
+// tableSQL generates the operations on tables and columns (DROP VIEW too:
+// the same form).
+func tableSQL(op sqldb.Operation, noBackslash bool) (string, error) {
+	qname := qualify(op.Schema, op.Name)
+	switch op.Kind {
 	case "create_table":
 		return createTableSQL(op, noBackslash)
 	case "drop_table", "drop_view":
@@ -120,26 +152,12 @@ func buildSQL(op Operation, noBackslash bool) (string, error) {
 			return "", err
 		}
 		return "TRUNCATE TABLE " + qname + ";\n", nil
-	case "drop_function":
-		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
-			return "", err
-		}
-		fname := op.Name
-		if i := strings.IndexByte(fname, '('); i > 0 {
-			fname = fname[:i]
-		}
-		what := "FUNCTION"
-		if op.Target == "procedure" {
-			what = "PROCEDURE"
-		}
-		return "DROP " + what + " " + qualify(op.Schema, fname) + ";\n", nil
-
 	case "add_column":
 		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table")); err != nil {
 			return "", err
 		}
 		if len(op.Columns) == 0 {
-			return "", i18n.Error("pg.missing_column_definition")
+			return "", i18n.Error("db.missing_column_definition")
 		}
 		def, err := columnSQL(op.Columns[0], true, "", "", noBackslash)
 		if err != nil {
@@ -156,24 +174,32 @@ func buildSQL(op Operation, noBackslash bool) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;\n", qname, QuoteIdent(op.Column), QuoteIdent(op.NewName)), nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
+// indexSQL generates the operations on indexes.
+func indexSQL(op sqldb.Operation) (string, error) {
+	name := QuoteIdent(op.Name)
+	qname := qualify(op.Schema, op.Name)
+	switch op.Kind {
 	case "create_index":
 		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table")); err != nil {
 			return "", err
 		}
 		if len(op.IndexColumns) == 0 {
-			return "", i18n.Error("pg.missing_index_columns")
+			return "", i18n.Error("db.missing_index_columns")
 		}
 		cols := make([]string, len(op.IndexColumns))
 		for i, c := range op.IndexColumns {
-			cols[i] = indexColumn(c)
+			cols[i] = sqldb.IndexColumn(c, QuoteIdent, "`")
 		}
 		index := op.NewName
 		if index == "" {
 			// CREATE INDEX needs a name: idx_<table>_<columns>.
 			parts := []string{"idx", op.Name}
 			for _, c := range op.IndexColumns {
-				parts = append(parts, identPart(strings.Fields(c + " ")[0]))
+				parts = append(parts, sqldb.IdentPart(strings.Fields(c + " ")[0]))
 			}
 			index = strings.Join(parts, "_")
 			if len(index) > 64 {
@@ -197,7 +223,29 @@ func buildSQL(op Operation, noBackslash bool) (string, error) {
 			return "ALTER TABLE " + qualify(op.Schema, op.Table) + " DROP PRIMARY KEY;\n", nil
 		}
 		return "DROP INDEX " + name + " ON " + qualify(op.Schema, op.Table) + ";\n", nil
+	}
+	return "", unknownOperation(op.Kind)
+}
 
+// dropFunctionSQL generates DROP FUNCTION / PROCEDURE.
+func dropFunctionSQL(op sqldb.Operation) (string, error) {
+	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
+		return "", err
+	}
+	fname := op.Name
+	if i := strings.IndexByte(fname, '('); i > 0 {
+		fname = fname[:i]
+	}
+	what := "FUNCTION"
+	if op.Target == "procedure" {
+		what = "PROCEDURE"
+	}
+	return "DROP " + what + " " + qualify(op.Schema, fname) + ";\n", nil
+}
+
+// roleSQL generates the operations on accounts.
+func roleSQL(op sqldb.Operation, noBackslash bool) (string, error) {
+	switch op.Kind {
 	case "create_role":
 		return createRoleSQL(op, noBackslash)
 	case "drop_role":
@@ -225,61 +273,37 @@ func buildSQL(op Operation, noBackslash bool) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("REVOKE %s FROM %s;\n", accountOf(op.Target, noBackslash), accountOf(op.Name, noBackslash)), nil
-
-	case "comment":
-		switch op.Target {
-		case "table":
-			if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("ALTER TABLE %s COMMENT = %s;\n", qname, quoteString(op.Comment, noBackslash)), nil
-		case "function", "procedure":
-			if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
-				return "", err
-			}
-			fname := op.Name
-			if i := strings.IndexByte(fname, '('); i > 0 {
-				fname = fname[:i]
-			}
-			return fmt.Sprintf("ALTER %s %s COMMENT %s;\n", strings.ToUpper(op.Target), qualify(op.Schema, fname), quoteString(op.Comment, noBackslash)), nil
-		}
-		return "", unsupported("comment " + op.Target)
-
-	case "rename_database", "alter_database_owner", "create_schema", "drop_schema", "rename_schema",
-		"drop_matview", "refresh_matview", "drop_sequence":
-		return "", unsupported(op.Kind)
 	}
-	return "", i18n.Errorf("pg.unknown_operation", op.Kind)
+	return "", unknownOperation(op.Kind)
 }
 
-// identPart keeps the letters, digits and underscores of a name (generated
-// index names).
-func identPart(s string) string {
-	if i := strings.IndexByte(s, '('); i > 0 {
-		s = s[:i]
-	}
-	return strings.Map(func(r rune) rune {
-		if r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			return r
+// commentOpSQL generates COMMENT of tables and routines (columns need the
+// server: commentColumnSQL).
+func commentOpSQL(op sqldb.Operation, noBackslash bool) (string, error) {
+	qname := qualify(op.Schema, op.Name)
+	switch op.Target {
+	case "table":
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
+			return "", err
 		}
-		return -1
-	}, s)
+		return fmt.Sprintf("ALTER TABLE %s COMMENT = %s;\n", qname, quoteString(op.Comment, noBackslash)), nil
+	case "function", "procedure":
+		if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
+			return "", err
+		}
+		fname := op.Name
+		if i := strings.IndexByte(fname, '('); i > 0 {
+			fname = fname[:i]
+		}
+		return fmt.Sprintf("ALTER %s %s COMMENT %s;\n", strings.ToUpper(op.Target), qualify(op.Schema, fname), quoteString(op.Comment, noBackslash)), nil
+	}
+	return "", unsupported("comment " + op.Target)
 }
 
 // accountOf quotes "user@host" as 'user'@'host'.
 func accountOf(name string, noBackslash bool) string {
 	user, host := splitAccount(name)
 	return account(user, host, noBackslash)
-}
-
-// indexColumn quotes a column name of an index; expressions and "col DESC"
-// or "col(10)" (prefix) stay as written.
-func indexColumn(c string) string {
-	c = strings.TrimSpace(c)
-	if strings.ContainsAny(c, "() +-*/|:'\"`") {
-		return c
-	}
-	return QuoteIdent(c)
 }
 
 // reCharsetName is a character set or collation name.
@@ -289,7 +313,7 @@ var reCharsetName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // charset follows the type (CHARACTER SET … COLLATE … of the current column),
 // extra the default (ON UPDATE, AUTO_INCREMENT, INVISIBLE of the current
 // column).
-func columnSQL(c ColumnDef, inlinePK bool, charset, extra string, noBackslash bool) (string, error) {
+func columnSQL(c sqldb.ColumnDef, inlinePK bool, charset, extra string, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(c.Name, i18n.T("db.field_column_name"), c.Type, i18n.T("db.field_column_type")); err != nil {
 		return "", err
 	}
@@ -319,12 +343,12 @@ func columnSQL(c ColumnDef, inlinePK bool, charset, extra string, noBackslash bo
 	return s, nil
 }
 
-func createTableSQL(op Operation, noBackslash bool) (string, error) {
+func createTableSQL(op sqldb.Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_name")); err != nil {
 		return "", err
 	}
 	if len(op.Columns) == 0 {
-		return "", i18n.Error("pg.missing_column_definition")
+		return "", i18n.Error("db.missing_column_definition")
 	}
 	var pk []string
 	for _, c := range op.Columns {
@@ -345,7 +369,7 @@ func createTableSQL(op Operation, noBackslash bool) (string, error) {
 		lines = append(lines, "    "+def)
 	}
 	if len(pk) > 1 {
-		lines = append(lines, "    PRIMARY KEY ("+quoteList(pk)+")")
+		lines = append(lines, "    PRIMARY KEY ("+sqldb.QuoteList(pk, QuoteIdent)+")")
 	}
 	s := "CREATE TABLE " + qualify(op.Schema, op.Name) + " (\n" + strings.Join(lines, ",\n") + "\n)"
 	if op.Comment != "" {
@@ -364,10 +388,10 @@ type columnAttrs struct {
 
 // currentColumn reads a column of a table, with the attributes MODIFY
 // COLUMN must repeat.
-func currentColumn(ctx context.Context, pool *sql.DB, schema, table, column string, noBackslash bool) (Column, columnAttrs, error) {
+func currentColumn(ctx context.Context, pool *sql.DB, schema, table, column string, noBackslash bool) (sqldb.Column, columnAttrs, error) {
 	d, err := tableDetails(ctx, pool, schema, table, noBackslash)
 	if err != nil {
-		return Column{}, columnAttrs{}, err
+		return sqldb.Column{}, columnAttrs{}, err
 	}
 	for _, c := range d.Columns {
 		if c.Name != column {
@@ -379,11 +403,11 @@ func currentColumn(ctx context.Context, pool *sql.DB, schema, table, column stri
 			a = columnAttrs{extra: v[0].String, charset: v[1].String, collation: v[2].String}
 		})
 		if err != nil {
-			return Column{}, columnAttrs{}, metaError(err)
+			return sqldb.Column{}, columnAttrs{}, metaError(err)
 		}
 		return c, a, nil
 	}
-	return Column{}, columnAttrs{}, i18n.Errorf("mysql.object_not_found", table+"."+column)
+	return sqldb.Column{}, columnAttrs{}, i18n.Errorf("mysql.object_not_found", table+"."+column)
 }
 
 var reOnUpdate = regexp.MustCompile(`(?i)\bon\s+update\s+([a-z_]+(?:\s*\(\s*\d*\s*\))?)`)
@@ -443,12 +467,12 @@ func charsetClause(typ string, a columnAttrs) string {
 // definition, the attributes of the current column kept (character set and
 // collation, ON UPDATE, AUTO_INCREMENT, INVISIBLE); no statement when nothing
 // changes.
-func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
+func alterColumnSQL(ctx context.Context, pool *sql.DB, op sqldb.Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 		return "", err
 	}
 	if len(op.Columns) == 0 {
-		return "", i18n.Error("pg.missing_column_definition")
+		return "", i18n.Error("db.missing_column_definition")
 	}
 	cur, attrs, err := currentColumn(ctx, pool, op.Schema, op.Name, op.Column, noBackslash)
 	if err != nil {
@@ -479,7 +503,7 @@ func alterColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash
 
 // commentColumnSQL changes the comment of a column: MODIFY COLUMN with its
 // current definition.
-func commentColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
+func commentColumnSQL(ctx context.Context, pool *sql.DB, op sqldb.Operation, noBackslash bool) (string, error) {
 	if err := sqldb.RequireAll(op.Schema, i18n.T("db.field_database"), op.Name, i18n.T("db.field_table"), op.Column, i18n.T("db.field_column")); err != nil {
 		return "", err
 	}
@@ -487,14 +511,14 @@ func commentColumnSQL(ctx context.Context, pool *sql.DB, op Operation, noBacksla
 	if err != nil {
 		return "", err
 	}
-	return alterColumnSQL(ctx, pool, Operation{Schema: op.Schema, Name: op.Name, Column: op.Column, Columns: []ColumnDef{{
+	return alterColumnSQL(ctx, pool, sqldb.Operation{Schema: op.Schema, Name: op.Name, Column: op.Column, Columns: []sqldb.ColumnDef{{
 		Name: cur.Name, Type: cur.Type, Nullable: cur.Nullable, Default: cur.Default, Comment: op.Comment,
 	}}}, noBackslash)
 }
 
 // privilegesOf lists the global privileges a role definition asks for; a
 // name that is not a privilege name is refused (it goes into the GRANT as is).
-func privilegesOf(r RoleDef) ([]string, error) {
+func privilegesOf(r sqldb.RoleDef) ([]string, error) {
 	var p []string
 	for _, x := range r.Privileges {
 		if strings.TrimSpace(x) == "" {
@@ -518,9 +542,9 @@ func privilegesOf(r RoleDef) ([]string, error) {
 	return p, nil
 }
 
-func createRoleSQL(op Operation, noBackslash bool) (string, error) {
+func createRoleSQL(op sqldb.Operation, noBackslash bool) (string, error) {
 	if op.Role == nil {
-		return "", i18n.Error("pg.missing_role_definition")
+		return "", i18n.Error("db.missing_role_definition")
 	}
 	r := *op.Role
 	if err := sqldb.RequireAll(r.Name, i18n.T("db.field_name")); err != nil {
@@ -552,9 +576,9 @@ func createRoleSQL(op Operation, noBackslash bool) (string, error) {
 
 // alterRoleSQL compares the new state of an account with the server: password,
 // lock, global privileges, granted roles.
-func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash bool) (string, error) {
+func alterRoleSQL(ctx context.Context, pool *sql.DB, op sqldb.Operation, noBackslash bool) (string, error) {
 	if op.Role == nil {
-		return "", i18n.Error("pg.missing_role_definition")
+		return "", i18n.Error("db.missing_role_definition")
 	}
 	r := *op.Role
 	name := r.Name
@@ -576,7 +600,7 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash b
 	if err != nil {
 		return "", err
 	}
-	var cur *Role
+	var cur *sqldb.Role
 	for i := range roles {
 		if roles[i].Name == name && roles[i].Host == host {
 			cur = &roles[i]
@@ -641,7 +665,7 @@ func alterRoleSQL(ctx context.Context, pool *sql.DB, op Operation, noBackslash b
 }
 
 // columnNames lists the column names of a table.
-func columnNames(d TableDetails) []string {
+func columnNames(d sqldb.TableDetails) []string {
 	names := make([]string, len(d.Columns))
 	for i, c := range d.Columns {
 		names[i] = c.Name

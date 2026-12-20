@@ -39,7 +39,7 @@ func TestSilentProxy(t *testing.T) {
 	m := NewManager()
 	defer m.CloseAll()
 	start := time.Now()
-	_, err = m.Open("t", ConnParams{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
+	_, err = m.Open("t", sqldb.ConnParams{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -105,7 +105,7 @@ func TestProxyRefusal(t *testing.T) {
 	}()
 	m := NewManager()
 	defer m.CloseAll()
-	_, err = m.Open("t", ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
+	_, err = m.Open("t", sqldb.ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable"})
 	if err == nil || err.Error() != "connexion PostgreSQL refusée\u00a0: DPA_CREATE_TUNNEL_NO_CONNECTOR_AVAILABLE - There are no connectors for this target." {
 		t.Fatalf("err = %v", err)
 	}
@@ -197,7 +197,7 @@ func TestLateProxyRefusal(t *testing.T) {
 	m := NewManager()
 	defer m.CloseAll()
 	start := time.Now()
-	_, err = m.Open("t", ConnParams{Host: "proxy.test", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable",
+	_, err = m.Open("t", sqldb.ConnParams{Host: "proxy.test", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: "p", SSLMode: "disable",
 		OnStage: func(s string) { mu.Lock(); stages = append(stages, s); mu.Unlock() }})
 	if err == nil || err.Error() != "connexion PostgreSQL refusée\u00a0: DPA_CREATE_TUNNEL_TARGET_UNREACHABLE - The target could not be reached." {
 		t.Fatalf("err = %v", err)

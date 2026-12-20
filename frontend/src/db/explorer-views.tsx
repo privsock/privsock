@@ -1,12 +1,12 @@
 // Read-only views of the database tab: DDL of an object, properties of a table.
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { Check, FileCode, KeyRound, Link2, Loader2, RefreshCw, SquareTerminal, Table2 } from 'lucide-react';
-import { errorMessage } from '../api';
 import { CopyButton } from '../components/CopyButton';
 import { t } from '../i18n';
 import { dbapi, TableDetails } from './dbapi';
 import { qualifiedFor, useDialect } from './dialect';
 import { constraintKindLabel, list, relationKindLabel } from './explorer-model';
+import { useLoad } from './useLoad';
 import './explorer.css';
 
 // ---------------------------------------------------------------- DDL
@@ -23,30 +23,7 @@ export interface DdlViewProps {
 
 export function DdlView({ tabId, db, kind, schema, name, active, onOpenConsole }: DdlViewProps) {
   const [text, setText] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    dbapi
-      .ddl(tabId, db, kind, schema, name)
-      .then((s) => {
-        if (cancelled) return;
-        setText(s);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setError(errorMessage(e));
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tabId, db, kind, schema, name, reload]);
+  const { loading, error, reload } = useLoad(() => dbapi.ddl(tabId, db, kind, schema, name), [tabId, db, kind, schema, name], setText);
 
   return (
     <div className="db-view" style={{ display: active ? 'flex' : 'none' }}>
@@ -55,7 +32,7 @@ export function DdlView({ tabId, db, kind, schema, name, active, onOpenConsole }
         <strong className="db-view-title">{schema && schema !== name ? `${schema}.${name}` : name}</strong>
         <span className="muted db-view-sub">{t('db.ddl')} · {db}</span>
         <span className="spacer" />
-        <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
+        <button className="icon-btn small" title={t('db.reload')} onClick={reload}>
           <RefreshCw size={14} />
         </button>
         <CopyButton className="btn small" text={text} label={t('common.copy')} size={13} disabled={!text} />
@@ -102,30 +79,7 @@ const yes = (b: boolean) => (b ? <Check size={13} className="ok" /> : null);
 export function PropertiesView({ tabId, db, schema, table, active, onOpenData, onOpenDdl }: PropertiesViewProps) {
   const dialect = useDialect();
   const [d, setD] = useState<TableDetails | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    dbapi
-      .tableDetails(tabId, db, schema, table)
-      .then((r) => {
-        if (cancelled) return;
-        setD(r);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setError(errorMessage(e));
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tabId, db, schema, table, reload]);
+  const { loading, error, reload } = useLoad(() => dbapi.tableDetails(tabId, db, schema, table), [tabId, db, schema, table], setD);
 
   const pk = new Set(list(d?.primaryKey));
   const fkCols = new Set(list(d?.constraints).filter((c) => c.kind === 'foreign').flatMap((c) => list(c.columns)));
@@ -139,7 +93,7 @@ export function PropertiesView({ tabId, db, schema, table, active, onOpenData, o
         <strong className="db-view-title">{schema}.{table}</strong>
         <span className="muted db-view-sub">{d ? relationKindLabel(d.kind) : ''} · {db}</span>
         <span className="spacer" />
-        <button className="icon-btn small" title={t('db.reload')} onClick={() => setReload((n) => n + 1)}>
+        <button className="icon-btn small" title={t('db.reload')} onClick={reload}>
           <RefreshCw size={14} />
         </button>
         <CopyButton className="btn small" text={qualifiedFor(dialect, schema, table)} label={t('db.copy_name')} size={13} />

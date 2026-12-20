@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
-import { RdpToolbar } from './RdpTab';
+import { RdpToolbar } from './RdpToolbar';
 import type { RdpViewHandle } from './RdpView';
 import { escapeRegExp, tr } from '../test/render';
 

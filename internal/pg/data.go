@@ -14,22 +14,22 @@ import (
 )
 
 // TableData returns a page of a relation for the data editor.
-func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (TableData, error) {
-	t, err := m.tab(tabID)
+func (m *Manager) TableData(tabID, db, schema, table string, req sqldb.DataRequest) (sqldb.TableData, error) {
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
-		return TableData{}, err
+		return sqldb.TableData{}, err
 	}
 	pool, err := t.pool(db)
 	if err != nil {
-		return TableData{}, err
+		return sqldb.TableData{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	info, err := relationInfo(ctx, pool, schema, table)
 	if err != nil {
-		return TableData{}, err
+		return sqldb.TableData{}, err
 	}
-	out := TableData{KeyColumns: []string{}, Total: -1}
+	out := sqldb.TableData{KeyColumns: []string{}, Total: -1}
 	selectList := "*"
 	switch {
 	case len(info.PrimaryKey) > 0:
@@ -56,31 +56,20 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 		}
 		order = "\nORDER BY " + strings.Join(cols, ", ")
 	}
-	limit := req.Limit
-	if limit <= 0 {
-		limit = defaultPageSize
-	}
-	offset := req.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	out.SQL = "SELECT " + selectList + from + where + order + fmt.Sprintf("\nLIMIT %d", limit)
-	if offset > 0 {
-		out.SQL += fmt.Sprintf(" OFFSET %d", offset)
-	}
+	out.SQL = "SELECT " + selectList + from + where + order + sqldb.LimitClause(req.Page())
 
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return TableData{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
+		return sqldb.TableData{}, i18n.Errorf("pg.cannot_connect_to_postgresql", err)
 	}
 	defer conn.Release()
 	pc := conn.Conn().PgConn()
 	set, err := runSingle(ctx, pc, out.SQL)
 	if err != nil {
-		return TableData{}, err
+		return sqldb.TableData{}, err
 	}
 	out.Result = set
-	sets := []ResultSet{out.Result}
+	sets := []sqldb.ResultSet{out.Result}
 	t.nameTypes(db, sets)
 	out.Result = sets[0]
 
@@ -98,10 +87,10 @@ func (m *Manager) TableData(tabID, db, schema, table string, req DataRequest) (T
 // runSingle runs one statement with the extended protocol (a single
 // statement: a filter typed by the user cannot chain other statements) and
 // returns its rows as text.
-func runSingle(ctx context.Context, pc *pgconn.PgConn, sql string) (ResultSet, error) {
+func runSingle(ctx context.Context, pc *pgconn.PgConn, sql string) (sqldb.ResultSet, error) {
 	start := time.Now()
 	rr := pc.ExecParams(ctx, sql, nil, nil, nil, nil)
-	set := ResultSet{Rows: [][]*string{}}
+	set := sqldb.ResultSet{Rows: [][]*string{}}
 	for rr.NextRow() {
 		set.Rows = append(set.Rows, textRow(rr.Values()))
 	}
@@ -110,16 +99,16 @@ func runSingle(ctx context.Context, pc *pgconn.PgConn, sql string) (ResultSet, e
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {
-			return ResultSet{}, pgErrorText(pgErr)
+			return sqldb.ResultSet{}, pgErrorText(pgErr)
 		}
-		return ResultSet{}, err
+		return sqldb.ResultSet{}, err
 	}
 	if set.Columns == nil {
-		set.Columns = []ResultColumn{}
+		set.Columns = []sqldb.ResultColumn{}
 	}
 	set.Command = tag.String()
 	set.RowsAffected = tag.RowsAffected()
-	set.DurationMs = float64(time.Since(start).Microseconds()) / 1000
+	set.DurationMs = sqldb.Millis(time.Since(start))
 	return set, nil
 }
 
@@ -139,12 +128,12 @@ func pgErrorText(e *pgconn.PgError) error {
 // returns the SQL executed; with dryRun it only returns the SQL (preview).
 // Each UPDATE and DELETE must change exactly one row, otherwise everything
 // is rolled back.
-func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowChange, dryRun bool) (string, error) {
+func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []sqldb.RowChange, dryRun bool) (string, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	info, err := relationInfo(ctx, pool, schema, table)
 	if err != nil {
@@ -153,68 +142,18 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	keys := info.PrimaryKey
 	if len(keys) == 0 {
 		if info.Kind != "table" {
-			return "", i18n.Errorf("pg.not_editable_no_primary", schema, table)
+			return "", i18n.Errorf("db.not_editable_no_primary", schema, table)
 		}
 		keys = []string{"ctid"}
 	}
 	if info.Kind != "table" && info.Kind != "partitioned" {
-		return "", i18n.Errorf("pg.not_editable_table", schema, table)
+		return "", i18n.Errorf("db.not_editable_table", schema, table)
 	}
-	qname := qualify(schema, table)
-	type stmt struct {
-		sql    string
-		single bool // must affect exactly one row
+	stmts, err := sqldb.BuildChanges(changeDialect, qualify(schema, table), info.Columns, keys, changes)
+	if err != nil {
+		return "", err
 	}
-	var stmts []stmt
-	for _, ch := range changes {
-		switch ch.Kind {
-		case "insert":
-			cols := sqldb.OrderedKeys(ch.Values, info.Columns, "ctid")
-			if len(cols) == 0 {
-				stmts = append(stmts, stmt{sql: "INSERT INTO " + qname + " DEFAULT VALUES;"})
-				continue
-			}
-			names := make([]string, len(cols))
-			vals := make([]string, len(cols))
-			for i, c := range cols {
-				names[i] = quoteIdent(c)
-				vals[i] = literal(ch.Values[c])
-			}
-			stmts = append(stmts, stmt{sql: fmt.Sprintf("INSERT INTO %s (%s)\nVALUES (%s);", qname,
-				strings.Join(names, ", "), strings.Join(vals, ", "))})
-		case "update":
-			cols := sqldb.OrderedKeys(ch.Values, info.Columns, "ctid")
-			if len(cols) == 0 {
-				continue
-			}
-			where, err := keyCondition(keys, ch.Key)
-			if err != nil {
-				return "", err
-			}
-			sets := make([]string, len(cols))
-			for i, c := range cols {
-				sets[i] = quoteIdent(c) + " = " + literal(ch.Values[c])
-			}
-			stmts = append(stmts, stmt{sql: fmt.Sprintf("UPDATE %s\nSET %s\nWHERE %s;", qname,
-				strings.Join(sets, ", "), where), single: true})
-		case "delete":
-			where, err := keyCondition(keys, ch.Key)
-			if err != nil {
-				return "", err
-			}
-			stmts = append(stmts, stmt{sql: fmt.Sprintf("DELETE FROM %s\nWHERE %s;", qname, where), single: true})
-		default:
-			return "", i18n.Errorf("pg.unknown_change_type", ch.Kind)
-		}
-	}
-	all := make([]string, len(stmts))
-	for i, s := range stmts {
-		all[i] = s.sql
-	}
-	script := strings.Join(all, "\n")
-	if script != "" {
-		script += "\n"
-	}
+	script := sqldb.ChangesScript(stmts)
 	if dryRun || len(stmts) == 0 {
 		return script, nil
 	}
@@ -233,22 +172,22 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 	}
 	rollback := func() { _, _, _ = runSQL(context.Background(), pc, "ROLLBACK", 0) }
 	for _, s := range stmts {
-		sets, qerr, err := runSQL(ctx, pc, s.sql, 0)
+		sets, qerr, err := runSQL(ctx, pc, s.SQL, 0)
 		if err != nil {
-			return "", i18n.Errorf("pg.statement_failed", s.sql, err)
+			return "", i18n.Errorf("db.statement_failed", s.SQL, err)
 		}
 		if qerr != nil {
 			rollback()
-			return "", i18n.Errorf("pg.statement_failed", s.sql, queryErrorText(qerr))
+			return "", i18n.Errorf("db.statement_failed", s.SQL, queryErrorText(qerr))
 		}
-		if s.single {
+		if s.Single {
 			var n int64
 			if len(sets) > 0 {
 				n = sets[0].RowsAffected
 			}
 			if n != 1 {
 				rollback()
-				return "", i18n.Errorf("pg.rows_affected_instead_one", n, s.sql)
+				return "", i18n.Errorf("db.rows_affected_instead_one", n, s.SQL)
 			}
 		}
 	}
@@ -257,34 +196,25 @@ func (m *Manager) ApplyChanges(tabID, db, schema, table string, changes []RowCha
 			rollback()
 			err = queryErrorText(qerr)
 		}
-		return "", i18n.Errorf("pg.commit_failed", err)
+		return "", i18n.Errorf("db.commit_failed", err)
 	}
 	return script, nil
 }
 
-func queryErrorText(q *QueryError) error {
+func queryErrorText(q *sqldb.QueryError) error {
 	return pgErrorText(&pgconn.PgError{Message: q.Message, Detail: q.Detail, Hint: q.Hint})
 }
 
-// keyCondition identifies a row by its key columns.
-func keyCondition(keys []string, values map[string]interface{}) (string, error) {
-	conds := make([]string, len(keys))
-	for i, k := range keys {
-		v, ok := values[k]
-		if !ok {
-			return "", i18n.Errorf("pg.missing_value_key", k)
-		}
-		switch {
-		case k == "ctid" && len(keys) == 1:
-			if v == nil {
-				return "", i18n.Errorf("pg.missing_value_key", k)
-			}
-			conds[i] = "ctid = " + literal(v) + "::tid"
-		case v == nil:
-			conds[i] = quoteIdent(k) + " IS NULL"
-		default:
-			conds[i] = quoteIdent(k) + " = " + literal(v)
-		}
-	}
-	return strings.Join(conds, " AND "), nil
+// changeDialect writes the statements of the data editor: values as text
+// literals (the statements run as previewed), rows identified by the primary
+// key or by ctid.
+var changeDialect = sqldb.ChangeDialect{
+	Quote:   quoteIdent,
+	Literal: literal,
+	EmptyInsert: func(table string) sqldb.ChangeStatement {
+		s := "INSERT INTO " + table + " DEFAULT VALUES;"
+		return sqldb.ChangeStatement{Preview: s, SQL: s}
+	},
+	RowID:          "ctid",
+	RowIDCondition: func(v string) string { return "ctid = " + v + "::tid" },
 }

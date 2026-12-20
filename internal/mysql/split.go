@@ -1,27 +1,24 @@
 package mysql
 
-import "strings"
-
-// statement is one statement of a script, with its byte offset in it.
-type statement struct {
-	SQL    string
-	Offset int
-}
+import (
+	"privsock/internal/sqldb"
+	"strings"
+)
 
 // splitStatements splits a script into statements the way the mysql client
 // does: on the delimiter (";" by default) outside quotes ('…', "…", `…`) and
 // comments (-- , #, /* */), with the DELIMITER directive changing it (to
 // write procedure bodies containing ";"). Statements made only of blanks and
 // comments are dropped; the delimiter is not part of the statement.
-func splitStatements(script string) []statement {
-	var out []statement
+func splitStatements(script string) []sqldb.Statement {
+	var out []sqldb.Statement
 	delim := ";"
 	start := 0
 	add := func(end int) {
 		text := script[start:end]
 		if !onlyComments(text) {
 			lead := len(text) - len(strings.TrimLeft(text, " \t\r\n"))
-			out = append(out, statement{SQL: strings.TrimSpace(text), Offset: start + lead})
+			out = append(out, sqldb.Statement{SQL: strings.TrimSpace(text), Offset: start + lead})
 		}
 	}
 	i := 0

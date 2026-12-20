@@ -3,7 +3,8 @@ import { Bell, LogOut, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, U
 import { Window } from '@wailsio/runtime';
 import type { AppState } from '../api';
 import { MenuButton, MenuItem } from '../components/ContextMenu';
-import { tenantLabel } from '../components/Dialogs';
+import { tenantLabel } from '../components/tenants';
+import { menu, sep } from '../components/menu';
 import { IconButton } from '../components/IconButton';
 import { t } from '../i18n';
 import logo from '../assets/logo.png';
@@ -40,24 +41,23 @@ export default function Header(p: HeaderProps) {
   const warn = state.tenants.some((x) => x.sessionExpired);
   const several = state.tenants.length > 1;
 
-  const items = (): MenuItem[] => [
-    ...(several
-      ? state.tenants.map((x) => {
-          return {
+  const items = (): MenuItem[] =>
+    menu(
+      ...(several
+        ? state.tenants.map((x) => ({
             label: t('app.sign_out_of_tenant', { tenant: tenantLabel(x) }),
             icon: <LogOut size={14} />,
             hint: tokenText(x),
             hintWarn: tokenState(x) === 'expired',
             onClick: () => p.onSignOutTenant(x.key),
-          };
-        })
-      : []),
-    ...(several ? [{ label: '', separator: true }] : []),
-    { label: t('app.add_tenant'), icon: <UserPlus size={14} />, onClick: p.onAddTenant },
-    ...(p.onAccessRequests ? [{ label: t('access.my_requests'), icon: <ShieldCheck size={14} />, onClick: p.onAccessRequests }] : []),
-    { label: '', separator: true },
-    { label: several ? t('app.sign_out_all') : t('app.sign_out'), icon: <LogOut size={14} />, danger: true, onClick: p.onSignOut },
-  ];
+          }))
+        : []),
+      sep,
+      { label: t('app.add_tenant'), icon: <UserPlus size={14} />, onClick: p.onAddTenant },
+      p.onAccessRequests && { label: t('access.my_requests'), icon: <ShieldCheck size={14} />, onClick: p.onAccessRequests },
+      sep,
+      { label: several ? t('app.sign_out_all') : t('app.sign_out'), icon: <LogOut size={14} />, danger: true, onClick: p.onSignOut },
+    );
 
   const single = state.tenants[0];
   const header = (

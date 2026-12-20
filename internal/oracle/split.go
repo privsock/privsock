@@ -1,15 +1,15 @@
 package oracle
 
 import (
+	"privsock/internal/sqldb"
 	"regexp"
 	"strings"
 )
 
-// statement is one statement of a script, with its byte offset in it.
+// statement is one statement of a script.
 type statement struct {
-	SQL    string
-	Offset int
-	PLSQL  bool // PL/SQL block or unit: sent with its final ";"
+	sqldb.Statement
+	PLSQL bool // PL/SQL block or unit: sent with its final ";"
 }
 
 // rePLSQL recognizes the statements that are PL/SQL (blocks, stored units):
@@ -41,7 +41,7 @@ func splitStatements(script string) []statement {
 			sql = strings.TrimSpace(strings.TrimSuffix(sql, ";"))
 		}
 		if sql != "" {
-			out = append(out, statement{SQL: sql, Offset: start + lead, PLSQL: plsql})
+			out = append(out, statement{Statement: sqldb.Statement{SQL: sql, Offset: start + lead}, PLSQL: plsql})
 		}
 	}
 	i := 0

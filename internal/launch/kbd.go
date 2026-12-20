@@ -45,8 +45,8 @@ func KeyboardLayouts() []KeyboardLayout {
 	}
 }
 
-// ParseKeyboardLayout reads "0x0000040C" / "0000040C" ("" = none).
-func ParseKeyboardLayout(s string) uint32 {
+// parseKeyboardLayout reads "0x0000040C" / "0000040C" ("" = none).
+func parseKeyboardLayout(s string) uint32 {
 	s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "0x")
 	v, err := strconv.ParseUint(s, 16, 32)
 	if err != nil {
@@ -55,24 +55,24 @@ func ParseKeyboardLayout(s string) uint32 {
 	return uint32(v)
 }
 
-// AnnouncedKeyboardLayout is the layout sent to the server: the configured
+// announcedKeyboardLayout is the layout sent to the server: the configured
 // one, the local one when automatic, none when disabled or unknown.
-func AnnouncedKeyboardLayout(s store.Settings) uint32 {
+func announcedKeyboardLayout(s store.Settings) uint32 {
 	switch s.RDPKeyboardLayout {
 	case "":
 		return DetectKeyboardLayout()
 	case "none":
 		return 0
 	}
-	return ParseKeyboardLayout(s.RDPKeyboardLayout)
+	return parseKeyboardLayout(s.RDPKeyboardLayout)
 }
 
-// KeyboardArg is the FreeRDP keyboard option: the announced layout (0 =
+// keyboardArg is the FreeRDP keyboard option: the announced layout (0 =
 // none) and, for the embedded engine, Unicode input. FreeRDP disables Unicode
 // keyboard events unless requested: without it the capability is not
 // negotiated and every character of the "unicode" mode (and of "Type
 // clipboard") is silently dropped. It changes nothing for physical keys.
-func KeyboardArg(layout uint32, unicode bool) string {
+func keyboardArg(layout uint32, unicode bool) string {
 	var opts []string
 	if layout != 0 {
 		opts = append(opts, fmt.Sprintf("layout:0x%08X", layout))

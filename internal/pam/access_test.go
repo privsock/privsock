@@ -17,6 +17,7 @@ import (
 
 // fakeREST answers the platform REST calls from canned replies by "METHOD route".
 type fakeREST struct {
+	restStub
 	replies map[string]fakeReply
 	calls   []fakeCall
 }

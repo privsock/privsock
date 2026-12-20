@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"privsock/internal/sqldb"
 	"strings"
 	"testing"
 	"time"
@@ -149,7 +150,7 @@ func TestClearTextPasswordOnlyOverTLS(t *testing.T) {
 		s := startFakeAuthServer(t) // one per case: no attempt seen by the next one
 		port := s.ln.Addr().(*net.TCPAddr).Port
 		m := NewManager()
-		_, err := m.Open("t", ConnParams{Host: "127.0.0.1", Port: port, User: "u#acme@db", Password: token, SSLMode: c.mode})
+		_, err := m.Open("t", sqldb.ConnParams{Host: "127.0.0.1", Port: port, User: "u#acme@db", Password: token, SSLMode: c.mode})
 		m.CloseAll()
 		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Fatalf("%s: error %v, want %q", c.mode, err, c.wantErr)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { splitStatements, withDelimiter } from './console-split';
-import { cliName, qualifiedFor, quoteIdentFor, serverLabel, shortVersion } from './dialect';
+import { capsOf, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
 import { ddlTarget } from './explorer-model';
 import type { Index, Role, Routine } from './dbapi';
 
@@ -44,8 +44,7 @@ describe('dialect helpers', () => {
     expect(serverLabel('mysql', '8.0.36')).toBe('MySQL');
     expect(serverLabel('mysql', '10.11.6-MariaDB-0+deb12u1')).toBe('MariaDB');
     expect(serverLabel('postgres', '17.2')).toBe('PostgreSQL');
-    expect(shortVersion('10.11.6-MariaDB-0+deb12u1')).toBe('10.11.6');
-    expect(cliName('mysql')).toBe('mysql');
+    expect(capsOf('mysql').cli).toBe('mysql');
   });
 
   it('targets the MySQL DDL of routines, indexes and accounts', () => {

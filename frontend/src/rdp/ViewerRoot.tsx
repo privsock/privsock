@@ -1,46 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { Window } from '@wailsio/runtime';
-import type { Settings, ViewerInfo } from '../api';
+import type { ViewerInfo } from '../api';
 import { api } from '../api';
 import { IconButton } from '../components/IconButton';
+import { useWindowSettings } from '../components/useWindowSettings';
 import { t } from '../i18n';
 import RdpView, { RdpViewHandle } from './RdpView';
 import type { KeyboardMode } from './keyboard';
 import { resolutionMode } from './resolution';
-import { RdpToolbar, useDropToSession, useServerLayout } from './RdpTab';
+import { useDropToSession, useServerLayout } from './hooks';
+import { RdpToolbar } from './RdpToolbar';
 import { shortcutLabel } from '../shortcuts';
 
 /** Root of a detached RDP window (a window of the application on the same session). */
 export default function ViewerRoot({ info, bench }: { info: ViewerInfo; bench?: boolean }) {
   const view = useRef<RdpViewHandle | null>(null);
   const [status, setStatus] = useState('connecting');
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useWindowSettings();
   const [fullscreen, setFullscreen] = useState(false);
   const [keyboard, setKeyboard] = useState<KeyboardMode>('scancode');
   const [display, setDisplay] = useState<boolean | undefined>(undefined);
   const dropFiles = useDropToSession();
   const [serverLayout, setServerLayout] = useServerLayout(settings ? settings.rdpKeyboardLayout || '' : undefined);
 
-  // The settings, then their changes (theme, resolution…: settings:changed);
-  // the keyboard mode is the session's own once chosen.
+  // The keyboard mode: the settings' when they are first read, then the session's own once chosen.
+  const keyboardSet = useRef(false);
   useEffect(() => {
-    let first = true;
-    const load = () =>
-      api
-        .settings()
-        .then((s) => {
-          setSettings(s);
-          if (first) setKeyboard(s.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode');
-          first = false;
-        })
-        .catch(() => {});
-    load();
-    return api.on('settings:changed', load);
-  }, []);
-  useEffect(() => {
-    document.documentElement.dataset.theme = settings?.theme || 'dark';
-  }, [settings?.theme]);
+    if (!settings || keyboardSet.current) return;
+    keyboardSet.current = true;
+    setKeyboard(settings.rdpKeyboard === 'unicode' ? 'unicode' : 'scancode');
+  }, [settings]);
 
   const toggleFullscreen = useCallback(async () => {
     if (await Window.IsFullscreen()) Window.UnFullscreen();

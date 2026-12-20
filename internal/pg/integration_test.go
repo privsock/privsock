@@ -2,14 +2,16 @@ package pg
 
 import (
 	"context"
+	"privsock/internal/sqldb"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-func mustExec(t *testing.T, m *Manager, tab, db, sql string) QueryResult {
+func mustExec(t *testing.T, m *Manager, tab, db, sql string) sqldb.QueryResult {
 	t.Helper()
 	res, err := m.Exec(tab, db, sql)
 	if err != nil {
@@ -73,7 +75,7 @@ func TestExplorer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := map[string]Schema{}
+	found := map[string]sqldb.Schema{}
 	for _, s := range schemas {
 		found[s.Name] = s
 		if strings.HasPrefix(s.Name, "pg_toast") || strings.HasPrefix(s.Name, "pg_temp") {
@@ -89,7 +91,7 @@ func TestExplorer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := map[string]Relation{}
+	kinds := map[string]sqldb.Relation{}
 	for _, r := range obj.Relations {
 		kinds[r.Name] = r
 	}
@@ -105,7 +107,7 @@ func TestExplorer(t *testing.T) {
 	if v := kinds["v_orders"]; v.SizeBytes != -1 || v.RowEstimate != -1 {
 		t.Errorf("view = %+v", v)
 	}
-	routines := map[string]Routine{}
+	routines := map[string]sqldb.Routine{}
 	for _, r := range obj.Routines {
 		routines[r.Name] = r
 	}
@@ -142,7 +144,7 @@ func TestExplorer(t *testing.T) {
 	if c := d.Columns[4]; !c.Generated || c.Default != "(amount * (2)::numeric)" {
 		t.Errorf("total = %+v", c)
 	}
-	cons := map[string]Constraint{}
+	cons := map[string]sqldb.Constraint{}
 	for _, c := range d.Constraints {
 		cons[c.Kind] = c
 	}
@@ -172,7 +174,7 @@ func TestExplorer(t *testing.T) {
 	if d.Comment != "Clients" || d.Columns[1].Comment != "Adresse" || d.Columns[0].Default != "nextval('shop.customer_id_seq'::regclass)" {
 		t.Errorf("customer = %+v", d)
 	}
-	var lower *Index
+	var lower *sqldb.Index
 	for i := range d.Indexes {
 		if d.Indexes[i].Name == "customer_lower_idx" {
 			lower = &d.Indexes[i]
@@ -212,7 +214,7 @@ COMMENT ON ROLE r_app IS 'appli'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]Role{}
+	byName := map[string]sqldb.Role{}
 	for _, r := range roles {
 		byName[r.Name] = r
 	}
@@ -251,7 +253,7 @@ UPDATE tq SET b = 'y'`, 100)
 	if sel.Command != "SELECT 2" || len(sel.Rows) != 2 || len(sel.Columns) != 4 {
 		t.Fatalf("select = %+v", sel)
 	}
-	wantCols := []ResultColumn{{Name: "a", Type: "int4", Numeric: true}, {Name: "b", Type: "text"}, {Name: "c", Type: "numeric", Numeric: true}, {Name: "d", Type: "status"}}
+	wantCols := []sqldb.ResultColumn{{Name: "a", Type: "int4", Numeric: true}, {Name: "b", Type: "text"}, {Name: "c", Type: "numeric", Numeric: true}, {Name: "d", Type: "status"}}
 	if !slices.Equal(sel.Columns, wantCols) {
 		t.Errorf("columns = %+v", sel.Columns)
 	}
@@ -393,7 +395,7 @@ func TestManualTransactions(t *testing.T) {
 
 func TestTableData(t *testing.T) {
 	m, tab := openTab(t)
-	td, err := m.TableData(tab, "postgres", "shop", "customer", DataRequest{Limit: 2})
+	td, err := m.TableData(tab, "postgres", "shop", "customer", sqldb.DataRequest{Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,14 +403,14 @@ func TestTableData(t *testing.T) {
 		cell(td.Result.Rows[0][1]) != "a@x" || td.SQL != "SELECT * FROM shop.customer\nORDER BY id\nLIMIT 2" {
 		t.Errorf("customer = %+v", td)
 	}
-	td, err = m.TableData(tab, "postgres", "shop", "customer", DataRequest{Where: "name IS NULL OR id = 2", OrderBy: "id DESC", Limit: 10, Offset: 1})
+	td, err = m.TableData(tab, "postgres", "shop", "customer", sqldb.DataRequest{Where: "name IS NULL OR id = 2", OrderBy: "id DESC", Limit: 10, Offset: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if td.Total != 2 || len(td.Result.Rows) != 1 || cell(td.Result.Rows[0][0]) != "2" {
 		t.Errorf("filtered = %+v", td)
 	}
-	td, err = m.TableData(tab, "postgres", "shop", "nokey", DataRequest{})
+	td, err = m.TableData(tab, "postgres", "shop", "nokey", sqldb.DataRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,17 +418,17 @@ func TestTableData(t *testing.T) {
 		len(td.Result.Rows) != 3 || cell(td.Result.Rows[0][0]) != "(0,1)" {
 		t.Errorf("nokey = %+v", td)
 	}
-	td, err = m.TableData(tab, "postgres", "shop", "v_orders", DataRequest{})
+	td, err = m.TableData(tab, "postgres", "shop", "v_orders", sqldb.DataRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if td.Editable || td.HiddenCtid || len(td.Result.Rows) != 3 {
 		t.Errorf("view = %+v", td)
 	}
-	if _, err := m.TableData(tab, "postgres", "shop", "customer", DataRequest{Where: "nope"}); err == nil {
+	if _, err := m.TableData(tab, "postgres", "shop", "customer", sqldb.DataRequest{Where: "nope"}); err == nil {
 		t.Error("bad filter accepted")
 	}
-	if _, err := m.TableData(tab, "postgres", "shop", "customer", DataRequest{Where: "true; DROP TABLE shop.customer"}); err == nil {
+	if _, err := m.TableData(tab, "postgres", "shop", "customer", sqldb.DataRequest{Where: "true; DROP TABLE shop.customer"}); err == nil {
 		t.Error("chained statement accepted")
 	}
 }
@@ -438,7 +440,7 @@ INSERT INTO public.edit VALUES (1, 'one', 1), (2, 'two', 2), (3, 'three', 3);
 CREATE TABLE public.edit_nokey (a int, b text); INSERT INTO public.edit_nokey VALUES (1, 'x'), (1, 'x');`)
 	defer mustExec(t, m, tab, "", "DROP TABLE public.edit, public.edit_nokey")
 
-	changes := []RowChange{
+	changes := []sqldb.RowChange{
 		{Kind: "delete", Key: map[string]interface{}{"id": "3"}},
 		{Kind: "update", Key: map[string]interface{}{"id": "1"}, Values: map[string]interface{}{"name": "it's \\ one", "n": nil}},
 		{Kind: "insert", Values: map[string]interface{}{"name": "four", "id": "4"}},
@@ -465,7 +467,7 @@ CREATE TABLE public.edit_nokey (a int, b text); INSERT INTO public.edit_nokey VA
 	}
 
 	// An error rolls everything back and names the statement.
-	_, err = m.ApplyChanges(tab, "", "public", "edit", []RowChange{
+	_, err = m.ApplyChanges(tab, "", "public", "edit", []sqldb.RowChange{
 		{Kind: "update", Key: map[string]interface{}{"id": "2"}, Values: map[string]interface{}{"name": "changed"}},
 		{Kind: "insert", Values: map[string]interface{}{"id": "1"}},
 	}, false)
@@ -476,7 +478,7 @@ CREATE TABLE public.edit_nokey (a int, b text); INSERT INTO public.edit_nokey VA
 		t.Error("not rolled back")
 	}
 	// A row that does not exist (anymore): rolled back.
-	_, err = m.ApplyChanges(tab, "", "public", "edit", []RowChange{
+	_, err = m.ApplyChanges(tab, "", "public", "edit", []sqldb.RowChange{
 		{Kind: "delete", Key: map[string]interface{}{"id": "2"}},
 		{Kind: "delete", Key: map[string]interface{}{"id": "99"}},
 	}, false)
@@ -487,17 +489,17 @@ CREATE TABLE public.edit_nokey (a int, b text); INSERT INTO public.edit_nokey VA
 		t.Error("not rolled back")
 	}
 	// Insert with defaults only.
-	if _, err := m.ApplyChanges(tab, "", "public", "edit_nokey", []RowChange{{Kind: "insert"}}, false); err != nil {
+	if _, err := m.ApplyChanges(tab, "", "public", "edit_nokey", []sqldb.RowChange{{Kind: "insert"}}, false); err != nil {
 		t.Error(err)
 	}
 
 	// Table without primary key: rows identified by ctid.
-	td, err := m.TableData(tab, "", "public", "edit_nokey", DataRequest{})
+	td, err := m.TableData(tab, "", "public", "edit_nokey", sqldb.DataRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctid := cell(td.Result.Rows[1][0])
-	sql, err = m.ApplyChanges(tab, "", "public", "edit_nokey", []RowChange{
+	sql, err = m.ApplyChanges(tab, "", "public", "edit_nokey", []sqldb.RowChange{
 		{Kind: "update", Key: map[string]interface{}{"ctid": ctid}, Values: map[string]interface{}{"b": "y"}},
 	}, false)
 	if err != nil || sql != "UPDATE public.edit_nokey\nSET b = 'y'\nWHERE ctid = '"+ctid+"'::tid;\n" {
@@ -507,7 +509,7 @@ CREATE TABLE public.edit_nokey (a int, b text); INSERT INTO public.edit_nokey VA
 	if cell(res.Sets[0].Rows[0][0]) != "1" || cell(res.Sets[0].Rows[0][1]) != "3" {
 		t.Errorf("ctid update: %v", res.Sets[0].Rows[0])
 	}
-	if _, err := m.ApplyChanges(tab, "", "shop", "v_orders", []RowChange{{Kind: "delete", Key: map[string]interface{}{"id": "1"}}}, true); err == nil {
+	if _, err := m.ApplyChanges(tab, "", "shop", "v_orders", []sqldb.RowChange{{Kind: "delete", Key: map[string]interface{}{"id": "1"}}}, true); err == nil {
 		t.Error("view editable")
 	}
 }
@@ -516,7 +518,7 @@ func TestBuildSQLServer(t *testing.T) {
 	m, tab := openTab(t)
 
 	// Databases: create, comment, rename, drop through Exec.
-	sql, err := m.BuildSQL(tab, Operation{Kind: "create_database", Name: "Gen DB", Owner: "postgres", Template: "template0", Encoding: "UTF8", Comment: "généré"})
+	sql, err := m.BuildSQL(tab, sqldb.Operation{Kind: "create_database", Name: "Gen DB", Owner: "postgres", Template: "template0", Encoding: "UTF8", Comment: "généré"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,13 +531,13 @@ func TestBuildSQLServer(t *testing.T) {
 	if _, err := m.Schemas(tab, "Gen DB"); err != nil {
 		t.Fatal(err)
 	}
-	sql, _ = m.BuildSQL(tab, Operation{Kind: "rename_database", Name: "Gen DB", NewName: "gen_db2"})
+	sql, _ = m.BuildSQL(tab, sqldb.Operation{Kind: "rename_database", Name: "Gen DB", NewName: "gen_db2"})
 	mustExec(t, m, tab, "", sql)
-	sql, _ = m.BuildSQL(tab, Operation{Kind: "drop_database", Name: "gen_db2", Force: true})
+	sql, _ = m.BuildSQL(tab, sqldb.Operation{Kind: "drop_database", Name: "gen_db2", Force: true})
 	mustExec(t, m, tab, "", sql)
 
 	// Tables and columns.
-	sql, err = m.BuildSQL(tab, Operation{Kind: "create_table", Schema: "public", Name: "gen", Comment: "t", Columns: []ColumnDef{
+	sql, err = m.BuildSQL(tab, sqldb.Operation{Kind: "create_table", Schema: "public", Name: "gen", Comment: "t", Columns: []sqldb.ColumnDef{
 		{Name: "id", Type: "int", PrimaryKey: true}, {Name: "code", Type: "varchar(10)", Unique: true, Comment: "c"},
 		{Name: "qty", Type: "int", Nullable: true, Default: "1"},
 	}})
@@ -544,19 +546,19 @@ func TestBuildSQLServer(t *testing.T) {
 	}
 	mustExec(t, m, tab, "", sql)
 	defer m.Exec(tab, "", "DROP TABLE IF EXISTS public.gen")
-	alter := func(col ColumnDef) string {
+	alter := func(col sqldb.ColumnDef) string {
 		t.Helper()
-		sql, err := m.BuildSQL(tab, Operation{Kind: "alter_column", Schema: "public", Name: "gen", Column: col.Name, Columns: []ColumnDef{col}})
+		sql, err := m.BuildSQL(tab, sqldb.Operation{Kind: "alter_column", Schema: "public", Name: "gen", Column: col.Name, Columns: []sqldb.ColumnDef{col}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return sql
 	}
 	// Unchanged (aliases of the current types).
-	if sql := alter(ColumnDef{Name: "code", Type: "VARCHAR(10)", Comment: "c"}); !strings.HasPrefix(sql, "--") {
+	if sql := alter(sqldb.ColumnDef{Name: "code", Type: "VARCHAR(10)", Comment: "c"}); !strings.HasPrefix(sql, "--") {
 		t.Errorf("no change: %s", sql)
 	}
-	sql = alter(ColumnDef{Name: "qty", Type: "bigint", Nullable: false, Default: "", Comment: "quantité"})
+	sql = alter(sqldb.ColumnDef{Name: "qty", Type: "bigint", Nullable: false, Default: "", Comment: "quantité"})
 	want := "ALTER TABLE public.gen ALTER COLUMN qty TYPE bigint USING qty::bigint;\nALTER TABLE public.gen ALTER COLUMN qty SET NOT NULL;\n" +
 		"ALTER TABLE public.gen ALTER COLUMN qty DROP DEFAULT;\nCOMMENT ON COLUMN public.gen.qty IS 'quantité';\n"
 	if sql != want {
@@ -567,8 +569,8 @@ func TestBuildSQLServer(t *testing.T) {
 	if c := d.Columns[2]; c.Type != "bigint" || c.Nullable || c.Default != "" || c.Comment != "quantité" {
 		t.Errorf("altered = %+v", c)
 	}
-	for _, op := range []Operation{
-		{Kind: "add_column", Schema: "public", Name: "gen", Columns: []ColumnDef{{Name: "tags", Type: "text[]", Nullable: true}}},
+	for _, op := range []sqldb.Operation{
+		{Kind: "add_column", Schema: "public", Name: "gen", Columns: []sqldb.ColumnDef{{Name: "tags", Type: "text[]", Nullable: true}}},
 		{Kind: "create_index", Schema: "public", Name: "gen", NewName: "gen_tags_idx", Method: "gin", IndexColumns: []string{"tags"}},
 		{Kind: "comment", Target: "table", Schema: "public", Name: "gen", Comment: ""},
 		{Kind: "rename_column", Schema: "public", Name: "gen", Column: "tags", NewName: "labels"},
@@ -585,7 +587,7 @@ func TestBuildSQLServer(t *testing.T) {
 
 	// drop_function picks PROCEDURE from pg_proc.
 	mustExec(t, m, tab, "", "CREATE PROCEDURE public.gen_proc(a int) LANGUAGE sql AS $$ SELECT 1 $$")
-	sql, _ = m.BuildSQL(tab, Operation{Kind: "drop_function", Schema: "public", Name: "gen_proc(IN a integer)"})
+	sql, _ = m.BuildSQL(tab, sqldb.Operation{Kind: "drop_function", Schema: "public", Name: "gen_proc(IN a integer)"})
 	if sql != "DROP PROCEDURE public.gen_proc(IN a integer);\n" {
 		t.Errorf("drop procedure: %s", sql)
 	}
@@ -594,15 +596,15 @@ func TestBuildSQLServer(t *testing.T) {
 	// Roles.
 	mustExec(t, m, tab, "", "CREATE ROLE gen_readers; CREATE ROLE gen_writers")
 	defer m.Exec(tab, "", "DROP ROLE IF EXISTS gen_app; DROP ROLE IF EXISTS gen_readers; DROP ROLE IF EXISTS gen_writers")
-	def := RoleDef{Name: "gen_app", Login: true, Inherit: true, ConnLimit: -1, Password: "pw", MemberOf: []string{"gen_readers"}, Comment: "app"}
-	sql, err = m.BuildSQL(tab, Operation{Kind: "create_role", Role: &def})
+	def := sqldb.RoleDef{Name: "gen_app", Login: true, Inherit: true, ConnLimit: -1, Password: "pw", MemberOf: []string{"gen_readers"}, Comment: "app"}
+	sql, err = m.BuildSQL(tab, sqldb.Operation{Kind: "create_role", Role: &def})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, m, tab, "", sql)
 	same := def
 	same.Password = ""
-	if sql, err := m.BuildSQL(tab, Operation{Kind: "alter_role", Name: "gen_app", Role: &same}); err != nil || !strings.HasPrefix(sql, "--") {
+	if sql, err := m.BuildSQL(tab, sqldb.Operation{Kind: "alter_role", Name: "gen_app", Role: &same}); err != nil || !strings.HasPrefix(sql, "--") {
 		t.Errorf("alter role without change: %q %v", sql, err)
 	}
 	changed := same
@@ -612,21 +614,21 @@ func TestBuildSQLServer(t *testing.T) {
 	changed.ValidUntil = "2030-01-01T00:00:00Z"
 	changed.MemberOf = []string{"gen_writers"}
 	changed.Comment = ""
-	sql, err = m.BuildSQL(tab, Operation{Kind: "alter_role", Name: "gen_app", Role: &changed})
+	sql, err = m.BuildSQL(tab, sqldb.Operation{Kind: "alter_role", Name: "gen_app", Role: &changed})
 	want = "ALTER ROLE gen_app WITH NOLOGIN CREATEDB CONNECTION LIMIT 3 VALID UNTIL '2030-01-01T00:00:00Z';\n" +
 		"GRANT gen_writers TO gen_app;\nREVOKE gen_readers FROM gen_app;\nCOMMENT ON ROLE gen_app IS NULL;\n"
 	if err != nil || sql != want {
 		t.Fatalf("alter role:\n%s\n%v", sql, err)
 	}
 	mustExec(t, m, tab, "", sql)
-	if sql, _ := m.BuildSQL(tab, Operation{Kind: "alter_role", Name: "gen_app", Role: &changed}); !strings.HasPrefix(sql, "--") {
+	if sql, _ := m.BuildSQL(tab, sqldb.Operation{Kind: "alter_role", Name: "gen_app", Role: &changed}); !strings.HasPrefix(sql, "--") {
 		t.Errorf("after alter: %s", sql)
 	}
 	ddl, err := m.DDL(tab, "", "role", "", "gen_app")
 	if err != nil || !strings.Contains(ddl, "NOLOGIN") || !strings.Contains(ddl, "GRANT gen_writers TO gen_app;") {
 		t.Errorf("role ddl = %s %v", ddl, err)
 	}
-	for _, op := range []Operation{
+	for _, op := range []sqldb.Operation{
 		{Kind: "grant_role", Name: "gen_app", Target: "gen_readers"},
 		{Kind: "revoke_role", Name: "gen_app", Target: "gen_readers"},
 		{Kind: "drop_role", Name: "gen_app"},
@@ -634,7 +636,7 @@ func TestBuildSQLServer(t *testing.T) {
 		sql, _ := m.BuildSQL(tab, op)
 		mustExec(t, m, tab, "", sql)
 	}
-	if _, err := m.BuildSQL(tab, Operation{Kind: "alter_role", Name: "nobody", Role: &changed}); err == nil {
+	if _, err := m.BuildSQL(tab, sqldb.Operation{Kind: "alter_role", Name: "nobody", Role: &changed}); err == nil {
 		t.Error("missing role")
 	}
 }
@@ -752,12 +754,12 @@ func TestConcurrentCalls(t *testing.T) {
 		go func() { defer wg.Done(); _, err := m.TableDetails(tab, "", "shop", "orders"); errs <- err }()
 		go func() {
 			defer wg.Done()
-			_, err := m.TableData(tab, "", "shop", "customer", DataRequest{})
+			_, err := m.TableData(tab, "", "shop", "customer", sqldb.DataRequest{})
 			errs <- err
 		}()
 		go func(i int) {
 			defer wg.Done()
-			_, err := m.Query(context.Background(), tab, "c"+itoa(int64(i%3)), "", "SELECT pg_sleep(0.01)", 10)
+			_, err := m.Query(context.Background(), tab, "c"+strconv.Itoa(i%3), "", "SELECT pg_sleep(0.01)", 10)
 			errs <- err
 		}(i)
 	}

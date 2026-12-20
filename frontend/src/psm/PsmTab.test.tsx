@@ -29,7 +29,6 @@ afterEach(() => {
 
 const props = (over: Partial<PsmTabProps> = {}): PsmTabProps => ({
   tabId: 'psm-1',
-  connectionId: 'pam:acme:173_5',
   title: 'srv01 (PSM)',
   protocol: 'rdp',
   status: 'connected',

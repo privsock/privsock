@@ -11,9 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 func TestKeyCondition(t *testing.T) {
+	keyCondition := func(keys []string, values map[string]interface{}) (string, error) {
+		stmts, err := sqldb.BuildChanges(changeDialect, "t", nil, keys, []sqldb.RowChange{{Kind: "delete", Key: values}})
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(stmts[0].SQL, "DELETE FROM t\nWHERE "), ";"), nil
+	}
 	for _, c := range []struct {
 		keys   []string
 		values map[string]interface{}
@@ -60,14 +68,14 @@ func TestDatabaseTargets(t *testing.T) {
 // leaked with its pools.
 func TestStoreClosesReplacedTab(t *testing.T) {
 	m := NewManager()
-	a := &tab{pools: map[string]*pgxpool.Pool{}, consoles: map[string]*console{}}
-	b := &tab{pools: map[string]*pgxpool.Pool{}, consoles: map[string]*console{}}
-	m.store("t", a)
-	m.store("t", b)
+	a := &tab{pools: map[string]*pgxpool.Pool{}}
+	b := &tab{pools: map[string]*pgxpool.Pool{}}
+	m.tabs.Put("t", a)
+	m.tabs.Put("t", b)
 	if !a.closed || b.closed {
 		t.Fatalf("closed: first %v, second %v", a.closed, b.closed)
 	}
-	if got, _ := m.tab("t"); got != b {
+	if got, _ := m.tabs.Get("t"); got != b {
 		t.Fatal("second tab not kept")
 	}
 }

@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode"
 
-	"privsock/internal/store"
-
 	"privsock/internal/i18n"
+	"privsock/internal/osutil"
+	"privsock/internal/store"
 )
 
 // freerdpNames lists the FreeRDP clients by preference (SDL client first: it
@@ -119,7 +119,7 @@ func FindFreeRDP(custom string) (string, error) {
 // FreeRDPVersion returns the version banner of the client.
 func FreeRDPVersion(path string) string {
 	cmd := exec.Command(path, "/version")
-	hideWindow(cmd)
+	osutil.HideWindow(cmd)
 	out, _ := cmd.CombinedOutput()
 	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 	return line
@@ -141,9 +141,9 @@ type RDPTarget struct {
 	EmbedScale              int
 }
 
-// DeviceScale returns the RDP device scale factor (100, 140 or 180) closest
+// deviceScale returns the RDP device scale factor (100, 140 or 180) closest
 // below a desktop scale in percent.
-func DeviceScale(scale int) int {
+func deviceScale(scale int) int {
 	switch {
 	case scale >= 180:
 		return 180
@@ -161,10 +161,10 @@ const (
 	pamGatewayAccessToken = "secureaccess"
 )
 
-// RedirectedDrives returns the local folders shared with RDP sessions: the
+// redirectedDrives returns the local folders shared with RDP sessions: the
 // exchange folder (drag and drop) then the configured drives. Folders that do
 // not exist, and names or paths FreeRDP cannot parse (commas), are skipped.
-func RedirectedDrives(s store.Settings) []store.Drive {
+func redirectedDrives(s store.Settings) []store.Drive {
 	var all []store.Drive
 	if s.RDPDropFolder {
 		all = append(all, store.Drive{Name: store.DropDriveName, Path: s.DropDir()})
@@ -286,7 +286,7 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		if t.EmbedScale > 100 {
 			// Physical pixels, Windows scales its UI (HiDPI screens).
 			args = append(args, fmt.Sprintf("/scale-desktop:%d", min(t.EmbedScale, 500)),
-				fmt.Sprintf("/scale-device:%d", DeviceScale(t.EmbedScale)))
+				fmt.Sprintf("/scale-device:%d", deviceScale(t.EmbedScale)))
 		}
 	case s.RDPFullscreen:
 		args = append(args, "/f")
@@ -296,10 +296,10 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 	if t.Title != "" && !embedded {
 		args = append(args, "/t:"+t.Title)
 	}
-	if kbd := KeyboardArg(AnnouncedKeyboardLayout(s), embedded); kbd != "" {
+	if kbd := keyboardArg(announcedKeyboardLayout(s), embedded); kbd != "" {
 		args = append(args, kbd)
 	}
-	for _, d := range RedirectedDrives(s) {
+	for _, d := range redirectedDrives(s) {
 		args = append(args, "/drive:"+d.Name+","+d.Path)
 	}
 	if s.RDPDynamicResolution {
@@ -337,7 +337,7 @@ func BuildFreeRDPArgs(s store.Settings, t RDPTarget) ([]string, error) {
 		args = append(args, "+window-drag", "+menu-anims", "+aero")
 	}
 	args = append(args, "/tls:enforce:1.2", "+auto-reconnect")
-	extra, err := SplitArgs(s.FreeRDPExtraArgs)
+	extra, err := osutil.SplitArgs(s.FreeRDPExtraArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +403,7 @@ func (t *tailBuffer) String() string {
 // Start runs the client and tracks it until it exits.
 func (p *Processes) Start(id, connectionID, name, protocol, target, path string, args []string, cleanup func()) error {
 	cmd := exec.Command(path, args...)
-	hideWindow(cmd)
+	osutil.HideWindow(cmd)
 	logs := &tailBuffer{}
 	cmd.Stdout = logs
 	cmd.Stderr = logs

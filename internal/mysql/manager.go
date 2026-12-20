@@ -28,43 +28,14 @@ import (
 	"privsock/internal/sqldb"
 )
 
-type (
-	ConnParams    = sqldb.ConnParams
-	ServerInfo    = sqldb.ServerInfo
-	Database      = sqldb.Database
-	Schema        = sqldb.Schema
-	Relation      = sqldb.Relation
-	Routine       = sqldb.Routine
-	SchemaObjects = sqldb.SchemaObjects
-	Column        = sqldb.Column
-	Constraint    = sqldb.Constraint
-	Index         = sqldb.Index
-	Trigger       = sqldb.Trigger
-	TableDetails  = sqldb.TableDetails
-	Role          = sqldb.Role
-	Completion    = sqldb.Completion
-	ResultColumn  = sqldb.ResultColumn
-	ResultSet     = sqldb.ResultSet
-	QueryResult   = sqldb.QueryResult
-	QueryError    = sqldb.QueryError
-	DataRequest   = sqldb.DataRequest
-	TableData     = sqldb.TableData
-	RowChange     = sqldb.RowChange
-	Operation     = sqldb.Operation
-	ColumnDef     = sqldb.ColumnDef
-	RoleDef       = sqldb.RoleDef
-)
-
 // Through the PAM proxy, a first connection can be slow (authentication,
 // connection to the target, ephemeral account of a ZSP access). A variable
 // for the tests.
 var connectTimeout = 60 * time.Second
 
 const (
-	poolMaxConns    = 4
-	metaTimeout     = 2 * time.Minute // introspection, DDL, BuildSQL
-	countTimeout    = 3 * time.Second // count(*) of the data editor
-	defaultPageSize = 500
+	poolMaxConns = 4
+	countTimeout = 3 * time.Second // count(*) of the data editor
 )
 
 // Manager owns the connections of the database tabs. A tab connects to one
@@ -72,31 +43,28 @@ const (
 // database (the default database of the connection); each SQL console has its
 // own connection (session state, manual transactions).
 type Manager struct {
-	mu   sync.Mutex
-	tabs map[string]*tab
+	tabs sqldb.Registry[*tab]
 }
 
 // tab is a connected database tab.
 type tab struct {
-	params  ConnParams
-	mariadb bool // from the version, set by Open before the tab is shared
+	params   sqldb.ConnParams
+	consoles sqldb.Registry[*console]
+	mariadb  bool // from the version, set by Open before the tab is shared
 	// noBackslash: the sql_mode of the server has NO_BACKSLASH_ESCAPES (a
 	// backslash in a string literal is an ordinary character), set by Open.
 	noBackslash bool
 
-	mu       sync.Mutex
-	closed   bool
-	pools    map[string]*sql.DB // by database ("" = none)
-	consoles map[string]*console
+	mu     sync.Mutex
+	closed bool
+	pools  map[string]*sql.DB // by database ("" = none)
 }
 
 // NewManager creates the manager.
-func NewManager() *Manager { return &Manager{tabs: map[string]*tab{}} }
-
-func errNotConnected() error { return i18n.Error("pg.database_tab_not_connected") }
+func NewManager() *Manager { return &Manager{} }
 
 // config builds the driver configuration of a connection to db.
-func config(p ConnParams, db string) (*mysql.Config, error) {
+func config(p sqldb.ConnParams, db string) (*mysql.Config, error) {
 	cfg := mysql.NewConfig()
 	cfg.User = p.User
 	cfg.Passwd = p.Password
@@ -127,7 +95,7 @@ func config(p ConnParams, db string) (*mysql.Config, error) {
 	default:
 		roots, err := x509.SystemCertPool()
 		if err != nil {
-			return nil, i18n.Errorf("pg.invalid_connection_parameters", err)
+			return nil, i18n.Errorf("db.invalid_connection_parameters", err)
 		}
 		cfg.TLS = &tls.Config{RootCAs: roots, ServerName: p.Host, MinVersion: tls.VersionTLS12}
 	}
@@ -146,7 +114,7 @@ func (t *tab) pool(db string) (*sql.DB, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
-		return nil, errNotConnected()
+		return nil, sqldb.ErrNotConnected()
 	}
 	if p := t.pools[db]; p != nil {
 		return p, nil
@@ -157,7 +125,7 @@ func (t *tab) pool(db string) (*sql.DB, error) {
 	}
 	conn, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return nil, i18n.Errorf("pg.invalid_connection_parameters", err)
+		return nil, i18n.Errorf("db.invalid_connection_parameters", err)
 	}
 	p := sql.OpenDB(conn)
 	p.SetMaxOpenConns(poolMaxConns)
@@ -167,17 +135,14 @@ func (t *tab) pool(db string) (*sql.DB, error) {
 	return p, nil
 }
 
-func (t *tab) close() {
+// Close disconnects the tab: its consoles, then its pools.
+func (t *tab) Close() {
 	t.mu.Lock()
 	t.closed = true
 	pools := t.pools
-	consoles := t.consoles
 	t.pools = map[string]*sql.DB{}
-	t.consoles = map[string]*console{}
 	t.mu.Unlock()
-	for _, c := range consoles {
-		c.close()
-	}
+	t.consoles.Close()
 	for _, p := range pools {
 		_ = p.Close()
 	}
@@ -185,22 +150,19 @@ func (t *tab) close() {
 
 // Open connects a tab (to p.Database, "" = no default database) and keeps p
 // to open the other databases.
-func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
-	if p.Port == 0 {
-		p.Port = 3306
-	}
+func (m *Manager) Open(tabID string, p sqldb.ConnParams) (sqldb.ServerInfo, error) {
 	m.Close(tabID)
-	t := &tab{params: p, pools: map[string]*sql.DB{}, consoles: map[string]*console{}}
+	t := &tab{params: p, pools: map[string]*sql.DB{}}
 	pool, err := t.pool(p.Database)
 	if err != nil {
-		return ServerInfo{}, err
+		return sqldb.ServerInfo{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout+10*time.Second)
 	defer cancel()
-	info := ServerInfo{Dialect: sqldb.DialectMySQL, DefaultDatabase: p.Database}
+	info := sqldb.ServerInfo{Dialect: sqldb.DialectMySQL, DefaultDatabase: p.Database}
 	if err := pool.QueryRowContext(ctx, `SELECT VERSION(), CURRENT_USER()`).Scan(&info.Version, &info.CurrentUser); err != nil {
-		t.close()
-		return ServerInfo{}, connectError(err)
+		t.Close()
+		return sqldb.ServerInfo{}, connectError(err)
 	}
 	t.mariadb = strings.Contains(strings.ToLower(info.Version), "mariadb")
 	var mode sql.NullString
@@ -208,20 +170,8 @@ func (m *Manager) Open(tabID string, p ConnParams) (ServerInfo, error) {
 		t.noBackslash = noBackslashEscapes(mode.String)
 	}
 	info.Superuser = isSuperuser(ctx, pool)
-	m.store(tabID, t)
+	m.tabs.Put(tabID, t)
 	return info, nil
-}
-
-// store records a connected tab; a tab stored meanwhile under the same ID (two
-// concurrent Open) is closed, not leaked.
-func (m *Manager) store(tabID string, t *tab) {
-	m.mu.Lock()
-	old := m.tabs[tabID]
-	m.tabs[tabID] = t
-	m.mu.Unlock()
-	if old != nil && old != t {
-		old.close()
-	}
 }
 
 // isSuperuser reports whether the current account has every privilege on
@@ -282,55 +232,19 @@ func connectError(err error) error {
 }
 
 // Close disconnects a tab (pools and consoles).
-func (m *Manager) Close(tabID string) {
-	m.mu.Lock()
-	t := m.tabs[tabID]
-	delete(m.tabs, tabID)
-	m.mu.Unlock()
-	if t != nil {
-		t.close()
-	}
-}
+func (m *Manager) Close(tabID string) { m.tabs.Remove(tabID) }
 
 // CloseAll disconnects every tab.
-func (m *Manager) CloseAll() {
-	m.mu.Lock()
-	tabs := m.tabs
-	m.tabs = map[string]*tab{}
-	m.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, t := range tabs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			t.close()
-		}()
-	}
-	wg.Wait()
-}
-
-func (m *Manager) tab(tabID string) (*tab, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t := m.tabs[tabID]
-	if t == nil {
-		return nil, errNotConnected()
-	}
-	return t, nil
-}
+func (m *Manager) CloseAll() { m.tabs.CloseAll() }
 
 // poolOf returns the pool of a database of a tab; "" is the default database
 // of the tab.
 func (m *Manager) poolOf(tabID, db string) (*sql.DB, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, err
 	}
 	return t.pool(db)
-}
-
-func metaCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), metaTimeout)
 }
 
 // ---------------------------------------------------------------- quoting
@@ -358,7 +272,7 @@ func noBackslashEscapes(mode string) bool {
 
 // noBackslash tells the sql_mode of a tab (false for an unknown tab).
 func (m *Manager) noBackslash(tabID string) bool {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	return err == nil && t.noBackslash
 }
 

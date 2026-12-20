@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"crypto/tls"
-	"github.com/sijms/go-ora/v2/configurations"
 	"privsock/internal/sqldb"
 	"slices"
+
+	"github.com/sijms/go-ora/v2/configurations"
 )
 
 func TestSplitStatements(t *testing.T) {
@@ -192,21 +193,26 @@ func TestBuildSQL(t *testing.T) {
 }
 
 func TestKeyCondition(t *testing.T) {
-	n := 0
-	mark := func() string { n++; return ":" + string(rune('0'+n)) }
-	prev, q, args, err := keyCondition([]string{"ROWID"}, map[string]interface{}{"ROWID": "AAAR3sAAEAAAACXAAA"}, mark)
+	where := func(keys []string, key map[string]interface{}) (string, string, []any, error) {
+		stmts, err := sqldb.BuildChanges(changeDialect([]string{"A"}), "T", nil, keys, []sqldb.RowChange{{Kind: "delete", Key: key}})
+		if err != nil {
+			return "", "", nil, err
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(stmts[0].Preview, "DELETE FROM T\nWHERE "), ";"),
+			strings.TrimPrefix(stmts[0].SQL, "DELETE FROM T WHERE "), stmts[0].Args, nil
+	}
+	prev, q, args, err := where([]string{"ROWID"}, map[string]interface{}{"ROWID": "AAAR3sAAEAAAACXAAA"})
 	if err != nil || prev != "ROWID = CHARTOROWID('AAAR3sAAEAAAACXAAA')" || q != "ROWID = CHARTOROWID(:1)" || len(args) != 1 {
 		t.Fatalf("rowid %q %q %v %v", prev, q, args, err)
 	}
-	n = 0
-	prev, q, args, _ = keyCondition([]string{"A", "B"}, map[string]interface{}{"A": "1", "B": nil}, mark)
+	prev, q, args, _ = where([]string{"A", "B"}, map[string]interface{}{"A": "1", "B": nil})
 	if prev != "A = '1' AND B IS NULL" || q != "A = :1 AND B IS NULL" || len(args) != 1 {
 		t.Fatalf("composite %q %q %v", prev, q, args)
 	}
 }
 
 func TestConnString(t *testing.T) {
-	cs := connString(ConnParams{Host: "acme.oracle.example.test", Port: 2484, User: "john@corp#acme@db", Password: "p/w", Database: "ORCLPDB1"})
+	cs := connString(sqldb.ConnParams{Host: "acme.oracle.example.test", Port: 2484, User: "john@corp#acme@db", Password: "p/w", Database: "ORCLPDB1"})
 	for _, part := range []string{"oracle://", "acme.oracle.example.test:2484", "/ORCLPDB1", "SSL=true", "SSL VERIFY=true"} {
 		if !strings.Contains(cs, part) {
 			t.Errorf("%q not in %s", part, cs)
@@ -220,7 +226,7 @@ func TestConnString(t *testing.T) {
 // The URL is parsed back by the driver: user names of the PAM proxy (with @
 // and #) and passwords survive.
 func TestConnStringParsed(t *testing.T) {
-	cs := connString(ConnParams{Host: "h.example", Port: 2484, User: "john@corp#acme@db@10.0.0.1", Password: "a@b/c?d", Database: "SVC"})
+	cs := connString(sqldb.ConnParams{Host: "h.example", Port: 2484, User: "john@corp#acme@db@10.0.0.1", Password: "a@b/c?d", Database: "SVC"})
 	u, err := url.Parse(cs)
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +241,7 @@ func TestConnStringParsed(t *testing.T) {
 // (no user, no password) and the target before the service name.
 func TestConnStringWallet(t *testing.T) {
 	cert := tls.Certificate{}
-	cs := connString(ConnParams{Host: "fr-demo.oracle.example.test", Port: 2484, User: "ignored", Password: "ignored", Database: "ORCL",
+	cs := connString(sqldb.ConnParams{Host: "fr-demo.oracle.example.test", Port: 2484, User: "ignored", Password: "ignored", Database: "ORCL",
 		Target: "db.abc.eu-west-3.rds.amazonaws.com", ClientCert: &cert})
 	cfg, err := configurations.ParseConfig(cs)
 	if err != nil {

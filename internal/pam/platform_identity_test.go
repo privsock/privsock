@@ -67,7 +67,7 @@ func (r *flowRecorder) session(t *testing.T, ten *pamtest.Tenant) *Client {
 		t.Fatal(err)
 	}
 	ten.Update(func(ten *pamtest.Tenant) { ten.Assets = []map[string]any{portalAsset(1)} })
-	if list, err := c.ListAssets(); err != nil || len(list) != 1 {
+	if list, err := c.ListAssetsProgress(nil); err != nil || len(list) != 1 {
 		t.Fatalf("session: %v %v", list, err)
 	}
 	return c

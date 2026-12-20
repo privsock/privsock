@@ -6,6 +6,8 @@ export interface IconButtonProps {
   label: string;
   /** Shortcut added to the tooltip, e.g. "⌘↵". */
   shortcut?: string;
+  /** aria-keyshortcuts value (see ariaShortcut). */
+  keyShortcuts?: string;
   onClick?: () => void;
   disabled?: boolean;
   danger?: boolean;
@@ -17,7 +19,7 @@ export interface IconButtonProps {
 
 /** Icon-only button: always an accessible name and a tooltip. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, shortcut, onClick, disabled, danger, pressed, small, className },
+  { icon, label, shortcut, keyShortcuts, onClick, disabled, danger, pressed, small, className },
   ref,
 ) {
   return (
@@ -28,6 +30,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-label={label}
       title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={pressed}
+      aria-keyshortcuts={keyShortcuts}
       disabled={disabled}
       onClick={onClick}
     >

@@ -215,7 +215,7 @@ func TestTfErrorfWithRealCatalog(t *testing.T) {
 	}
 
 	Set("de")
-	if got := Tf("pg.rows_affected_instead_one", 3, "UPDATE t"); got != "3 Zeilen statt einer betroffen, Änderungen zurückgesetzt:\nUPDATE t" {
+	if got := Tf("db.rows_affected_instead_one", 3, "UPDATE t"); got != "3 Zeilen statt einer betroffen, Änderungen zurückgesetzt:\nUPDATE t" {
 		t.Errorf("Tf = %q", got)
 	}
 	if got := Error("test.absent").Error(); got != "test.absent" {

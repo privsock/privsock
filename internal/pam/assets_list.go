@@ -1,9 +1,9 @@
 package pam
 
 import (
+	"bytes"
 	"context"
 	"io"
-	"net/http"
 	"strconv"
 
 	"github.com/cyberark/idsec-sdk-golang/pkg/common"
@@ -32,26 +32,19 @@ type assetPage struct {
 	next   string
 }
 
-// getter is the HTTP GET of the platform client (the SDK's ISP client).
-type getter interface {
-	Get(ctx context.Context, route string, params interface{}) (*http.Response, error)
-}
-
-func fetchAssetPage(g getter, token string) (assetPage, error) {
+func fetchAssetPage(g restClient, token string) (assetPage, error) {
 	query := map[string]string{"limit": strconv.Itoa(assetsPageSize)}
 	if token != "" {
 		query["token"] = token
 	}
-	resp, err := g.Get(context.Background(), assetsRoute, query)
+	data, err := readBody(g.Get(context.Background(), assetsRoute, query))
+	if status, text, ok := statusBody(err); ok {
+		return assetPage{}, i18n.Errorf("pam.assets_http_error", status, text)
+	}
 	if err != nil {
 		return assetPage{}, i18n.Errorf("pam.assets_request_failed", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
-		return assetPage{}, i18n.Errorf("pam.assets_http_error", resp.StatusCode, body)
-	}
-	decoded, err := common.DeserializeJSONSnake(resp.Body)
+	decoded, err := common.DeserializeJSONSnake(io.NopCloser(bytes.NewReader(data)))
 	if err != nil {
 		return assetPage{}, i18n.Errorf("pam.assets_decode_failed", err)
 	}
@@ -77,7 +70,7 @@ func fetchAssetPage(g getter, token string) (assetPage, error) {
 // (the portal loops: reading on would repeat pages, stopping would truncate)
 // or more than assetsMaxPages pages. The pages read before an error are not
 // returned: the caller keeps the list it had (or the one onPage gave it).
-func listAllAssets(g getter, onPage func(all []*assetsmodels.IdsecAccessAssetsAsset)) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
+func listAllAssets(g restClient, onPage func(all []*assetsmodels.IdsecAccessAssetsAsset)) ([]*assetsmodels.IdsecAccessAssetsAsset, error) {
 	var all []*assetsmodels.IdsecAccessAssetsAsset
 	seen := map[string]bool{}
 	token := ""

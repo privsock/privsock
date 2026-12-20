@@ -2,29 +2,29 @@
 // DDL, table properties, role editor) on the right, like the Database tool
 // window of IntelliJ IDEA.
 import { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ExternalLink, FileCode, KeyRound, MonitorUp, Plus, Power, RefreshCw, SquareTerminal, Table2, TableProperties, Terminal, User, X } from 'lucide-react';
+import { ExternalLink, KeyRound, MonitorUp, Plus, Power, RefreshCw, Terminal } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { useAsk } from '../components/Ask';
 import { ConnectCard } from '../components/ConnectStepper';
-import { connectStages, useTabProgress } from '../components/connectStages';
+import { useTabProgress } from '../components/connectStages';
 import { IconButton } from '../components/IconButton';
-import { PopoverButton } from '../components/Popover';
 import SessionBar from '../components/SessionBar';
 import { useToast } from '../components/Toasts';
 import { useRunAction } from '../components/runAction';
 import { useDragResize } from '../components/useDragResize';
 import { t } from '../i18n';
 import { shortcutLabel } from '../shortcuts';
-import { Database, dbapi, RelationKind, ServerInfo } from './dbapi';
+import { dbapi, RelationKind } from './dbapi';
 import Explorer, { DdlTarget, ExplorerHandle, ExplorerState } from './Explorer';
-import SqlConsole from './SqlConsole';
-import DataEditor from './DataEditor';
-import RoleEditor, { RoleEditorProps } from './RoleEditor';
-import AccountEditor from './AccountEditor';
-import { DdlView, PropertiesView } from './explorer-views';
-import { formatSize } from './explorer-model';
-import { cliName, Dialect, DialectContext, dialectOf, serverLabel } from './dialect';
-import { ConsoleState, dataTabHint, DbTabSnapshot, handedOff, InnerTab, parseSnapshot, withoutTransactions } from './tab-state';
+import { capsOf, Dialect, DialectContext, dialectOf, serverLabel } from './dialect';
+import { ConsoleState, DbTabSnapshot, handedOff, InnerTab } from './tab-state';
+import { useDbConnection } from './useDbConnection';
+import { useDbTabMove } from './useDbTabMove';
+import { splitterStep } from './splitter';
+import InnerTabBar from './InnerTabBar';
+import InnerTabPage from './InnerTabPage';
+import DbWelcome from './DbWelcome';
+import ServerInfoPopover from './ServerInfoPopover';
 import './explorer.css';
 
 export interface DbTabProps {
@@ -58,25 +58,24 @@ export interface DbTabProps {
   window?: { snapshot: DbTabSnapshot | null };
 }
 
-type Status = 'connecting' | 'connected' | 'closed';
-
 let consoleSeq = 0;
 // Console IDs are unique across the windows of the application.
 const windowSeed = Math.random().toString(36).slice(2, 7);
 
+/** Narrowest explorer; the widest is 70 % of the tab. */
+const MIN_EXPLORER = 180;
+/** Explorer width change of an arrow key on the splitter. */
+const SPLIT_STEP = 16;
+
 export default function DbTab({ tabId, connectionId, title, active, onStatus, onOpenPsql: openCli, onDirty, detached, onDetach, onAttach, registerDetach, window: inWindow }: DbTabProps) {
   const toast = useToast();
   const runAction = useRunAction();
+  const ask = useAsk();
   const initial = inWindow?.snapshot ?? null;
   // From a detached window, the command-line client opens in the main window.
   const onOpenPsql = (db: string) =>
-    inWindow ? void api.dbOpenCLI(tabId, db).catch((e) => toast('error', t('db.open_cli_on', { cli: cliName(dialect), db }), errorMessage(e))) : openCli(db);
-  const [status, setStatus] = useState<Status>('connecting');
+    inWindow ? void api.dbOpenCLI(tabId, db).catch((e) => toast('error', t('db.open_cli_on', { cli: capsOf(dialect).cli, db }), errorMessage(e))) : openCli(db);
   const progress = useTabProgress(tabId);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const [server, setServer] = useState<ServerInfo | null>(null);
-  const [databases, setDatabases] = useState<Database[]>([]);
   const [selectedDb, setSelectedDb] = useState<string | null>(initial?.selectedDb ?? null);
   const [tabs, setTabs] = useState<InnerTab[]>(initial?.tabs ?? []);
   const [current, setCurrent] = useState<string | null>(initial?.current ?? null);
@@ -88,80 +87,12 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   const explorerInit = useRef<ExplorerState | undefined>(initial?.explorer);
   // Snapshot accessors of the consoles, by console ID.
   const consoleStates = useRef(new Map<string, () => ConsoleState>());
-  useEffect(() => {
-    // The consoles of the snapshot are this window's now.
-    for (const x of initial?.tabs ?? []) if (x.kind === 'console') handedOff.delete(x.consoleId);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const explorer = useRef<ExplorerHandle | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  const tabBar = useRef<HTMLDivElement>(null);
 
   // ------------------------------------------------------------ connection
-  const ask = useAsk();
-  const [protocol, setProtocol] = useState('');
-  const [service, setService] = useState('');
-
-  /** Asks for the Oracle service name and remembers it; false when canceled. */
-  const askService = async (initial: string): Promise<boolean> => {
-    const v = await ask.prompt({ title: t('db.oracle_service_title'), label: t('db.oracle_service_label'), initial, placeholder: 'FREEPDB1', confirmLabel: t('db.connect') });
-    const name = v?.trim();
-    if (!name) return false;
-    await dbapi.setService(connectionId, name);
-    setService(name);
-    return true;
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setStatus('connecting');
-    setError('');
-    onStatus(tabId, 'connecting');
-    connectStages.reset({ tabId });
-    const fail = (e: unknown) => {
-      if (cancelled) return;
-      const msg = errorMessage(e);
-      connectStages.fail({ tabId }, msg);
-      setServer(null);
-      setStatus('closed');
-      setError(msg);
-      onStatus(tabId, 'closed');
-    };
-    (async () => {
-      // Oracle needs a service name, asked the first time.
-      const target = await dbapi.target(connectionId).catch(() => ({ protocol: '', service: '' }));
-      if (cancelled) return;
-      setProtocol(target.protocol);
-      setService(target.service);
-      // A detached window attaches to the engine tab already connected.
-      if (inWindow && attempt === 0) {
-        const info = await dbapi.info(tabId);
-        if (cancelled) return;
-        setServer(info);
-        setStatus('connected');
-        onStatus(tabId, 'connected');
-        return;
-      }
-      if (target.protocol === 'oracle' && !target.service && !(await askService(''))) {
-        fail(t('db.oracle_service_required'));
-        return;
-      }
-      if (cancelled) return;
-      const info = await dbapi.open(tabId, connectionId);
-      if (cancelled) return;
-      setServer(info);
-      setStatus('connected');
-      onStatus(tabId, 'connected');
-    })().catch(fail);
-    return () => {
-      cancelled = true;
-    };
-  }, [tabId, connectionId, attempt]);
-
-  // The engine tab closes with the tab of the main window (a detached
-  // window gives it back instead).
-  useEffect(() => () => void (!inWindow && dbapi.close(tabId)), [tabId]);
-
-  const retry = () => setAttempt((a) => a + 1);
+  const conn = useDbConnection({ tabId, connectionId, inWindow: !!inWindow, onStatus });
+  const { status, error, server, databases, protocol, service, askService, retry } = conn;
 
   const dbNames = databases.map((d) => d.name);
   const dialect: Dialect = dialectOf(server?.dialect || protocol);
@@ -245,330 +176,40 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
   );
 
   // ------------------------------------------------------------ moving between windows
+  const { disconnect, detach, reattach } = useDbTabMove({
+    tabId,
+    connectionId,
+    inWindow,
+    detached,
+    onDetach,
+    registerDetach,
+    ui: { tabsRef, setTabs, current, setCurrent, selectedDb, setSelectedDb, consoleCount, width, setWidth, explorer, explorerInit, setGen, consoleStates, anyDirty },
+    markConnected: conn.markConnected,
+    markClosed: conn.markClosed,
+  });
 
-  /** Snapshot of the interface (resetTx: the consoles' connections were closed). */
-  const takeSnapshot = (resetTx = false): DbTabSnapshot => {
-    const inner = tabsRef.current.map((x): InnerTab => {
-      if (x.kind !== 'console') return x;
-      const st = consoleStates.current.get(x.consoleId)?.();
-      return st ? { ...x, initialSql: st.sql, autoCommit: st.autoCommit, txStatus: st.txStatus } : x;
-    });
-    return {
-      v: 1,
-      connectionId,
-      tabs: resetTx ? withoutTransactions(inner) : inner,
-      current,
-      selectedDb,
-      consoleCount: consoleCount.current,
-      width,
-      explorer: explorer.current?.state() ?? explorerInit.current,
-    };
-  };
-  const snapshotRef = useRef(takeSnapshot);
-  snapshotRef.current = takeSnapshot;
-
-  /** Restores a snapshot: the explorer and the inner tabs are rebuilt with their state. */
-  const restore = (snap: DbTabSnapshot, resetTx: boolean) => {
-    for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
-    const inner = resetTx ? withoutTransactions(snap.tabs) : snap.tabs;
-    tabsRef.current = inner;
-    setTabs(inner);
-    setCurrent(snap.current);
-    setSelectedDb(snap.selectedDb);
-    consoleCount.current = Math.max(consoleCount.current, snap.consoleCount);
-    setWidth(snap.width);
-    explorerInit.current = snap.explorer;
-    setGen((g) => g + 1);
-  };
-
-  const consoleList = () => tabsRef.current.flatMap((x) => (x.kind === 'console' ? [consoleStates.current.get(x.consoleId)?.()] : [])).filter((x): x is ConsoleState => !!x);
-  const anyRunning = () => consoleList().some((c) => c.running);
-  const anyTransaction = () => consoleList().some((c) => !c.autoCommit && (c.txStatus === 'transaction' || c.txStatus === 'failed'));
-
-  /** Hands the consoles to another window: their connections stay open when they leave this one. */
-  const handOff = (snap: DbTabSnapshot) => {
-    for (const x of snap.tabs) if (x.kind === 'console') handedOff.add(x.consoleId);
-  };
-  /** The hand-off failed: the consoles stay in this window. */
-  const takeBack = (snap: DbTabSnapshot) => {
-    for (const x of snap.tabs) if (x.kind === 'console') handedOff.delete(x.consoleId);
-  };
-
-  /** Disconnecting loses pending work: asked first. */
-  const confirmDisconnect = async () => {
-    if (anyDirty) {
-      return ask.confirm({ title: t('db.uncommitted_changes'), message: t('db.pending_changes_will_lost'), confirmLabel: t('db.discard_changes'), danger: true });
-    }
-    if (anyRunning() || anyTransaction()) {
-      return ask.confirm({ title: t('db.disconnect_title'), message: t('db.disconnect_pending_work'), confirmLabel: t('rdp.disconnect'), danger: true });
-    }
-    return true;
-  };
-
-  /** Moving to another window needs no unsaved data and no query in flight. */
-  const canMove = () => {
-    if (anyDirty) {
-      toast('warning', t('db.detach_blocked'), t('db.detach_unsaved_changes'));
-      return false;
-    }
-    if (anyRunning()) {
-      toast('warning', t('db.detach_blocked'), t('db.detach_running_query'));
-      return false;
-    }
-    return true;
-  };
-
-  // Detached window: going back to the main window (the periodic save stops).
-  const leaving = useRef(false);
-
-  // Main window: the snapshot of a disconnect asked while detached.
-  const stash = useRef<DbTabSnapshot | null>(null);
-
-  const markClosed = (msg: string) => {
-    setServer(null);
-    setStatus('closed');
-    setError(msg);
-    onStatus(tabId, 'closed');
-  };
-
-  /** Disconnect: the engine tab and its consoles close, the inner tabs stay (Reconnect opens a new connection). */
-  const disconnect = async () => {
-    if (inWindow) {
-      // The main window disconnects once the tab is back there.
-      if (!(await confirmDisconnect())) return;
-      const snap = { ...takeSnapshot(true), disconnect: true };
-      if (await handBack(snap, t('rdp.disconnect'))) api.sessionAttach(tabId);
-      return;
-    }
-    if (detached) {
-      // Shown in the other window: its last saved snapshot comes back.
-      if (!(await ask.confirm({ title: t('db.disconnect_title'), message: t('db.disconnect_detached'), confirmLabel: t('rdp.disconnect'), danger: true }))) return;
-      stash.current = parseSnapshot(await api.dbTabStateGet(tabId).catch(() => ''));
-      dbapi.close(tabId);
-      return;
-    }
-    if (!(await confirmDisconnect())) return;
-    const snap = takeSnapshot(true);
-    handOff(snap); // closed by the backend with the tab: no close per console
-    await dbapi.close(tabId);
-    restore(snap, true);
-    markClosed(t('db.database_connection_closed'));
-  };
-
-  /** Main window: shows the tab in its own window. */
-  const detach = async () => {
-    if (!onDetach || !canMove()) return;
-    const snap = takeSnapshot();
-    try {
-      await api.dbTabStateSet(tabId, JSON.stringify(snap));
-    } catch (e) {
-      toast('error', t('common.detach'), errorMessage(e));
-      return;
-    }
-    handOff(snap);
-    if (!(await onDetach())) {
-      takeBack(snap);
-      api.dbTabStateSet(tabId, '').catch((e) => toast('error', t('common.detach'), errorMessage(e)));
-      return;
-    }
-    wasDetached.current = true;
-    tabsRef.current = [];
-    setTabs([]);
-    setCurrent(null);
-  };
-
-  const detachRef = useRef(detach);
-  detachRef.current = detach;
-  // Registered once, through the latest callback of the parent.
-  const registerRef = useRef(registerDetach);
-  registerRef.current = registerDetach;
-  useEffect(() => {
-    registerRef.current?.(() => void detachRef.current());
-    return () => registerRef.current?.(null);
-  }, []);
-
-  /** Detached window: saves the snapshot the main window restores; false (toast) when it failed. */
-  const handBack = async (snap: DbTabSnapshot, action: string) => {
-    leaving.current = true;
-    handOff(snap);
-    try {
-      await api.dbTabStateSet(tabId, JSON.stringify(snap));
-      return true;
-    } catch (e) {
-      leaving.current = false;
-      takeBack(snap);
-      toast('error', action, errorMessage(e));
-      return false;
+  const onRoleSaved = (x: Extract<InnerTab, { kind: 'role' }>, name: string) => {
+    explorer.current?.refreshRoles();
+    if (x.role === null) {
+      // The creation tab becomes the editor of the new role.
+      const id = `role:${name}`;
+      setTabs((l) => (l.some((y) => y.id === id) ? l.filter((y) => y.id !== x.id) : l.map((y) => (y.id === x.id ? { id, kind: 'role', role: name } : y))));
+      setCurrent(id);
     }
   };
-
-  /** Detached window: gives the tab back to the main window. */
-  const reattach = async () => {
-    if (!canMove()) return;
-    if (await handBack(takeSnapshot(), t('rdp.reattach'))) api.sessionAttach(tabId);
-  };
-
-  // Main window: the tab comes back (window closed, by the user or the
-  // system): its last snapshot is restored on the same engine tab, or the
-  // closed banner when the engine tab is gone.
-  const wasDetached = useRef(false);
-  useEffect(() => {
-    if (detached) {
-      wasDetached.current = true;
-      return;
-    }
-    if (!wasDetached.current || inWindow) return;
-    wasDetached.current = false;
-    // Detached again (or closed) meanwhile: the snapshot stays for the next return.
-    let cancelled = false;
-    (async () => {
-      const saved = parseSnapshot(await api.dbTabStateGet(tabId).catch(() => '')) ?? stash.current;
-      if (cancelled) return;
-      stash.current = null;
-      api.dbTabStateSet(tabId, '').catch((e) => toast('error', t('rdp.reattach'), errorMessage(e)));
-      if (saved?.disconnect) await dbapi.close(tabId);
-      const info = saved?.disconnect ? null : await dbapi.info(tabId).catch(() => null);
-      if (cancelled) return;
-      if (saved) restore(saved, !info);
-      else setGen((g) => g + 1);
-      if (info) {
-        setServer(info);
-        setStatus('connected');
-        onStatus(tabId, 'connected');
-      } else {
-        markClosed(t('db.database_connection_closed'));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [detached]);
-
-  // Detached window: the snapshot stays saved, so that the tab comes back
-  // as it was even when the window is closed by the system.
-  useEffect(() => {
-    if (!inWindow) return;
-    let last = '';
-    let warned = false;
-    const save = () => {
-      if (leaving.current) return;
-      const json = JSON.stringify(snapshotRef.current());
-      if (json === last) return;
-      last = json;
-      api
-        .dbTabStateSet(tabId, json)
-        .then(() => (warned = false))
-        .catch((e) => {
-          last = ''; // tried again at the next tick
-          // Once per failure streak, not every second.
-          if (!warned && !leaving.current) toast('warning', t('db.tab_state_save_failed'), errorMessage(e));
-          warned = true;
-        });
-    };
-    const id = setInterval(save, 1000);
-    window.addEventListener('pagehide', save);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener('pagehide', save);
-    };
-  }, [tabId]);
-
-  // Keep the current inner tab visible in the bar.
-  useEffect(() => {
-    if (!current) return;
-    tabBar.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(current)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [current, tabs.length]);
-
-  const tabLabel = (x: InnerTab): { label: string; hint?: string } => {
-    switch (x.kind) {
-      case 'console':
-        return { label: t('db.console_2', { n: x.n, db: x.db }) };
-      case 'data':
-        return { label: x.table, hint: dataTabHint(dialect, x.db, x.schema) };
-      case 'ddl':
-        return { label: x.target.kind === 'database' || x.target.kind === 'role' || x.target.kind === 'schema' ? x.target.name : x.target.name.replace(/\(.*$/, '()'), hint: t('db.ddl') };
-      case 'props':
-        return { label: x.table, hint: t('db.properties') };
-      case 'role':
-        return { label: x.role === null ? t('db.new_role') : x.role, hint: t('db.role') };
-    }
-  };
-
-  const tabIcon = (x: InnerTab) => {
-    switch (x.kind) {
-      case 'console':
-        return <SquareTerminal size={14} className="db-ico-console" />;
-      case 'data':
-        return <Table2 size={14} className="db-ico-table" />;
-      case 'ddl':
-        return <FileCode size={14} className="db-ico-ddl" />;
-      case 'props':
-        return <TableProperties size={14} className="db-ico-table" />;
-      case 'role':
-        return <User size={14} className="db-ico-role" />;
-    }
-  };
-
-  // Keyboard of the inner tabs: arrows / Home / End move, Delete closes.
-  const focusInner = (id: string) => {
-    setCurrent(id);
-    requestAnimationFrame(() => tabBar.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)?.focus());
-  };
-  const onTabKey = (e: ReactKeyboardEvent, id: string) => {
-    if (e.target !== e.currentTarget) return;
-    const ids = tabs.map((x) => x.id);
-    const i = ids.indexOf(id);
-    switch (e.key) {
-      case 'ArrowRight':
-        focusInner(ids[(i + 1) % ids.length]);
-        break;
-      case 'ArrowLeft':
-        focusInner(ids[(i - 1 + ids.length) % ids.length]);
-        break;
-      case 'Home':
-        focusInner(ids[0]);
-        break;
-      case 'End':
-        focusInner(ids[ids.length - 1]);
-        break;
-      case 'Delete':
-        closeTab(id);
-        break;
-      default:
-        return;
-    }
-    e.preventDefault();
-  };
-
-  // Server information (popover of the title).
-  const serverInfo = () =>
-    server && (
-      <dl className="kv">
-        <dt>{t('db.server_version')}</dt>
-        <dd>
-          {serverName} {server.version}
-        </dd>
-        <dt>{t('db.current_user')}</dt>
-        <dd>
-          {server.currentUser}
-          {server.superuser && <span className="db-badge warn">{t('db.superuser')}</span>}
-        </dd>
-        <dt>{t('db.selected_database')}</dt>
-        <dd>{currentDb || '—'}</dd>
-        <dt>{t('db.default_database')}</dt>
-        <dd>{server.defaultDatabase || '—'}</dd>
-        <dt>{t('common.databases')}</dt>
-        <dd>
-          {databases.length ? databases.map((d) => `${d.name}${d.sizeBytes >= 0 ? ` (${formatSize(d.sizeBytes)})` : ''}`).join(', ') : '—'}
-        </dd>
-      </dl>
-    );
 
   // ------------------------------------------------------------ splitter
   const drag = useDragResize();
+  const maxWidth = () => body.current!.getBoundingClientRect().width * 0.7;
   const startSplit = (e: ReactMouseEvent) => {
     const box = body.current!.getBoundingClientRect();
-    drag(e, (ev) => setWidth(Math.max(180, Math.min(box.width * 0.7, ev.clientX - box.left))));
+    drag(e, (ev) => setWidth(Math.max(MIN_EXPLORER, Math.min(box.width * 0.7, ev.clientX - box.left))));
+  };
+  const keySplit = (e: ReactKeyboardEvent) => {
+    const step = splitterStep(e, 'vertical');
+    if (!step) return;
+    e.preventDefault();
+    setWidth((w) => Math.max(MIN_EXPLORER, Math.min(maxWidth(), w + step * SPLIT_STEP)));
   };
 
   const connected = status === 'connected';
@@ -581,64 +222,12 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
         status={status}
         protocol={dialect}
         titleText={title}
-        title={
-          <PopoverButton className="db-title-btn" label={t('db.server_information')} title={title} disabled={!server} content={serverInfo}>
-            <span className="db-title-text">{title}</span>
-            <ChevronDown size={14} />
-          </PopoverButton>
-        }
-        center={
-          <div
-            className="db-tabbar"
-            role="tablist"
-            aria-label={t('db.open_tabs')}
-            ref={tabBar}
-            onWheel={(e) => {
-              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-            }}
-          >
-            {tabs.map((x) => {
-              const { label, hint } = tabLabel(x);
-              const on = current === x.id;
-              return (
-                <div
-                  key={x.id}
-                  data-tab={x.id}
-                  role="tab"
-                  aria-selected={on}
-                  tabIndex={on ? 0 : -1}
-                  className={`db-itab ${on ? 'on' : ''}`}
-                  title={hint ? `${label} — ${hint}` : label}
-                  onKeyDown={(e) => onTabKey(e, x.id)}
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      closeTab(x.id);
-                    } else if (e.button === 0) setCurrent(x.id);
-                  }}
-                >
-                  {tabIcon(x)}
-                  <span className="db-itab-label">{label}</span>
-                  {hint && <span className="db-itab-hint">{hint}</span>}
-                  <button
-                    className="db-itab-close"
-                    tabIndex={-1}
-                    title={t('common.close')}
-                    aria-label={t('common.close')}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={() => closeTab(x.id)}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        }
+        title={<ServerInfoPopover title={title} server={server} serverName={serverName} currentDb={currentDb} databases={databases} />}
+        center={<InnerTabBar tabs={tabs} current={current} onSelect={setCurrent} onClose={closeTab} />}
       >
         <IconButton icon={<RefreshCw size={14} />} label={t('db.refresh_explorer_shift_f5', { key: shortcutLabel('Shift+F5') })} disabled={!connected || detached} onClick={() => explorer.current?.refreshAll()} />
         <IconButton icon={<Plus size={16} />} label={t('db.new_sql_console_in', { db: currentDb })} disabled={!connected || detached} onClick={() => openConsole(currentDb)} />
-        <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: cliName(dialect), db: currentDb || '—' })} disabled={!connected || detached} onClick={() => onOpenPsql(currentDb)} />
+        <IconButton icon={<Terminal size={14} />} label={t('db.open_cli_on', { cli: capsOf(dialect).cli, db: currentDb || '—' })} disabled={!connected || detached} onClick={() => onOpenPsql(currentDb)} />
         {inWindow || detached ? (
           <IconButton icon={<MonitorUp size={16} />} label={t('rdp.reattach')} onClick={inWindow ? reattach : onAttach} />
         ) : (
@@ -683,7 +272,7 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
             server={server}
             handleRef={explorer}
             onSelectDb={setSelectedDb}
-            onDatabases={setDatabases}
+            onDatabases={conn.setDatabases}
             onOpenData={openData}
             onOpenProperties={openProps}
             onOpenDdl={openDdl}
@@ -693,92 +282,39 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
             initialState={explorerInit.current}
           />
         </div>
-        <div className="db-splitter" onMouseDown={startSplit} />
+        <div
+          className="db-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('db.resize_explorer')}
+          aria-valuenow={Math.round(width)}
+          aria-valuemin={MIN_EXPLORER}
+          aria-valuemax={body.current ? Math.round(maxWidth()) : undefined}
+          tabIndex={0}
+          onMouseDown={startSplit}
+          onKeyDown={keySplit}
+        />
         <div className="db-right">
           <div className="db-pages">
-            {tabs.length === 0 && (
-              <div className="db-welcome">
-                <SquareTerminal size={20} />
-                <strong>{t('db.no_open_tabs')}</strong>
-                <span className="muted">{t('db.double_click_table_to')}</span>
-                <button className="btn small primary" disabled={!connected} onClick={() => openConsole(currentDb)}>
-                  <SquareTerminal size={14} /> {t('db.new_console_in', { db: currentDb })}
-                </button>
-                <ul className="db-shortcuts muted">
-                  <li><kbd>{shortcutLabel('Enter')}</kbd> {t('db.open_selected_item')}</li>
-                  <li><kbd>{shortcutLabel('F4')}</kbd> {t('db.data_or_ddl')}</li>
-                  <li><kbd>{shortcutLabel('Mod+Enter')}</kbd> {t('db.new_console_2')}</li>
-                  <li><kbd>{shortcutLabel('F5')}</kbd> {t('db.refresh_node')}</li>
-                  <li><kbd>{shortcutLabel('F2')}</kbd> {t('db.rename')}</li>
-                </ul>
-              </div>
-            )}
-            {tabs.map((x) => {
-              const on = active && current === x.id;
-              return (
-                <div key={x.id} className="db-page" style={{ display: current === x.id ? 'flex' : 'none' }}>
-                  {x.kind === 'console' && (
-                    <SqlConsole
-                      tabId={tabId}
-                      consoleId={x.consoleId}
-                      db={x.db}
-                      databases={dbNames.includes(x.db) ? dbNames : [x.db, ...dbNames]}
-                      onDbChange={(db) => updateTab(x.id, (tab) => (tab.kind === 'console' ? { ...tab, db } : tab))}
-                      initialSql={x.initialSql}
-                      initialAutoCommit={x.autoCommit}
-                      initialTx={x.txStatus}
-                      stateRef={(get) => (get ? consoleStates.current.set(x.consoleId, get) : consoleStates.current.delete(x.consoleId))}
-                      active={on}
-                    />
-                  )}
-                  {x.kind === 'data' && (
-                    <DataEditor
-                      tabId={tabId}
-                      db={x.db}
-                      schema={x.schema}
-                      table={x.table}
-                      kind={x.relKind}
-                      active={on}
-                      onOpenConsole={(sql) => openConsole(x.db, sql)}
-                      onDirty={(d) => markDirty(x.id, d)}
-                    />
-                  )}
-                  {x.kind === 'ddl' && (
-                    <DdlView tabId={tabId} db={x.target.db} kind={x.target.kind} schema={x.target.schema} name={x.target.name} active onOpenConsole={openConsole} />
-                  )}
-                  {x.kind === 'props' && (
-                    <PropertiesView
-                      tabId={tabId}
-                      db={x.db}
-                      schema={x.schema}
-                      table={x.table}
-                      active
-                      onOpenData={(d) => openData(x.db, d.schema, d.name, d.kind)}
-                      onOpenDdl={(kind) => openDdl({ db: x.db, kind, schema: x.schema, name: x.table })}
-                    />
-                  )}
-                  {x.kind === 'role' && (
-                    <RoleEditorFor
-                      dialect={dialect}
-                      tabId={tabId}
-                      role={x.role}
-                      db={server?.defaultDatabase || currentDb}
-                      active
-                      onSaved={(name) => {
-                        explorer.current?.refreshRoles();
-                        if (x.role === null) {
-                          // The creation tab becomes the editor of the new role.
-                          const id = `role:${name}`;
-                          setTabs((l) => (l.some((y) => y.id === id) ? l.filter((y) => y.id !== x.id) : l.map((y) => (y.id === x.id ? { id, kind: 'role', role: name } : y))));
-                          setCurrent(id);
-                        }
-                      }}
-                      onOpenConsole={openConsole}
-                    />
-                  )}
-                </div>
-              );
-            })}
+            {tabs.length === 0 && <DbWelcome connected={connected} db={currentDb} onNewConsole={() => openConsole(currentDb)} />}
+            {tabs.map((x) => (
+              <InnerTabPage
+                key={x.id}
+                tabId={tabId}
+                tab={x}
+                shown={current === x.id}
+                active={active && current === x.id}
+                dbNames={dbNames}
+                roleDb={server?.defaultDatabase || currentDb}
+                consoleStates={consoleStates.current}
+                updateTab={updateTab}
+                markDirty={markDirty}
+                onOpenConsole={openConsole}
+                onOpenData={openData}
+                onOpenDdl={openDdl}
+                onRoleSaved={onRoleSaved}
+              />
+            ))}
           </div>
         </div>
       </div>
@@ -786,10 +322,4 @@ export default function DbTab({ tabId, connectionId, title, active, onStatus, on
     </div>
     </DialectContext.Provider>
   );
-}
-
-/** Role editor of the dialect: PostgreSQL roles, MySQL / Oracle accounts. */
-function RoleEditorFor(p: RoleEditorProps & { dialect: Dialect }) {
-  const { dialect, ...props } = p;
-  return dialect !== 'postgres' ? <AccountEditor {...props} /> : <RoleEditor {...props} />;
 }

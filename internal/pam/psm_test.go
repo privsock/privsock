@@ -15,6 +15,7 @@ import (
 // asked with "* / *" and a gateway exists, the RDP file to the PSM server
 // otherwise (whatever the Accept header).
 type fakeVault struct {
+	restStub
 	gateway bool
 	status  int
 	body    string

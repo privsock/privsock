@@ -11,8 +11,7 @@ import type { CustomTheme } from './terminal/themes';
 /** psm: a vaulted account that only opens through PSM (website, application…: no gateway protocol). */
 export type Protocol = 'rdp' | 'ssh' | 'postgres' | 'mysql' | 'oracle' | 'psm';
 
-/** Database protocols (opened in a database tab). */
-export const isDatabase = (p: Protocol) => p === 'postgres' || p === 'mysql' || p === 'oracle';
+export { isDatabase } from './protocols';
 
 /**
  * A generated binding type with some fields narrowed (Go strings to the
@@ -217,8 +216,6 @@ export const api = {
   listNetworks: (tenant: string) => Go.ListNetworks(tenant).then((l): PamNetwork[] => (l ?? []).map((n) => ({ ...n, pools: n.pools ?? [] }))),
   /** Network of a connection chosen on this computer ("" clears it); a local entry gets it in its own field. */
   setNetworkOverride: (connectionId: string, network: string) => Go.SetNetworkOverride(connectionId, network),
-  /** Default network of a tenant's targets without one ("" removes it). */
-  setDefaultNetwork: (tenant: string, network: string) => Go.SetDefaultNetwork(tenant, network),
   listViews: () => Go.ListViews().then((l) => (l ?? []).map(toView)),
   /** Creates (id "") or replaces a view; returns it as saved (IDs generated, names trimmed). */
   saveView: (v: CustomView) => Go.SaveView(v satisfies Store.View).then(toView),

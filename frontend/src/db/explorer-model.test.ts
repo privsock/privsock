@@ -9,17 +9,14 @@ import {
   ddlTarget,
   formatRows,
   formatSize,
-  groupId,
   groupLabel,
   groupOf,
   hasData,
   hasDetails,
-  isQueryFailure,
   isTableKind,
   list,
   loadable,
   queryErrorText,
-  relationId,
   relationKindLabel,
   ROLES_ID,
   ROOT_ID,
@@ -74,12 +71,6 @@ describe('query errors', () => {
     );
   });
 
-  it('detects failed results', () => {
-    expect(isQueryFailure(null)).toBe(false);
-    expect(isQueryFailure({ sets: [], notices: null, txStatus: 'idle', error: null })).toBe(false);
-    expect(isQueryFailure({ sets: null, notices: null, txStatus: 'failed', error: { message: 'x', detail: '', hint: '', code: '', position: 0 } })).toBe(true);
-  });
-
   it('turns null lists into empty arrays', () => {
     expect(list(null)).toEqual([]);
     expect(list([1])).toEqual([1]);
@@ -126,14 +117,6 @@ describe('node ids', () => {
     // A database "a/b" and a database "a" with a child "b" must not collide.
     expect(databaseId('a/b')).not.toBe(childId(databaseId('a'), 'b'));
     expect(schemaId('db', 'x')).not.toBe(schemaId('db:x', ''));
-  });
-
-  it('places relations under the group of their kind', () => {
-    const s = schemaId('shop', 'public');
-    expect(relationId('shop', 'public', rel('orders', 'table'))).toBe(childId(groupId(s, 'tables'), 'r:orders'));
-    expect(relationId('shop', 'public', rel('v', 'view'))).toBe(childId(groupId(s, 'views'), 'r:v'));
-    // Same name, different kinds: different nodes.
-    expect(relationId('shop', 'public', rel('x', 'table'))).not.toBe(relationId('shop', 'public', rel('x', 'sequence')));
   });
 });
 

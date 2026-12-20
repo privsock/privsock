@@ -7,7 +7,6 @@ import { Advanced, SettingsTabProps } from './common';
 
 /** Settings → General: appearance, tray, PAM tenant, diagnostics. */
 export default function GeneralSettings({ s, set }: SettingsTabProps) {
-  const toast = useToast();
   return (
     <>
       <h4>{t('dialogs.appearance')}</h4>
@@ -59,6 +58,17 @@ export default function GeneralSettings({ s, set }: SettingsTabProps) {
         <input value={s.identityUrl} onChange={(e) => set('identityUrl', e.target.value)} placeholder={t('common.identity_url_placeholder')} spellCheck={false} />
       </label>
 
+      <DiagnosticsSection s={s} set={set} />
+      </Advanced>
+    </>
+  );
+}
+
+/** Diagnostic logs: the option, the logs folder, clearing them, the report. */
+function DiagnosticsSection({ s, set }: Pick<SettingsTabProps, 's' | 'set'>) {
+  const toast = useToast();
+  return (
+    <>
       <h4>{t('dialogs.diagnostics')}</h4>
       <label className="check">
         <input type="checkbox" checked={!!s.diagnostics} onChange={(e) => set('diagnostics', e.target.checked)} />{' '}
@@ -94,7 +104,6 @@ export default function GeneralSettings({ s, set }: SettingsTabProps) {
           <FileArchive size={14} /> {t('dialogs.create_report')}
         </button>
       </div>
-      </Advanced>
     </>
   );
 }

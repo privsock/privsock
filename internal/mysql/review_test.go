@@ -35,12 +35,17 @@ func TestParseGrantee(t *testing.T) {
 }
 
 func TestKeyCondition(t *testing.T) {
-	prev, stmt, args, err := keyCondition([]string{"id", "k", "n"}, map[string]interface{}{"id": "1", "k": nil, "n": float64(2)}, false)
-	if err != nil || prev != "`id` = '1' AND `k` IS NULL AND `n` = '2'" || stmt != "`id` = ? AND `k` IS NULL AND `n` = ?" ||
-		len(args) != 2 || args[0] != "1" || args[1] != "2" {
-		t.Fatalf("%q %q %v %v", prev, stmt, args, err)
+	stmts, err := sqldb.BuildChanges(changeDialect(false), "t", nil, []string{"id", "k", "n"},
+		[]sqldb.RowChange{{Kind: "delete", Key: map[string]interface{}{"id": "1", "k": nil, "n": float64(2)}}})
+	if err != nil || len(stmts) != 1 {
+		t.Fatal(stmts, err)
 	}
-	if _, _, _, err := keyCondition([]string{"id"}, map[string]interface{}{}, false); err == nil {
+	prev, stmt, args := stmts[0].Preview, stmts[0].SQL, stmts[0].Args
+	if prev != "DELETE FROM t\nWHERE `id` = '1' AND `k` IS NULL AND `n` = '2';" || stmt != "DELETE FROM t WHERE `id` = ? AND `k` IS NULL AND `n` = ?" ||
+		len(args) != 2 || args[0] != "1" || args[1] != "2" {
+		t.Fatalf("%q %q %v", prev, stmt, args)
+	}
+	if _, err := sqldb.BuildChanges(changeDialect(false), "t", nil, []string{"id"}, []sqldb.RowChange{{Kind: "delete", Key: map[string]interface{}{}}}); err == nil {
 		t.Fatal("missing key value accepted")
 	}
 }
@@ -228,7 +233,7 @@ func TestNonServerErrorKeepsTransaction(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	refused := errors.New("sql: refused by the driver")
-	statementRunner = func(ctx context.Context, conn *sql.Conn, stmt string, maxRows int) ([]ResultSet, []string, *QueryError, error) {
+	statementRunner = func(ctx context.Context, conn *sql.Conn, stmt string, maxRows int) ([]sqldb.ResultSet, []string, *sqldb.QueryError, error) {
 		if strings.Contains(stmt, "refuse me") {
 			return nil, nil, nil, refused
 		}
@@ -264,10 +269,10 @@ func TestQueryCanceledBeforeConnecting(t *testing.T) {
 // Two concurrent Open of the same tab: the tab stored first is closed.
 func TestStoreClosesReplacedTab(t *testing.T) {
 	m := NewManager()
-	a := &tab{pools: map[string]*sql.DB{}, consoles: map[string]*console{}}
-	b := &tab{pools: map[string]*sql.DB{}, consoles: map[string]*console{}}
-	m.store("t", a)
-	m.store("t", b)
+	a := &tab{pools: map[string]*sql.DB{}}
+	b := &tab{pools: map[string]*sql.DB{}}
+	m.tabs.Put("t", a)
+	m.tabs.Put("t", b)
 	if !a.closed || b.closed {
 		t.Fatalf("closed: first %v, second %v", a.closed, b.closed)
 	}
@@ -276,7 +281,7 @@ func TestStoreClosesReplacedTab(t *testing.T) {
 // "" is the default database of the tab: the pool Open created.
 func TestDefaultPool(t *testing.T) {
 	m, tab := openTab(t)
-	tb, _ := m.tab(tab)
+	tb, _ := m.tabs.Get(tab)
 	p1, _ := tb.pool("")
 	p2, _ := tb.pool("shop")
 	if p1 != p2 || len(tb.pools) != 1 {
@@ -294,13 +299,11 @@ func waitOnServer(t *testing.T, m *Manager, tab, consoleID, text string) {
 }
 
 func onServer(m *Manager, tab, consoleID, text string) error {
-	tb, _ := m.tab(tab)
+	tb, _ := m.tabs.Get(tab)
 	pool, _ := tb.pool("")
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		tb.mu.Lock()
-		c := tb.consoles[consoleID]
-		tb.mu.Unlock()
+		c, _ := tb.consoles.Get(consoleID)
 		var id int64
 		if c != nil {
 			c.cancelMu.Lock()
@@ -375,7 +378,7 @@ func TestCancelDoesNotKillNextStatement(t *testing.T) {
 	proceed := make(chan struct{})
 	beforeKill = func() { <-proceed }
 	defer func() { beforeKill = nil }()
-	first := make(chan QueryResult, 1)
+	first := make(chan sqldb.QueryResult, 1)
 	go func() {
 		res, _ := m.Query(ctx, tab, "c", "shop", "SELECT SLEEP(0.5)", 10)
 		first <- res
@@ -383,7 +386,7 @@ func TestCancelDoesNotKillNextStatement(t *testing.T) {
 	waitOnServer(t, m, tab, "c", "SLEEP(0.5)")
 	m.Cancel(tab, "c") // KILL QUERY held back until the next statement runs
 	<-first
-	second := make(chan QueryResult, 1)
+	second := make(chan sqldb.QueryResult, 1)
 	go func() {
 		res, _ := m.Query(ctx, tab, "c", "shop", "SELECT SLEEP(1), 'second'", 10)
 		second <- res
@@ -465,7 +468,7 @@ func TestScanErrorReported(t *testing.T) {
 // variables) on the pooled connections of the explorer and data editors.
 func TestExecLeavesNoSessionState(t *testing.T) {
 	m, tab := openTab(t)
-	tb, _ := m.tab(tab)
+	tb, _ := m.tabs.Get(tab)
 	pool, _ := tb.pool("")
 	pool.SetMaxOpenConns(1) // Exec takes the connection the explorer uses next
 	defer pool.SetMaxOpenConns(poolMaxConns)
@@ -512,7 +515,7 @@ func TestOpenReadsSQLMode(t *testing.T) {
 	defer s.Stop()
 	host, port, _ := net.SplitHostPort(s.Addr)
 	p, _ := strconv.Atoi(port)
-	params := ConnParams{Host: host, Port: p, User: "root", Database: "shop", SSLMode: "disable"}
+	params := sqldb.ConnParams{Host: host, Port: p, User: "root", Database: "shop", SSLMode: "disable"}
 	op := sqldb.Operation{Kind: "create_role", Role: &sqldb.RoleDef{Name: "app", Password: `a\b`, Login: true}}
 	for _, nbe := range []bool{false, true} {
 		if nbe {
@@ -601,7 +604,7 @@ func failingTab(t *testing.T, fail string) (*Manager, string) {
 	db := sql.OpenDB(failingConnector{fail: fail})
 	t.Cleanup(func() { db.Close() })
 	m := NewManager()
-	m.store("f", &tab{pools: map[string]*sql.DB{"": db}, consoles: map[string]*console{}})
+	m.tabs.Put("f", &tab{pools: map[string]*sql.DB{"": db}})
 	return m, "f"
 }
 
@@ -653,7 +656,7 @@ func TestConsoleConnectionLost(t *testing.T) {
 	if err != nil || res.Error != nil || res.TxStatus != "transaction" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	tb, _ := m.tab(tab)
+	tb, _ := m.tabs.Get(tab)
 	c, _ := tb.console("c")
 	c.cancelMu.Lock()
 	id := c.connID

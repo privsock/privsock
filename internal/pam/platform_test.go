@@ -93,7 +93,7 @@ func TestPlatformListAssetsPages(t *testing.T) {
 		}
 	}
 	// ListAssets is the same without progress.
-	if list, err := c.ListAssets(); err != nil || len(list) != 120 {
+	if list, err := c.ListAssetsProgress(nil); err != nil || len(list) != 120 {
 		t.Fatalf("ListAssets: %d %v", len(list), err)
 	}
 }
@@ -124,7 +124,7 @@ func TestPlatformListAssetsErrors(t *testing.T) {
 
 	// A portal giving the same token again (cycle): an error.
 	ten.On(pamtest.ServicePortal, "GET", "/api/assets", pamtest.Reply(200, `{"assets":[{"assetId":"x","protocol":"ssh","address":"h"}],"nextToken":"p50"}`))
-	_, err = c.ListAssets()
+	_, err = c.ListAssetsProgress(nil)
 	wantErrContains(t, "cycle", err, "same page token")
 
 	for name, reply := range map[string]pamtest.Handler{
@@ -136,12 +136,12 @@ func TestPlatformListAssetsErrors(t *testing.T) {
 		"bad items": pamtest.Reply(200, `{"assets":[1]}`),
 	} {
 		ten.On(pamtest.ServicePortal, "GET", "/api/assets", reply)
-		if list, err := c.ListAssets(); err == nil {
+		if list, err := c.ListAssetsProgress(nil); err == nil {
 			t.Errorf("%s: no error (%d assets)", name, len(list))
 		}
 	}
 	ten.On(pamtest.ServicePortal, "GET", "/api/assets", nil)
-	if list, err := c.ListAssets(); err != nil || len(list) != 140 {
+	if list, err := c.ListAssetsProgress(nil); err != nil || len(list) != 140 {
 		t.Fatalf("after the errors: %d %v", len(list), err)
 	}
 }
@@ -154,7 +154,7 @@ func TestPlatformRefreshOn401(t *testing.T) {
 	c := clientOf(t, ten)
 	before, _ := c.PlatformToken()
 	ten.RevokeTokens()
-	list, err := c.ListAssets()
+	list, err := c.ListAssetsProgress(nil)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("%d %v", len(list), err)
 	}
@@ -167,7 +167,7 @@ func TestPlatformRefreshOn401(t *testing.T) {
 	// The refresh refused as well: the session is over.
 	ten.Update(func(ten *pamtest.Tenant) { ten.Identity.RefuseRefresh = true })
 	ten.RevokeTokens()
-	if _, err := c.ListAssets(); err == nil {
+	if _, err := c.ListAssetsProgress(nil); err == nil {
 		t.Fatal("revoked token and refused refresh accepted")
 	}
 }
@@ -206,7 +206,7 @@ func TestPlatformRenew(t *testing.T) {
 	err = c2.Renew()
 	wantErrContains(t, "refused refresh", err, "sign in again")
 	for name, call := range map[string]func() error{
-		"assets":   func() error { _, err := c2.ListAssets(); return err },
+		"assets":   func() error { _, err := c2.ListAssetsProgress(nil); return err },
 		"password": func() error { _, err := c2.MFACachingPassword(); return err },
 		"token":    func() error { _, err := c2.PlatformToken(); return err },
 		"networks": func() error { _, err := c2.ListNetworks(); return err },

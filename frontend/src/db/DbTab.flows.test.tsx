@@ -328,3 +328,38 @@ describe('DbTab explorer and data editor', () => {
     await waitFor(() => expect(screen.queryByRole('tab', { name: /orders/ })).toBeNull());
   });
 });
+
+describe('DbTab explorer splitter', () => {
+  it('resizes the explorer with the arrows and the mouse, between 180 px and 70 % of the tab', async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+    try {
+      renderTab();
+      await waitFor(() => expect(dbm.open).toHaveBeenCalled());
+      const sep = screen.getByRole('separator', { name: tr('db.resize_explorer') });
+      const left = () => document.querySelector<HTMLElement>('.db-left')!.style.width;
+      expect(sep.getAttribute('aria-orientation')).toBe('vertical');
+      expect(sep.tabIndex).toBe(0);
+      expect(sep.getAttribute('aria-valuenow')).toBe('300');
+      fireEvent.keyDown(sep, { key: 'ArrowRight' });
+      expect(left()).toBe('316px');
+      expect(sep.getAttribute('aria-valuenow')).toBe('316');
+      expect(sep.getAttribute('aria-valuemin')).toBe('180');
+      expect(sep.getAttribute('aria-valuemax')).toBe('700');
+      // Not this splitter's axis.
+      fireEvent.keyDown(sep, { key: 'ArrowDown' });
+      expect(left()).toBe('316px');
+      for (let i = 0; i < 20; i++) fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+      expect(left()).toBe('180px');
+      fireEvent.mouseDown(sep, { clientX: 180 });
+      fireEvent.mouseMove(window, { clientX: 500 });
+      expect(left()).toBe('500px');
+      fireEvent.mouseMove(window, { clientX: 950 });
+      expect(left()).toBe('700px');
+      fireEvent.mouseUp(window);
+      for (let i = 0; i < 3; i++) fireEvent.keyDown(sep, { key: 'ArrowRight' });
+      expect(left()).toBe('700px');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});

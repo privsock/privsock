@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"privsock/internal/i18n"
-	"privsock/internal/launch"
+	"privsock/internal/osutil"
 	"privsock/internal/pam"
 	"privsock/internal/psmwindow"
 )
@@ -38,7 +38,7 @@ var (
 	closePSMWindow     = psmwindow.Close
 	// openWithSystem opens the browser fallback page, and the .rdp files
 	// when there is no FreeRDP client (replaced in the tests).
-	openWithSystem = launch.OpenWithSystem
+	openWithSystem = osutil.OpenWithSystem
 )
 
 // psmTicketTTL is how long the request of a tab without session window is
@@ -218,11 +218,11 @@ func (a *App) PSMOpenInBrowser(tabID string) error {
 	if !ok || time.Now().After(t.expires) {
 		return i18n.Error("app.psm_request_expired")
 	}
-	page, err := launch.PSMGatewayPage(t.name, t.url, t.request)
+	page, err := psmwindow.BrowserPage(t.name, t.url, t.request)
 	if err != nil {
 		return err
 	}
-	path, err := launch.WriteSecretFile("privsock-psm-*.html", page, psmPageTTL)
+	path, err := osutil.WriteSecretFile("privsock-psm-*.html", page, psmPageTTL)
 	if err != nil {
 		return err
 	}

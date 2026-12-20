@@ -195,14 +195,14 @@ func TestResolveIdentityURLExplicit(t *testing.T) {
 		"Http://acme.id.example.com":   "https://acme.id.example.com",
 	}
 	for in, want := range cases {
-		got, err := ResolveIdentityURL("whatever", "", in)
+		got, err := resolveIdentityURL("whatever", "", in)
 		if err != nil || got != want {
-			t.Errorf("ResolveIdentityURL(%q) = %q, %v; want %q", in, got, err, want)
+			t.Errorf("resolveIdentityURL(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
 	// No URL, no subdomain and no suffix in the user name: nothing to discover
 	// (and no network call).
-	if _, err := ResolveIdentityURL("john", "", ""); err == nil {
+	if _, err := resolveIdentityURL("john", "", ""); err == nil {
 		t.Fatal("a user name without suffix must be reported")
 	}
 }

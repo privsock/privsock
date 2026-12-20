@@ -42,21 +42,11 @@ type console struct {
 }
 
 func (t *tab) console(id string) (*console, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return nil, errNotConnected()
-	}
-	c := t.consoles[id]
-	if c == nil {
-		c = &console{auto: true}
-		t.consoles[id] = c
-	}
-	return c, nil
+	return t.consoles.GetOrCreate(id, func() *console { return &console{auto: true} })
 }
 
 func (m *Manager) console(tabID, consoleID string) (*tab, *console, error) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,7 +60,8 @@ func (c *console) setCancel(f context.CancelFunc) {
 	c.cancelMu.Unlock()
 }
 
-func (c *console) close() {
+// Close cancels the running statement and closes the connection.
+func (c *console) Close() {
 	c.cancelMu.Lock()
 	if c.cancel != nil {
 		c.cancel()
@@ -103,7 +94,7 @@ func (c *console) dropConn() {
 // (Cancel of the console) or after the connection timeout.
 func (c *console) ensureConn(ctx context.Context, t *tab) error {
 	if c.closed {
-		return errNotConnected()
+		return sqldb.ErrNotConnected()
 	}
 	if c.conn == nil {
 		db := openDB(t.params, 1)
@@ -143,10 +134,10 @@ func (c *console) q() querier {
 // Query runs a script in a console (SQL and PL/SQL, split as SQL*Plus does).
 // At most maxRows rows are kept per result set. Errors of the statements are
 // returned in QueryResult.Error, the error return is for connection problems.
-func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string, maxRows int) (QueryResult, error) {
+func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string, maxRows int) (sqldb.QueryResult, error) {
 	t, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -158,9 +149,9 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 		cancel()
 	}()
 	if err := c.ensureConn(ctx, t); err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}}
 	for _, st := range splitStatements(script) {
 		sets, notices, qerr, err := runStatement(ctx, c.q(), st, maxRows)
 		if err != nil {
@@ -168,21 +159,19 @@ func (m *Manager) Query(ctx context.Context, tabID, consoleID, db, script string
 				return c.lost(err)
 			}
 			// Refused by the driver: the session (and its transaction) goes on.
-			qerr = &QueryError{Message: i18n.Tf("oracle.request_failed", err)}
+			qerr = &sqldb.QueryError{Message: i18n.Tf("oracle.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)
 		if !c.auto {
-			c.inTx = !endsTransaction(st.SQL)
+			c.inTx = !sqldb.EndsTransaction(st.SQL)
 			if !c.inTx {
 				// COMMIT / ROLLBACK typed in the console: a new transaction follows.
 				c.restartTx()
 			}
 		}
 		if qerr != nil {
-			if qerr.Position > 0 {
-				qerr.Position += utf8.RuneCountInString(script[:st.Offset])
-			}
+			qerr.Position = st.ScriptPosition(script, qerr.Position)
 			res.Error = qerr
 			break
 		}
@@ -209,15 +198,9 @@ func (c *console) restartTx() {
 	}
 }
 
-var reEndTx = regexp.MustCompile(`(?i)^\s*(COMMIT|ROLLBACK)\b`)
-
-func endsTransaction(stmt string) bool {
-	return reEndTx.MatchString(stmt) && !strings.Contains(strings.ToUpper(stmt), "TO SAVEPOINT")
-}
-
-func (c *console) lost(err error) (QueryResult, error) {
+func (c *console) lost(err error) (sqldb.QueryResult, error) {
 	c.dropConn()
-	return QueryResult{}, i18n.Errorf("oracle.connection_lost", err)
+	return sqldb.QueryResult{}, i18n.Errorf("oracle.connection_lost", err)
 }
 
 // connErrorCodes are the Oracle errors that mean the session is gone
@@ -248,9 +231,9 @@ func returnsRows(stmt string) bool {
 // (DBMS_OUTPUT, PL/SQL compilation errors) and its error: a server error is
 // a QueryError (Position: 1-based, in the statement), the error return is for
 // connection problems.
-func runStatement(ctx context.Context, q querier, st statement, maxRows int) ([]ResultSet, []string, *QueryError, error) {
+func runStatement(ctx context.Context, q querier, st statement, maxRows int) ([]sqldb.ResultSet, []string, *sqldb.QueryError, error) {
 	start := time.Now()
-	var sets []ResultSet
+	var sets []sqldb.ResultSet
 	if returnsRows(st.SQL) {
 		set, err := querySet(ctx, q, st.SQL, maxRows)
 		if err != nil {
@@ -259,7 +242,7 @@ func runStatement(ctx context.Context, q querier, st statement, maxRows int) ([]
 			}
 			return nil, nil, nil, err
 		}
-		set.DurationMs = float64(time.Since(start).Microseconds()) / 1000
+		set.DurationMs = sqldb.Millis(time.Since(start))
 		sets = append(sets, set)
 	} else {
 		r, err := q.ExecContext(ctx, st.SQL)
@@ -279,8 +262,8 @@ func runStatement(ctx context.Context, q querier, st statement, maxRows int) ([]
 		if r != nil {
 			affected, _ = r.RowsAffected()
 		}
-		set := ResultSet{Command: commandTag(st.SQL, affected), Columns: []ResultColumn{}, RowsAffected: affected,
-			DurationMs: float64(time.Since(start).Microseconds()) / 1000}
+		set := sqldb.ResultSet{Command: commandTag(st.SQL, affected), Columns: []sqldb.ResultColumn{}, RowsAffected: affected,
+			DurationMs: sqldb.Millis(time.Since(start))}
 		sets = append(sets, set)
 		notices := output(q)
 		if st.PLSQL || compileErr {
@@ -292,17 +275,17 @@ func runStatement(ctx context.Context, q querier, st statement, maxRows int) ([]
 }
 
 // querySet reads the rows of a query as text.
-func querySet(ctx context.Context, q querier, query string, maxRows int) (ResultSet, error) {
+func querySet(ctx context.Context, q querier, query string, maxRows int) (sqldb.ResultSet, error) {
 	rows, err := q.QueryContext(ctx, query)
 	if err != nil {
-		return ResultSet{}, err
+		return sqldb.ResultSet{}, err
 	}
 	defer rows.Close()
 	cols, err := rows.ColumnTypes()
 	if err != nil {
-		return ResultSet{}, err
+		return sqldb.ResultSet{}, err
 	}
-	set := ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
+	set := sqldb.ResultSet{Columns: resultColumns(cols), Rows: [][]*string{}}
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	withTZ := make([]bool, len(cols))
@@ -316,7 +299,7 @@ func querySet(ctx context.Context, q querier, query string, maxRows int) (Result
 			continue
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return ResultSet{}, err
+			return sqldb.ResultSet{}, err
 		}
 		row := make([]*string, len(vals))
 		for i, v := range vals {
@@ -325,7 +308,7 @@ func querySet(ctx context.Context, q querier, query string, maxRows int) (Result
 		set.Rows = append(set.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return ResultSet{}, err
+		return sqldb.ResultSet{}, err
 	}
 	set.RowsAffected = int64(len(set.Rows))
 	set.Command = "SELECT " + strconv.Itoa(len(set.Rows))
@@ -416,31 +399,31 @@ func commandTag(stmt string, affected int64) string {
 
 // toQueryError converts a server error (nil for other errors); Position is
 // 1-based in the statement.
-func toQueryError(err error, stmt string) *QueryError {
+func toQueryError(err error, stmt string) *sqldb.QueryError {
 	var oe *network.OracleError
 	if errors.As(err, &oe) && !connErrorCodes[oe.ErrCode] {
-		q := &QueryError{Message: strings.TrimSpace(oe.ErrMsg), Code: fmt.Sprintf("ORA-%05d", oe.ErrCode)}
+		q := &sqldb.QueryError{Message: strings.TrimSpace(oe.ErrMsg), Code: fmt.Sprintf("ORA-%05d", oe.ErrCode)}
 		if p := oe.ErrPos(); p >= 0 && p <= len(stmt) {
 			q.Position = utf8.RuneCountInString(stmt[:p]) + 1
 		}
 		return q
 	}
 	if errors.Is(err, context.Canceled) {
-		return &QueryError{Message: i18n.T("oracle.query_canceled")}
+		return &sqldb.QueryError{Message: i18n.T("oracle.query_canceled")}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return &QueryError{Message: i18n.T("db.statement_timeout")}
+		return &sqldb.QueryError{Message: i18n.T("db.statement_timeout")}
 	}
 	return nil
 }
 
 var numericTypes = map[string]bool{"NUMBER": true, "FLOAT": true, "BINARY_FLOAT": true, "BINARY_DOUBLE": true, "INTEGER": true, "DECIMAL": true}
 
-func resultColumns(cols []*sql.ColumnType) []ResultColumn {
-	out := make([]ResultColumn, len(cols))
+func resultColumns(cols []*sql.ColumnType) []sqldb.ResultColumn {
+	out := make([]sqldb.ResultColumn, len(cols))
 	for i, c := range cols {
 		t := strings.ToUpper(c.DatabaseTypeName())
-		out[i] = ResultColumn{Name: c.Name(), Type: strings.ToLower(t), Numeric: numericTypes[t]}
+		out[i] = sqldb.ResultColumn{Name: c.Name(), Type: strings.ToLower(t), Numeric: numericTypes[t]}
 	}
 	return out
 }
@@ -448,14 +431,12 @@ func resultColumns(cols []*sql.ColumnType) []ResultColumn {
 // Cancel cancels the statement running in a console (an Oracle break: the
 // connection stays usable).
 func (m *Manager) Cancel(tabID, consoleID string) {
-	t, err := m.tab(tabID)
+	t, err := m.tabs.Get(tabID)
 	if err != nil {
 		return
 	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	t.mu.Unlock()
-	if c == nil {
+	c, err := t.consoles.Get(consoleID)
+	if err != nil {
 		return
 	}
 	c.cancelMu.Lock()
@@ -487,7 +468,7 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 			if isConnError(err) {
 				c.dropConn()
 			}
-			return i18n.Errorf("pg.commit_failed", err)
+			return i18n.Errorf("db.commit_failed", err)
 		}
 	}
 	c.auto = auto
@@ -496,23 +477,23 @@ func (m *Manager) SetAutoCommit(tabID, consoleID string, auto bool) error {
 }
 
 // Commit commits the transaction of a console.
-func (m *Manager) Commit(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Commit(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, true)
 }
 
 // Rollback rolls back the transaction of a console.
-func (m *Manager) Rollback(tabID, consoleID string) (QueryResult, error) {
+func (m *Manager) Rollback(tabID, consoleID string) (sqldb.QueryResult, error) {
 	return m.endTx(tabID, consoleID, false)
 }
 
-func (m *Manager) endTx(tabID, consoleID string, commit bool) (QueryResult, error) {
+func (m *Manager) endTx(tabID, consoleID string, commit bool) (sqldb.QueryResult, error) {
 	_, c, err := m.console(tabID, consoleID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	if c.tx == nil {
 		return res, nil
 	}
@@ -532,10 +513,10 @@ func (m *Manager) endTx(tabID, consoleID string, commit bool) (QueryResult, erro
 		case isConnError(err):
 			return c.lost(err)
 		default:
-			res.Error = &QueryError{Message: i18n.Tf("oracle.request_failed", err)}
+			res.Error = &sqldb.QueryError{Message: i18n.Tf("oracle.request_failed", err)}
 		}
 	}
-	res.Sets = append(res.Sets, ResultSet{Command: cmd, Columns: []ResultColumn{}, DurationMs: float64(time.Since(start).Microseconds()) / 1000})
+	res.Sets = append(res.Sets, sqldb.ResultSet{Command: cmd, Columns: []sqldb.ResultColumn{}, DurationMs: sqldb.Millis(time.Since(start))})
 	if !c.auto {
 		if tx, err := c.conn.BeginTx(context.Background(), nil); err == nil {
 			c.tx = tx
@@ -546,16 +527,8 @@ func (m *Manager) endTx(tabID, consoleID string, commit bool) (QueryResult, erro
 
 // CloseConsole closes the connection of a console (the server rolls back).
 func (m *Manager) CloseConsole(tabID, consoleID string) {
-	t, err := m.tab(tabID)
-	if err != nil {
-		return
-	}
-	t.mu.Lock()
-	c := t.consoles[consoleID]
-	delete(t.consoles, consoleID)
-	t.mu.Unlock()
-	if c != nil {
-		c.close()
+	if t, err := m.tabs.Get(tabID); err == nil {
+		t.consoles.Remove(consoleID)
 	}
 }
 
@@ -564,10 +537,10 @@ func (m *Manager) CloseConsole(tabID, consoleID string) {
 var execTimeout = 30 * time.Minute
 
 // Exec runs administration SQL statement by statement, each committed.
-func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
+func (m *Manager) Exec(tabID, db, script string) (sqldb.QueryResult, error) {
 	pool, err := m.poolOf(tabID)
 	if err != nil {
-		return QueryResult{}, err
+		return sqldb.QueryResult{}, err
 	}
 	ctx, cancelExec := context.WithTimeout(context.Background(), execTimeout)
 	defer cancelExec()
@@ -575,25 +548,23 @@ func (m *Manager) Exec(tabID, db, script string) (QueryResult, error) {
 	conn, err := pool.Conn(acq)
 	cancel()
 	if err != nil {
-		return QueryResult{}, connectError(err)
+		return sqldb.QueryResult{}, connectError(err)
 	}
 	defer conn.Close()
 	_, _ = conn.ExecContext(ctx, "BEGIN DBMS_OUTPUT.ENABLE(NULL); END;")
-	res := QueryResult{Sets: []ResultSet{}, Notices: []string{}, TxStatus: "idle"}
+	res := sqldb.QueryResult{Sets: []sqldb.ResultSet{}, Notices: []string{}, TxStatus: "idle"}
 	for _, st := range splitStatements(script) {
-		sets, notices, qerr, err := runStatement(ctx, conn, st, defaultPageSize)
+		sets, notices, qerr, err := runStatement(ctx, conn, st, sqldb.DefaultPageSize)
 		if err != nil {
 			if isConnError(err) {
-				return QueryResult{}, i18n.Errorf("oracle.connection_lost", err)
+				return sqldb.QueryResult{}, i18n.Errorf("oracle.connection_lost", err)
 			}
-			qerr = &QueryError{Message: i18n.Tf("oracle.request_failed", err)}
+			qerr = &sqldb.QueryError{Message: i18n.Tf("oracle.request_failed", err)}
 		}
 		res.Sets = append(res.Sets, sets...)
 		res.Notices = append(res.Notices, notices...)
 		if qerr != nil {
-			if qerr.Position > 0 {
-				qerr.Position += utf8.RuneCountInString(script[:st.Offset])
-			}
+			qerr.Position = st.ScriptPosition(script, qerr.Position)
 			res.Error = qerr
 			break
 		}

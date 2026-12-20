@@ -58,10 +58,10 @@ export function rotationFlags(notches: number, horizontal: boolean): number {
 }
 
 /** Scrolled pixels per notch sent (a mouse wheel notch of 100 px is two notches). */
-export const WHEEL_STEP_PX = 50;
+const WHEEL_STEP_PX = 50;
 /** WheelEvent.deltaMode lines and pages, in pixels (3 lines = one 100 px wheel notch). */
-export const WHEEL_LINE_PX = 100 / 3;
-export const WHEEL_PAGE_PX = 800;
+const WHEEL_LINE_PX = 100 / 3;
+const WHEEL_PAGE_PX = 800;
 /** Pause after which a wheel event starts a new gesture. */
 export const WHEEL_IDLE_MS = 200;
 /** Most notches sent for one event (a page or a huge delta). */

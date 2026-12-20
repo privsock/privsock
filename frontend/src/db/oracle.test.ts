@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { splitStatements, statementAt } from './console-split';
-import { cliName, dialectOf, qualifiedFor, quoteIdentFor, rowIdName, serverLabel } from './dialect';
+import { capsOf, dialectOf, qualifiedFor, quoteIdentFor, serverLabel } from './dialect';
 import { ddlTarget } from './explorer-model';
 import type { Routine } from './dbapi';
 
@@ -48,9 +48,9 @@ describe('Oracle dialect helpers', () => {
 
   it('labels the server and its client', () => {
     expect(serverLabel('oracle', '23.5.0.24.07')).toBe('Oracle');
-    expect(cliName('oracle')).toBe('sqlplus');
-    expect(rowIdName('oracle')).toBe('ROWID');
-    expect(rowIdName('postgres')).toBe('ctid');
+    expect(capsOf('oracle').cli).toBe('sqlplus');
+    expect(capsOf('oracle').rowId).toBe('ROWID');
+    expect(capsOf('postgres').rowId).toBe('ctid');
     expect(dialectOf('oracle')).toBe('oracle');
     expect(dialectOf(undefined)).toBe('postgres');
   });

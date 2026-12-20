@@ -207,9 +207,6 @@ export function viewRows(v: CustomView, byId: ReadonlyMap<string, Connection>, q
   return rows;
 }
 
-/** Number of connections of the view. */
-export const itemCount = (v: CustomView) => v.sections.reduce((n, s) => n + s.items.length, 0);
-
 /** Short label of a missing connection: its asset or entry ID. */
 export function missingLabel(id: string): string {
   const m = /^pam:([^:]*):(.+)$/.exec(id);

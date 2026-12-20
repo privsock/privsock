@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { api, errorMessage, ProxyCheck, ProxyMode, Settings } from '../../api';
+import { useLoad } from '../../db/useLoad';
 import { t } from '../../i18n';
-import { Modal } from '../Modal';
-import { useToast } from '../Toasts';
 import { SettingsTabProps } from './common';
+
+// The login page imports the dialog from here.
+export { ProxyDialog } from './ProxyDialog';
 
 /** What decided the route of a proxy test, as shown to the user. */
 function sourceLabel(source: ProxyCheck['source']): string {
@@ -36,46 +38,6 @@ export function proxySummary(s: Pick<Settings, 'proxyMode' | 'proxyUrl'>): strin
 /** Settings → Proxy: the network proxy of every connection, and a test of the edited (unsaved) values. */
 export default function ProxySettings({ s, set }: SettingsTabProps) {
   const mode: ProxyMode = s.proxyMode || 'system';
-  const [target, setTarget] = useState('');
-  const [placeholder, setPlaceholder] = useState('');
-  const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<ProxyCheck | { error: string } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .proxyTarget()
-      .then((h) => alive && setPlaceholder(h))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  // A result describes the values it was run with: a test still running
-  // when they change is ignored (generation of the request).
-  const gen = useRef(0);
-  useEffect(() => {
-    gen.current += 1;
-    setResult(null);
-    setTesting(false);
-  }, [mode, s.proxyUrl, s.proxyBypass]);
-
-  const test = async () => {
-    const g = ++gen.current;
-    setTesting(true);
-    setResult(null);
-    let r: ProxyCheck | { error: string };
-    try {
-      r = await api.checkProxy(mode, s.proxyUrl || '', s.proxyBypass || '', target);
-    } catch (e) {
-      r = { error: errorMessage(e) };
-    }
-    if (g !== gen.current) return;
-    setResult(r);
-    setTesting(false);
-  };
-
   const modes: [ProxyMode, string][] = [
     ['system', t('proxy.mode_system')],
     ['manual', t('proxy.mode_manual')],
@@ -125,6 +87,46 @@ export default function ProxySettings({ s, set }: SettingsTabProps) {
       )}
       <p className="hint">{t('proxy.ports_hint')}</p>
 
+      <ProxyTest mode={mode} url={s.proxyUrl || ''} bypass={s.proxyBypass || ''} />
+    </>
+  );
+}
+
+/** Test of the edited (unsaved) proxy values: a connection to a target through them. */
+function ProxyTest({ mode, url, bypass }: { mode: ProxyMode; url: string; bypass: string }) {
+  const [target, setTarget] = useState('');
+  const [placeholder, setPlaceholder] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<ProxyCheck | { error: string } | null>(null);
+
+  useLoad(() => api.proxyTarget(), [], setPlaceholder, () => {});
+
+  // A result describes the values it was run with: a test still running
+  // when they change is ignored (generation of the request).
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current += 1;
+    setResult(null);
+    setTesting(false);
+  }, [mode, url, bypass]);
+
+  const test = async () => {
+    const g = ++gen.current;
+    setTesting(true);
+    setResult(null);
+    let r: ProxyCheck | { error: string };
+    try {
+      r = await api.checkProxy(mode, url, bypass, target);
+    } catch (e) {
+      r = { error: errorMessage(e) };
+    }
+    if (g !== gen.current) return;
+    setResult(r);
+    setTesting(false);
+  };
+
+  return (
+    <>
       <h4>{t('proxy.test')}</h4>
       <div className="proxy-test">
         <label className="field">
@@ -161,65 +163,5 @@ export default function ProxySettings({ s, set }: SettingsTabProps) {
         </div>
       )}
     </>
-  );
-}
-
-/**
- * The proxy settings alone, in a dialog: from the login page, since signing in
- * already goes through the proxy.
- */
-export function ProxyDialog({ onClose, onSaved }: { onClose: () => void; onSaved?: (s: Settings) => void }) {
-  const [s, setS] = useState<Settings | null>(null);
-  const [saving, setSaving] = useState(false);
-  const toast = useToast();
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .settings()
-      .then((x) => alive && setS(x))
-      .catch((e) => toast('error', t('proxy.title'), errorMessage(e)));
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((prev) => (prev ? { ...prev, [k]: v } : prev));
-
-  const save = async () => {
-    if (!s || saving) return;
-    setSaving(true);
-    try {
-      // Only the proxy fields, on the settings as saved now.
-      const cur = await api.settings();
-      const next = { ...cur, proxyMode: s.proxyMode, proxyUrl: s.proxyUrl, proxyBypass: s.proxyBypass };
-      await api.saveSettings(next);
-      onSaved?.(next);
-      onClose();
-    } catch (e) {
-      toast('error', t('proxy.title'), errorMessage(e));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      size="md"
-      title={t('proxy.title')}
-      onClose={onClose}
-      footer={
-        <>
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
-          <button className="btn primary" onClick={save} disabled={!s || saving}>{t('dialogs.save')}</button>
-        </>
-      }
-    >
-      {s && (
-        <div className="settings-body">
-          <ProxySettings s={s} set={set} setS={setS as SettingsTabProps['setS']} />
-        </div>
-      )}
-    </Modal>
   );
 }

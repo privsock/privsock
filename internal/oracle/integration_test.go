@@ -18,13 +18,13 @@ import (
 //
 //	docker run -d -p 1521:1521 -e ORACLE_PASSWORD=privsock -e APP_USER=shop -e APP_USER_PASSWORD=shop gvenzl/oracle-free:23-slim-faststart
 //	PRIVSOCK_ORACLE_TEST="host=127.0.0.1 port=1521 user=shop password=shop service=FREEPDB1" go test ./internal/oracle/
-func testParams(t *testing.T) ConnParams {
+func testParams(t *testing.T) sqldb.ConnParams {
 	t.Helper()
 	env := os.Getenv("PRIVSOCK_ORACLE_TEST")
 	if env == "" {
 		t.Skip("set PRIVSOCK_ORACLE_TEST to run against an Oracle server")
 	}
-	p := ConnParams{SSLMode: "disable", Port: 1521}
+	p := sqldb.ConnParams{SSLMode: "disable", Port: 1521}
 	for _, kv := range strings.Fields(env) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
@@ -67,7 +67,7 @@ CREATE OR REPLACE FUNCTION pt_double(x NUMBER) RETURN NUMBER AS BEGIN RETURN x *
 /
 `
 
-func openTab(t *testing.T) (*Manager, string, ConnParams) {
+func openTab(t *testing.T) (*Manager, string, sqldb.ConnParams) {
 	t.Helper()
 	p := testParams(t)
 	m := NewManager()

@@ -3,11 +3,13 @@ package pg
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"privsock/internal/i18n"
+	"privsock/internal/sqldb"
 )
 
 // Introspection reads pg_catalog (one round trip per call: the queries of a
@@ -23,12 +25,12 @@ var relKinds = map[string]string{
 var routineKinds = map[string]string{"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}
 
 // Databases lists the databases (templates excluded).
-func (m *Manager) Databases(tabID string) ([]Database, error) {
+func (m *Manager) Databases(tabID string) ([]sqldb.Database, error) {
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	rows, err := pool.Query(ctx, `
 SELECT d.datname::text, pg_get_userbyid(d.datdba)::text, pg_encoding_to_char(d.encoding)::text,
@@ -41,20 +43,20 @@ ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Database, error) {
-		var d Database
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Database, error) {
+		var d sqldb.Database
 		err := r.Scan(&d.Name, &d.Owner, &d.Encoding, &d.Collation, &d.SizeBytes, &d.Comment, &d.AllowConn)
 		return d, err
 	})
 }
 
 // Schemas lists the schemas of a database (system ones flagged).
-func (m *Manager) Schemas(tabID, db string) ([]Schema, error) {
+func (m *Manager) Schemas(tabID, db string) ([]sqldb.Schema, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	rows, err := pool.Query(ctx, `
 SELECT n.nspname::text, pg_get_userbyid(n.nspowner)::text, coalesce(obj_description(n.oid, 'pg_namespace'), ''),
@@ -65,23 +67,23 @@ ORDER BY system, 1`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Schema, error) {
-		var s Schema
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Schema, error) {
+		var s sqldb.Schema
 		err := r.Scan(&s.Name, &s.Owner, &s.Comment, &s.System)
 		return s, err
 	})
 }
 
 // Objects lists the relations, routines and types of a schema.
-func (m *Manager) Objects(tabID, db, schema string) (SchemaObjects, error) {
+func (m *Manager) Objects(tabID, db, schema string) (sqldb.SchemaObjects, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
-		return SchemaObjects{}, err
+		return sqldb.SchemaObjects{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	b := &pgx.Batch{}
-	out := SchemaObjects{Relations: []Relation{}, Routines: []Routine{}, Types: []string{}}
+	out := sqldb.SchemaObjects{Relations: []sqldb.Relation{}, Routines: []sqldb.Routine{}, Types: []string{}}
 	b.Queue(`
 SELECT c.relname::text, c.relkind::text, pg_get_userbyid(c.relowner)::text,
        coalesce(obj_description(c.oid, 'pg_class'), ''),
@@ -94,8 +96,8 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
 ORDER BY 1`, schema).Query(func(rows pgx.Rows) error {
 		var err error
-		out.Relations, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Relation, error) {
-			var x Relation
+		out.Relations, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Relation, error) {
+			var x sqldb.Relation
 			err := r.Scan(&x.Name, &x.Kind, &x.Owner, &x.Comment, &x.RowEstimate, &x.SizeBytes)
 			x.Kind = relKinds[x.Kind]
 			return x, err
@@ -112,8 +114,8 @@ JOIN pg_language l ON l.oid = p.prolang
 WHERE n.nspname = $1
 ORDER BY 1, 3`, schema).Query(func(rows pgx.Rows) error {
 		var err error
-		out.Routines, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Routine, error) {
-			var x Routine
+		out.Routines, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Routine, error) {
+			var x sqldb.Routine
 			err := r.Scan(&x.Name, &x.Kind, &x.Arguments, &x.Returns, &x.Language, &x.Owner, &x.Comment)
 			x.Kind = routineKinds[x.Kind]
 			return x, err
@@ -132,7 +134,7 @@ ORDER BY 1`, schema).Query(func(rows pgx.Rows) error {
 		return err
 	})
 	if err := pool.SendBatch(ctx, b).Close(); err != nil {
-		return SchemaObjects{}, err
+		return sqldb.SchemaObjects{}, err
 	}
 	return out, nil
 }
@@ -180,24 +182,24 @@ WHERE n.nspname = $1 AND c.relname = $2`, schema, table).Scan(&oid, &kind, &r.Co
 }
 
 // TableDetails describes a relation (columns, constraints, indexes, triggers).
-func (m *Manager) TableDetails(tabID, db, schema, table string) (TableDetails, error) {
+func (m *Manager) TableDetails(tabID, db, schema, table string) (sqldb.TableDetails, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
-		return TableDetails{}, err
+		return sqldb.TableDetails{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	return tableDetails(ctx, pool, schema, table)
 }
 
-func tableDetails(ctx context.Context, pool *pgxpool.Pool, schema, table string) (TableDetails, error) {
+func tableDetails(ctx context.Context, pool *pgxpool.Pool, schema, table string) (sqldb.TableDetails, error) {
 	info, err := relationInfo(ctx, pool, schema, table)
 	if err != nil {
-		return TableDetails{}, err
+		return sqldb.TableDetails{}, err
 	}
-	d := TableDetails{
+	d := sqldb.TableDetails{
 		Schema: schema, Name: table, Kind: info.Kind, Comment: info.Comment, PrimaryKey: info.PrimaryKey,
-		Columns: []Column{}, Constraints: []Constraint{}, Indexes: []Index{}, Triggers: []Trigger{},
+		Columns: []sqldb.Column{}, Constraints: []sqldb.Constraint{}, Indexes: []sqldb.Index{}, Triggers: []sqldb.Trigger{},
 	}
 	oid := int64(info.OID)
 	b := &pgx.Batch{}
@@ -210,8 +212,8 @@ LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
 WHERE a.attrelid = $1::int8::oid AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`, oid).Query(func(rows pgx.Rows) error {
 		var err error
-		d.Columns, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Column, error) {
-			var c Column
+		d.Columns, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Column, error) {
+			var c sqldb.Column
 			err := r.Scan(&c.Name, &c.Type, &c.Nullable, &c.Default, &c.Identity, &c.Generated, &c.Comment, &c.Position)
 			switch c.Identity {
 			case "a":
@@ -237,8 +239,8 @@ WHERE c.conrelid = $1::int8::oid AND c.contype IN ('p', 'u', 'c', 'x', 'f')
 ORDER BY CASE c.contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 WHEN 'x' THEN 3 ELSE 4 END, 1`, oid).
 		Query(func(rows pgx.Rows) error {
 			var err error
-			d.Constraints, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Constraint, error) {
-				var c Constraint
+			d.Constraints, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Constraint, error) {
+				var c sqldb.Constraint
 				err := r.Scan(&c.Name, &c.Kind, &c.Columns, &c.Definition, &c.RefSchema, &c.RefTable, &c.RefColumns)
 				c.Kind = map[string]string{"p": "primary", "u": "unique", "c": "check", "x": "exclusion", "f": "foreign"}[c.Kind]
 				if c.RefColumns == nil {
@@ -258,8 +260,8 @@ JOIN pg_am am ON am.oid = ic.relam
 WHERE i.indrelid = $1::int8::oid
 ORDER BY i.indisprimary DESC, 1`, oid).Query(func(rows pgx.Rows) error {
 		var err error
-		d.Indexes, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Index, error) {
-			var x Index
+		d.Indexes, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Index, error) {
+			var x sqldb.Index
 			err := r.Scan(&x.Name, &x.Columns, &x.Unique, &x.Primary, &x.Method, &x.Definition)
 			return x, err
 		})
@@ -271,15 +273,15 @@ FROM pg_trigger t
 WHERE t.tgrelid = $1::int8::oid AND NOT t.tgisinternal
 ORDER BY 1`, oid).Query(func(rows pgx.Rows) error {
 		var err error
-		d.Triggers, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Trigger, error) {
-			var x Trigger
+		d.Triggers, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (sqldb.Trigger, error) {
+			var x sqldb.Trigger
 			err := r.Scan(&x.Name, &x.Definition, &x.Enabled)
 			return x, err
 		})
 		return err
 	})
 	if err := pool.SendBatch(ctx, b).Close(); err != nil {
-		return TableDetails{}, err
+		return sqldb.TableDetails{}, err
 	}
 	return d, nil
 }
@@ -296,8 +298,8 @@ SELECT r.rolname::text, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolinherit
        coalesce(shobj_description(r.oid, 'pg_authid'), ''), r.rolname LIKE 'pg\_%'
 FROM pg_roles r`
 
-func scanRole(r pgx.CollectableRow) (Role, error) {
-	var x Role
+func scanRole(r pgx.CollectableRow) (sqldb.Role, error) {
+	var x sqldb.Role
 	err := r.Scan(&x.Name, &x.Superuser, &x.CreateDB, &x.CreateRole, &x.Inherit, &x.Login, &x.Replication,
 		&x.BypassRLS, &x.ConnLimit, &x.ValidUntil, &x.MemberOf, &x.Members, &x.Comment, &x.System)
 	if x.MemberOf == nil {
@@ -310,12 +312,12 @@ func scanRole(r pgx.CollectableRow) (Role, error) {
 }
 
 // Roles lists the roles of the server.
-func (m *Manager) Roles(tabID string) ([]Role, error) {
+func (m *Manager) Roles(tabID string) ([]sqldb.Role, error) {
 	pool, err := m.poolOf(tabID, "")
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
 	rows, err := pool.Query(ctx, roleQuery+` ORDER BY r.rolname LIKE 'pg\_%', 1`)
 	if err != nil {
@@ -325,7 +327,7 @@ func (m *Manager) Roles(tabID string) ([]Role, error) {
 }
 
 // role reads a role (nil when it does not exist).
-func role(ctx context.Context, pool *pgxpool.Pool, name string) (*Role, error) {
+func role(ctx context.Context, pool *pgxpool.Pool, name string) (*sqldb.Role, error) {
 	rows, err := pool.Query(ctx, roleQuery+` WHERE r.rolname = $1`, name)
 	if err != nil {
 		return nil, err
@@ -341,14 +343,14 @@ func role(ctx context.Context, pool *pgxpool.Pool, name string) (*Role, error) {
 const maxCompletionTables = 2000
 
 // Completion returns the schemas, tables and columns for the SQL editor.
-func (m *Manager) Completion(tabID, db string) (Completion, error) {
+func (m *Manager) Completion(tabID, db string) (sqldb.Completion, error) {
 	pool, err := m.poolOf(tabID, db)
 	if err != nil {
-		return Completion{}, err
+		return sqldb.Completion{}, err
 	}
-	ctx, cancel := metaCtx()
+	ctx, cancel := sqldb.MetaCtx()
 	defer cancel()
-	out := Completion{Schemas: []string{}, Tables: map[string][]string{}}
+	out := sqldb.Completion{Schemas: []string{}, Tables: map[string][]string{}}
 	b := &pgx.Batch{}
 	b.Queue(`
 SELECT n.nspname::text FROM pg_namespace n
@@ -367,7 +369,7 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ` + userSchemaFilter + `
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
 ORDER BY 4 = 0, 4, 1, 2
-LIMIT ` + itoa(maxCompletionTables)).Query(func(rows pgx.Rows) error {
+LIMIT ` + strconv.Itoa(maxCompletionTables)).Query(func(rows pgx.Rows) error {
 		for rows.Next() {
 			var schema, table string
 			var cols []string
@@ -386,7 +388,7 @@ LIMIT ` + itoa(maxCompletionTables)).Query(func(rows pgx.Rows) error {
 		return rows.Err()
 	})
 	if err := pool.SendBatch(ctx, b).Close(); err != nil {
-		return Completion{}, err
+		return sqldb.Completion{}, err
 	}
 	if out.Schemas == nil {
 		out.Schemas = []string{}

@@ -395,7 +395,7 @@ func TestDBConformanceNoKey(t *testing.T) {
 					}
 					ch := []sqldb.RowChange{{Kind: "update", Key: map[string]any{"a": "1"}, Values: map[string]any{value: "y"}}}
 					_, err := a.DBApplyChanges("nokey", c.db, c.schema, table, ch, false)
-					wantErr(t, err, i18n.Tf("pg.not_editable_no_primary", c.schema, table))
+					wantErr(t, err, i18n.Tf("db.not_editable_no_primary", c.schema, table))
 					continue
 				}
 				if !page.Editable || !page.HiddenCtid || !slices.Equal(page.KeyColumns, []string{"ctid"}) || page.Result.Columns[0].Name != "ctid" {
@@ -646,7 +646,7 @@ func TestDBConformanceAdministration(t *testing.T) {
 				wantErr(t, err, i18n.Tf("mysql.operation_not_supported", kind))
 			}
 			_, err := a.DBBuildSQL("adm", sqldb.Operation{Kind: "no_such_operation"})
-			wantErr(t, err, i18n.Tf("pg.unknown_operation", "no_such_operation"))
+			wantErr(t, err, i18n.Tf("db.unknown_operation", "no_such_operation"))
 		})
 	}
 }

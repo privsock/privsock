@@ -4,12 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
-
-	"github.com/cyberark/idsec-sdk-golang/pkg/services/pcloud/accounts"
 
 	"privsock/internal/i18n"
 )
@@ -44,23 +40,13 @@ type PSMConnection struct {
 	VaultHost      string // host name of the vault that answered (gateway URL check)
 }
 
-// poster is the HTTP POST of the platform client (the SDK's ISP client).
-type poster interface {
-	Post(ctx context.Context, route string, body interface{}) (*http.Response, error)
-	SetHeader(key, value string)
-}
-
 // PSMConnect opens a PSM connection to a vaulted account.
 func (c *Client) PSMConnect(req PSMRequest) (*PSMConnection, error) {
-	if _, err := c.currentToken(); err != nil {
+	// A new vault client per call: the Accept header is set on it.
+	isp, err := c.vaultClient()
+	if err != nil {
 		return nil, err
 	}
-	// A new vault client per call: the Accept header is set on it.
-	vault, err := accounts.NewIdsecPCloudAccountsService(c.isp)
-	if err != nil {
-		return nil, i18n.Errorf("pam.psm_failed", err)
-	}
-	isp := vault.ISPClient()
 	conn, err := psmConnect(isp, req)
 	if err != nil {
 		return nil, err
@@ -71,7 +57,7 @@ func (c *Client) PSMConnect(req PSMRequest) (*PSMConnection, error) {
 	return conn, nil
 }
 
-func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
+func psmConnect(p restClient, req PSMRequest) (*PSMConnection, error) {
 	if req.AccountID == "" || strings.ContainsAny(req.AccountID, "/?#") {
 		return nil, i18n.Error("pam.psm_vaulted_only")
 	}
@@ -90,16 +76,9 @@ func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 		body["TicketingSystemName"], body["TicketId"] = req.TicketingSystem, req.TicketID
 	}
 	resp, err := p.Post(context.Background(), fmt.Sprintf(psmConnectRoute, req.AccountID), body)
+	data, err := readBody(resp, err)
 	if err != nil {
 		return nil, i18n.Errorf("pam.psm_failed", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, i18n.Errorf("pam.psm_failed", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, i18n.Errorf("pam.psm_failed", vaultError(resp.StatusCode, data))
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		var gw map[string]any
@@ -129,20 +108,4 @@ func psmConnect(p poster, req PSMRequest) (*PSMConnection, error) {
 		return nil, i18n.Error("pam.psm_no_html5_gateway")
 	}
 	return nil, i18n.Error("pam.psm_no_connection_data")
-}
-
-// vaultError extracts the message of a vault error ({"ErrorCode","ErrorMessage"}).
-func vaultError(status int, data []byte) string {
-	var e struct {
-		Code    string `json:"ErrorCode"`
-		Message string `json:"ErrorMessage"`
-		Details string `json:"Details"`
-	}
-	if json.Unmarshal(data, &e) == nil && e.Message != "" {
-		if e.Code != "" {
-			return e.Code + ": " + e.Message
-		}
-		return e.Message
-	}
-	return i18n.Tf("pam.http_status", status)
 }

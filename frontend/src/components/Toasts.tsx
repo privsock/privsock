@@ -1,6 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { t } from '../i18n';
+import { IconButton } from './IconButton';
 import { notices } from './notifications';
 
 type Kind = 'success' | 'error' | 'info' | 'warning';
@@ -64,9 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <div className="toast-title">{toast.title}</div>
                 {toast.message && <div className="toast-message">{toast.message}</div>}
               </div>
-              <button className="icon-btn small" onClick={() => dismiss(toast.id)} aria-label={t('common.close')} title={t('common.close')}>
-                <X size={14} />
-              </button>
+              <IconButton small icon={<X size={14} />} label={t('common.close')} onClick={() => dismiss(toast.id)} />
             </div>
           );
         })}

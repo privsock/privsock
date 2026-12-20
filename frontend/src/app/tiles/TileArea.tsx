@@ -227,6 +227,10 @@ export default function TileArea({ tiles, tabs, renderPane, onActivate, onClose,
           role="separator"
           aria-orientation={h.dir === 'row' ? 'vertical' : 'horizontal'}
           aria-label={t('tiles.resize_tiles')}
+          // Position of the handle in its split, in percent.
+          aria-valuenow={Math.round((findSplit(layout.root, h.splitId)?.ratios.slice(0, h.index + 1).reduce((a, b) => a + b, 0) ?? 0) * 100)}
+          aria-valuemin={0}
+          aria-valuemax={100}
           title={t('tiles.resize_tiles_hint')}
           tabIndex={0}
           onMouseDown={(e) => startResize(e, h)}

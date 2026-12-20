@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"privsock/internal/sqldb"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // ~/.embedded-postgres-go). They are skipped when it cannot start.
 
 var (
-	testParams  ConnParams
+	testParams  sqldb.ConnParams
 	testSkipped string // reason when the server is unavailable
 )
 
@@ -67,7 +68,7 @@ func runTests(m *testing.M) int {
 		return m.Run()
 	}
 	defer db.Stop()
-	testParams = ConnParams{Host: "127.0.0.1", Port: port, User: "postgres", Password: "secret", Database: "postgres", SSLMode: "disable"}
+	testParams = sqldb.ConnParams{Host: "127.0.0.1", Port: port, User: "postgres", Password: "secret", Database: "postgres", SSLMode: "disable"}
 	if err := createFixture(); err != nil {
 		fmt.Fprintln(os.Stderr, "fixture:", err)
 		return 1

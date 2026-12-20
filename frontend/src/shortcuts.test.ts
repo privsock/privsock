@@ -4,7 +4,7 @@ import en from './i18n/en.json';
 import es from './i18n/es.json';
 import fr from './i18n/fr.json';
 import it_ from './i18n/it.json';
-import { deleteShortcut, isMacPlatform, modPrefix, setPlatform, shortcutLabel } from './shortcuts';
+import { deleteShortcut, isMacPlatform, setPlatform, shortcutLabel } from './shortcuts';
 
 describe('shortcut labels', () => {
   const initial = isMacPlatform();
@@ -17,7 +17,6 @@ describe('shortcut labels', () => {
     expect(shortcutLabel('Shift+Mod+Enter')).toBe('⇧⌘↵');
     expect(shortcutLabel('Alt+Shift+E')).toBe('⌥⇧E');
     expect(shortcutLabel('F5')).toBe('F5');
-    expect(modPrefix()).toBe('⌘');
     // No forward delete key on macOS laptops: the handlers take ⌘⌫.
     expect(deleteShortcut()).toBe('⌘⌫');
   });
@@ -29,7 +28,6 @@ describe('shortcut labels', () => {
       expect(shortcutLabel('Mod+C')).toBe('Ctrl+C');
       expect(shortcutLabel('Shift+Mod+Enter')).toBe('Shift+Ctrl+Enter');
       expect(shortcutLabel('F2')).toBe('F2');
-      expect(modPrefix()).toBe('Ctrl+');
       expect(deleteShortcut()).toBe('Del');
     }
   });

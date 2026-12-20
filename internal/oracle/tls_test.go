@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"privsock/internal/sqldb"
 	"strings"
 	"sync"
 	"testing"
@@ -68,7 +69,7 @@ func TestClientCertificatePresented(t *testing.T) {
 	SetTrace(func(f string, a ...any) { lines = append(lines, f) })
 	defer SetTrace(nil)
 	port := ln.Addr().(*net.TCPAddr).Port
-	p := ConnParams{Host: "localhost", Port: port, User: "u", Password: "p", Database: "SVC", SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}}
+	p := sqldb.ConnParams{Host: "localhost", Port: port, User: "u", Password: "p", Database: "SVC", SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}}
 	db := openDB(p, 1)
 	defer db.Close()
 	_ = db.Ping() // the fake server closes after the handshake
@@ -84,10 +85,10 @@ func TestClientCertificatePresented(t *testing.T) {
 		t.Fatalf("trace: %v", lines)
 	}
 
-	if tlsConfig(ConnParams{SSLMode: "verify-full"}) != nil || tlsConfig(ConnParams{SSLMode: "disable", ClientCert: &clientCert}) != nil {
+	if tlsConfig(sqldb.ConnParams{SSLMode: "verify-full"}) != nil || tlsConfig(sqldb.ConnParams{SSLMode: "disable", ClientCert: &clientCert}) != nil {
 		t.Fatal("TLS configuration without certificate or TLS")
 	}
-	if !tlsConfig(ConnParams{SSLMode: "require", ClientCert: &clientCert}).InsecureSkipVerify {
+	if !tlsConfig(sqldb.ConnParams{SSLMode: "require", ClientCert: &clientCert}).InsecureSkipVerify {
 		t.Fatal("require must skip verification")
 	}
 }
@@ -120,7 +121,7 @@ func TestProxyRefusalText(t *testing.T) {
 	}()
 	port := ln.Addr().(*net.TCPAddr).Port
 	m := NewManager()
-	_, err = m.Open("t", ConnParams{Host: "localhost", Port: port, Database: "SVC", Target: "db.example", SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}})
+	_, err = m.Open("t", sqldb.ConnParams{Host: "localhost", Port: port, Database: "SVC", Target: "db.example", SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}})
 	if err == nil || !strings.Contains(err.Error(), text) {
 		t.Fatalf("expected the refusal text, got %v", err)
 	}
@@ -159,7 +160,7 @@ func TestRefusalTextPerAttempt(t *testing.T) {
 			}()
 		}
 	}()
-	p := ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}}
+	p := sqldb.ConnParams{Host: "localhost", Port: ln.Addr().(*net.TCPAddr).Port, SSLMode: "verify-full", ClientCert: &clientCert, ExtraCAs: []*x509.Certificate{serverCA}}
 	d := proxyDialer{tls: tlsConfig(p)}
 	exchange := func(c net.Conn, name string) {
 		buf := make([]byte, 64)

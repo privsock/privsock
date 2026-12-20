@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, PamNetwork } from '../api';
@@ -74,6 +74,24 @@ describe('NetworkDialog', () => {
     await user.clear(input);
     await user.type(input, ' corp-net {Enter}');
     expect(mocks.setNetworkOverride).toHaveBeenLastCalledWith('pam:acme:a1', 'corp-net');
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('saves once when Enter is pressed twice before the first answer', async () => {
+    mocks.listNetworks.mockRejectedValue(new Error('HTTP 403'));
+    let finish = () => {};
+    mocks.setNetworkOverride.mockReturnValue(new Promise<void>((r) => (finish = r)));
+    const onSaved = vi.fn();
+    render(<NetworkDialog conn={conn()} onClose={() => {}} onSaved={onSaved} />);
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: 'corp-net' } });
+    // Both key presses in one batch: the second one comes before any re-render.
+    act(() => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    await act(async () => finish());
+    expect(mocks.setNetworkOverride).toHaveBeenCalledTimes(1);
     expect(onSaved).toHaveBeenCalledOnce();
   });
 

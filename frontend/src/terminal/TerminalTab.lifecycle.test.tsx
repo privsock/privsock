@@ -2,7 +2,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type Settings, type ViewerInfo } from '../api';
 import { AskProvider } from '../components/Ask';
-import TerminalTab from '../components/TerminalTab';
+import TerminalTab from './TerminalTab';
 import { asFake, deferred } from '../test/fakeApi';
 import DetachedTerminal from './DetachedTerminal';
 

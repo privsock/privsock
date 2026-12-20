@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"privsock/internal/mysql/mysqltest"
+	"privsock/internal/sqldb"
 )
 
 // The integration tests run against go-mysql-server, a MySQL-compatible
@@ -23,7 +24,7 @@ var (
 	srvErr  error
 )
 
-func startServer(t *testing.T) ConnParams {
+func startServer(t *testing.T) sqldb.ConnParams {
 	t.Helper()
 	srvOnce.Do(func() { srv, srvErr = mysqltest.StartServer("127.0.0.1:0") })
 	if srvErr != nil {
@@ -31,7 +32,7 @@ func startServer(t *testing.T) ConnParams {
 	}
 	host, port, _ := net.SplitHostPort(srv.Addr)
 	p, _ := strconv.Atoi(port)
-	return ConnParams{Host: host, Port: p, User: "root", Database: "shop", SSLMode: "disable"}
+	return sqldb.ConnParams{Host: host, Port: p, User: "root", Database: "shop", SSLMode: "disable"}
 }
 
 func TestMain(m *testing.M) {
