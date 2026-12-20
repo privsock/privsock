@@ -191,7 +191,9 @@ func relayPort(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.Port()
+	_, port, _ := net.SplitHostPort(r.Addr())
+	n, _ := strconv.Atoi(port)
+	return n
 }
 
 // An embedded RDP session that fails through the relay reports the relay's

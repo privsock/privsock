@@ -6,8 +6,6 @@ import (
 	"sort"
 	"sync"
 	"time"
-
-	"privsock/internal/i18n"
 )
 
 // Synthetic sessions measure the display pipeline (framebuffer → WebSocket →
@@ -25,7 +23,7 @@ type syntheticEngine struct {
 func (*syntheticEngine) key(bool, bool, uint32)       {}
 func (*syntheticEngine) unicode(uint16)               {}
 func (*syntheticEngine) mouse(uint16, uint16, uint16) {}
-func (*syntheticEngine) resize(int, int, int) error   { return nil }
+func (*syntheticEngine) resize(int, int, int) bool    { return true }
 func (*syntheticEngine) clipAnnounce(bool)            {}
 func (*syntheticEngine) clipRespond([]byte, bool)     {}
 func (e *syntheticEngine) stop()                      { e.once.Do(func() { close(e.done) }) }
@@ -63,7 +61,7 @@ func (m *Manager) StartSynthetic(id string, w, h int, tiles bool, report func(st
 		return nil, err
 	}
 	eng := &syntheticEngine{done: make(chan struct{})}
-	s := &Session{ID: id, Title: i18n.T("rdp.benchmark_title"), token: randomToken(), state: StateConnected,
+	s := &Session{ID: id, token: randomToken(), state: StateConnected,
 		viewers: map[*viewer]struct{}{}, eng: eng, latency: &latencyStats{}}
 	m.mu.Lock()
 	m.sessions[id] = s

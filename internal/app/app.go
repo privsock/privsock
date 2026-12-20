@@ -1256,7 +1256,7 @@ func (a *App) startRDP(sessionID string, c Connection, s store.Settings, target 
 	args, err := launch.BuildFreeRDPArgs(s, target)
 	if err == nil && embedded {
 		// The .rdp file (if any) is read while parsing the arguments.
-		_, err = a.rdp.Start(sessionID, c.Name, args, target.EmbedScale > 100)
+		_, err = a.rdp.Start(sessionID, args, target.EmbedScale > 100)
 	}
 	if err != nil {
 		a.rdpConns.Delete(sessionID)

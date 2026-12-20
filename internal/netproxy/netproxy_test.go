@@ -145,7 +145,7 @@ func TestWindowsProxyStrings(t *testing.T) {
 	if got := winProxyList("a.corp:3128; http://b.corp:8080"); strings.Join(got, ",") != "PROXY a.corp:3128,PROXY b.corp:8080" {
 		t.Errorf("list %v", got)
 	}
-	if !winBypassed("<local>;*.corp;10.*", "srv.corp") || !winBypassed("<local>", "intranet") || winBypassed("<local>;*.corp", "x.example") {
+	if !bypassed("<local>;*.corp;10.*", "srv.corp") || !bypassed("<local>", "intranet") || bypassed("<local>;*.corp", "x.example") {
 		t.Error("bypass")
 	}
 }
@@ -207,15 +207,11 @@ func TestShortCIDR(t *testing.T) {
 
 func withEnv(t *testing.T, e envConfig) {
 	t.Helper()
-	envMu.Lock()
 	old := envCfg
 	envCfg = e
-	envMu.Unlock()
 	resetSystemCache()
 	t.Cleanup(func() {
-		envMu.Lock()
 		envCfg = old
-		envMu.Unlock()
 		resetSystemCache()
 	})
 }

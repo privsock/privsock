@@ -29,11 +29,11 @@ const waitTimeout = 5 * time.Second
 // ---------------------------------------------------------------- fake engine
 
 type fakeEngine struct {
-	resizeErr error // returned by resize (no display channel)
-	events    chan string
-	stopped   chan struct{}
-	stopOnce  sync.Once
-	onStop    func()
+	resizeRefused bool // resize fails (no display channel)
+	events        chan string
+	stopped       chan struct{}
+	stopOnce      sync.Once
+	onStop        func()
 }
 
 func newFakeEngine() *fakeEngine {
@@ -47,9 +47,9 @@ func (e *fakeEngine) unicode(code uint16) { e.events <- fmt.Sprintf("unicode %#x
 func (e *fakeEngine) mouse(flags, x, y uint16) {
 	e.events <- fmt.Sprintf("mouse f=%#x x=%d y=%d", flags, x, y)
 }
-func (e *fakeEngine) resize(w, h, scale int) error {
+func (e *fakeEngine) resize(w, h, scale int) bool {
 	e.events <- fmt.Sprintf("resize %dx%d scale=%d", w, h, scale)
-	return e.resizeErr
+	return !e.resizeRefused
 }
 func (e *fakeEngine) clipAnnounce(text bool) { e.events <- fmt.Sprintf("clip announce %v", text) }
 func (e *fakeEngine) clipRespond(data []byte, ok bool) {
@@ -139,7 +139,7 @@ func addTestSession(t *testing.T, m *Manager) (*Session, *fakeEngine) {
 	t.Helper()
 	e := newFakeEngine()
 	id := fmt.Sprintf("test-%d", sessionSeq.Add(1))
-	s := &Session{ID: id, Title: id, token: randomToken(), state: StateConnected,
+	s := &Session{ID: id, token: randomToken(), state: StateConnected,
 		viewers: map[*viewer]struct{}{}, eng: e, onState: m.onState}
 	e.onStop = func() { s.setState(StateClosed, "") }
 	m.mu.Lock()

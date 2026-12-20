@@ -105,7 +105,7 @@ func TestLocalPane(t *testing.T) {
 	}
 	_, err = a.FilesMkdir("", "local", root, "new")
 	wantErr(t, err, "«\u202fnew\u202f» existe déjà")
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "a\x00b"} {
 		_, err = a.FilesMkdir("", "local", root, bad)
 		wantErr(t, err, "nom invalide")
 		wantErr(t, a.FilesRename("", "local", filepath.Join(root, "b.txt"), bad), "nom invalide")

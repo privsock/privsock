@@ -14,10 +14,5 @@ func systemLanguages() []string {
 	if v := os.Getenv("LANGUAGE"); v != "" {
 		out = append(out, strings.Split(v, ":")...)
 	}
-	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := os.Getenv(k); v != "" && v != "C" && v != "POSIX" {
-			out = append(out, v)
-		}
-	}
-	return out
+	return append(out, envLanguages()...)
 }

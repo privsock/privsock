@@ -87,13 +87,13 @@ func TestFakeEngineThroughManager(t *testing.T) {
 	m.SetClipboard(cb)
 
 	f.FailStart(errors.New("bad arguments"))
-	if _, err := m.Start("s0", "t", nil, false); err == nil {
+	if _, err := m.Start("s0", nil, false); err == nil {
 		t.Fatal("start error lost")
 	}
 	f.FailStart(nil)
 	var argsSeen []string
 	f.OnStart(func(e *rdptest.Engine) { argsSeen = e.Args })
-	if _, err := m.Start("s1", "Win", []string{"/v:gw", "/size:640x400"}, true); err != nil {
+	if _, err := m.Start("s1", []string{"/v:gw", "/size:640x400"}, true); err != nil {
 		t.Fatal(err)
 	}
 	e := f.Next(t)
@@ -161,7 +161,7 @@ func TestFakeEngineThroughManager(t *testing.T) {
 	waitState(t, ev, rdpembed.StateClosed)
 
 	// A hung engine: Stop reports nothing.
-	if _, err := m.Start("s2", "t", nil, false); err != nil {
+	if _, err := m.Start("s2", nil, false); err != nil {
 		t.Fatal(err)
 	}
 	e2 := f.Next(t)

@@ -24,7 +24,7 @@ func Forward(target string) (*Forwarder, error) {
 		return nil, err
 	}
 	f := &Forwarder{ln: ln, target: target, grace: halfCloseGrace}
-	go f.serve()
+	go serveLoop(ln, f.handle)
 	return f, nil
 }
 
@@ -34,25 +34,14 @@ func (f *Forwarder) Port() int { return f.ln.Addr().(*net.TCPAddr).Port }
 // Close stops listening (the connections already made go on).
 func (f *Forwarder) Close() { f.once.Do(func() { _ = f.ln.Close() }) }
 
-func (f *Forwarder) serve() {
-	for {
-		c, err := f.ln.Accept()
-		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
-			}
-			return
-		}
-		go func() {
-			defer c.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
-			up, err := Dial(ctx, "tcp", f.target)
-			cancel()
-			if err != nil {
-				return
-			}
-			defer up.Close()
-			pipe(c, up, f.grace)
-		}()
+func (f *Forwarder) handle(c net.Conn) {
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	up, err := Dial(ctx, "tcp", f.target)
+	cancel()
+	if err != nil {
+		return
 	}
+	defer up.Close()
+	pipe(c, up, f.grace)
 }

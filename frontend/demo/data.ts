@@ -177,7 +177,6 @@ export const settings = {
   rdpKeyboard: 'scancode',
   rdpKeyboardLayout: '',
   rdpResolution: 'auto',
-  rdpNoHiDpi: false,
   sshMode: 'embedded',
   sshEngine: 'openssh',
   sshPath: 'ssh',

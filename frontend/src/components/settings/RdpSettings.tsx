@@ -86,7 +86,7 @@ export default function RdpSettings({ s, set, setS, rdpEmbedded, detect, runDete
                 <button
                   key={m}
                   className={resolutionMode(s) === m ? 'on' : ''}
-                  onClick={() => setS((cur) => ({ ...cur, rdpResolution: m, rdpNoHiDpi: false }))}
+                  onClick={() => setS((cur) => ({ ...cur, rdpResolution: m }))}
                 >
                   {m === 'auto' ? t('dialogs.automatic') : m === 'hidpi' ? t('dialogs.hidpi_sharp') : t('dialogs.logical_smooth')}
                 </button>

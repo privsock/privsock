@@ -45,7 +45,6 @@ type Settings struct {
 	RDPKeyboard          string  `json:"rdpKeyboard"`       // embedded: "scancode" (physical keys) or "unicode" (characters, any remote layout)
 	RDPKeyboardLayout    string  `json:"rdpKeyboardLayout"` // layout announced to the server: "" = local one, "none", or a KLID "0x0000040C"
 	RDPResolution        string  `json:"rdpResolution"`     // embedded: "auto" (HiDPI, logical points without graphics pipeline), "hidpi" or "logical"
-	RDPNoHiDPI           bool    `json:"rdpNoHiDpi"`        // deprecated: RDPResolution "logical" (read for older configurations)
 
 	// SSH
 	SSHMode          string `json:"sshMode"`   // "embedded" or "external"
@@ -69,8 +68,7 @@ type Settings struct {
 	OraclePath        string `json:"oraclePath"`        // Oracle client of the CLI tabs (sqlplus, or sql for SQLcl)
 
 	// PSM connections (vaulted accounts, always through the HTML5 gateway, in
-	// a tab): the connection components used for RDP and SSH targets. The
-	// former "psmMode" of old configurations is ignored when read.
+	// a tab): the connection components used for RDP and SSH targets.
 	PSMComponentRDP string `json:"psmComponentRdp"`
 	PSMComponentSSH string `json:"psmComponentSsh"`
 
@@ -104,14 +102,14 @@ type Settings struct {
 
 // Resolution returns the resolution mode of embedded sessions.
 func (s Settings) Resolution() string {
-	switch s.RDPResolution {
-	case "auto", "hidpi", "logical":
+	if validResolution(s.RDPResolution) {
 		return s.RDPResolution
 	}
-	if s.RDPNoHiDPI {
-		return "logical"
-	}
 	return "auto"
+}
+
+func validResolution(r string) bool {
+	return r == "auto" || r == "hidpi" || r == "logical"
 }
 
 // Drive is a local folder redirected into RDP sessions (\\tsclient\<Name>).
@@ -204,6 +202,7 @@ func DefaultSettings() Settings {
 		RDPClipboard:         true,
 		RDPDropFolder:        true,
 		RDPKeyboard:          "scancode",
+		RDPResolution:        "auto",
 		DBDefaultDatabase:    "postgres",
 		DBSSLMode:            "verify-full",
 		DBMaxRows:            500,
@@ -276,7 +275,27 @@ func openPath(path string) (*Store, error) {
 	if s.data.Recents == nil {
 		s.data.Recents = map[string]time.Time{}
 	}
+	migrateSettings(raw, &s.data.Settings)
 	return s, nil
+}
+
+// migrateSettings converts the settings of older versions, read from the
+// document. The embedded session resolution was "" before it had a default
+// ("auto"), and "rdpNoHiDpi" (v1.0.4 to v1.0.9) means "logical" until a
+// resolution is chosen.
+func migrateSettings(raw []byte, s *Settings) {
+	var old struct {
+		Settings struct {
+			NoHiDPI    bool    `json:"rdpNoHiDpi"`
+			Resolution *string `json:"rdpResolution"`
+		} `json:"settings"`
+	}
+	_ = json.Unmarshal(raw, &old)
+	if old.Settings.NoHiDPI && (old.Settings.Resolution == nil || !validResolution(*old.Settings.Resolution)) {
+		s.RDPResolution = "logical"
+	} else if !validResolution(s.RDPResolution) {
+		s.RDPResolution = "auto"
+	}
 }
 
 // write saves a document to the file (atomically: temporary file, then rename).

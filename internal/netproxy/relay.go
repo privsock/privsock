@@ -74,7 +74,7 @@ func StartRelay() (*Relay, error) {
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     90 * time.Second,
 	}
-	go r.serve()
+	go serveLoop(ln, r.handle)
 	return r, nil
 }
 
@@ -83,9 +83,6 @@ func (r *Relay) Addr() string { return r.ln.Addr().String() }
 
 // URL is the relay as a proxy URL ("http://127.0.0.1:port").
 func (r *Relay) URL() string { return "http://" + r.Addr() }
-
-// Port is the relay's port.
-func (r *Relay) Port() int { return r.ln.Addr().(*net.TCPAddr).Port }
 
 // Close stops the relay (tests).
 func (r *Relay) Close() error { return r.ln.Close() }
@@ -109,16 +106,15 @@ func (r *Relay) fail(host string, err error) {
 	r.mu.Unlock()
 }
 
-func (r *Relay) serve() {
+// serveLoop handles each connection accepted on ln on its own goroutine,
+// until ln is closed.
+func serveLoop(ln net.Listener, handle func(net.Conn)) {
 	for {
-		c, err := r.ln.Accept()
+		c, err := ln.Accept()
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
-			}
 			return
 		}
-		go r.handle(c)
+		go handle(c)
 	}
 }
 

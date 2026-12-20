@@ -2,7 +2,6 @@ package rdpembed
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +84,7 @@ func TestViewerReadLimit(t *testing.T) {
 func TestResizeUnavailableReported(t *testing.T) {
 	t.Parallel()
 	m, s, e, _ := newTestSession(t, 64, 64)
-	e.resizeErr = errors.New("no display channel")
+	e.resizeRefused = true
 	v := dialViewer(t, m, s.ID, true)
 	v.nextKind("bundle")
 	resize := map[string]interface{}{"t": "resize", "w": 1024, "h": 768, "sc": 100}

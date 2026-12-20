@@ -12,7 +12,7 @@ export type ResolutionMode = 'auto' | 'hidpi' | 'logical';
 
 export function resolutionMode(s: Settings | null): ResolutionMode {
   if (s?.rdpResolution === 'hidpi' || s?.rdpResolution === 'logical' || s?.rdpResolution === 'auto') return s.rdpResolution;
-  return s?.rdpNoHiDpi ? 'logical' : 'auto';
+  return 'auto';
 }
 
 /** Connections whose server had no graphics pipeline (this run): next sessions start in logical points. */

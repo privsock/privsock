@@ -9,5 +9,5 @@ import "privsock/internal/i18n"
 func Available() bool { return false }
 
 func startEngine(*Session, []string) error {
-	return i18n.Error("rdp.embedded_rdp_engine_not_compiled")
+	return i18n.Error("rdp.embedded_rdp_engine_not")
 }

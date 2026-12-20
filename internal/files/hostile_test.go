@@ -304,3 +304,26 @@ func TestCancelUnblocksRead(t *testing.T) {
 		t.Fatalf("files left: %v", entries)
 	}
 }
+
+// ValidName follows the path syntax of each side: ':' and '\' are ordinary
+// characters in POSIX names (a server, or a local macOS / Linux disk), a
+// drive, a data stream or a separator in Windows ones.
+func TestValidName(t *testing.T) {
+	t.Parallel()
+	for _, n := range []string{"", ".", "..", "/", "a/b", "nul\x00.txt"} {
+		if ValidName(Remote{}, n) || ValidName(Local{}, n) {
+			t.Errorf("%q valid", n)
+		}
+	}
+	for _, n := range []string{"a.txt", "...", "a:b", `back\slash`, " spaced "} {
+		if !ValidName(Remote{}, n) {
+			t.Errorf("%q invalid on the server", n)
+		}
+	}
+	windows := filepath.Separator == '\\'
+	for _, n := range []string{"a:b", `back\slash`, "C:"} {
+		if ValidName(Local{}, n) == windows {
+			t.Errorf("%q locally: valid=%v", n, !windows)
+		}
+	}
+}

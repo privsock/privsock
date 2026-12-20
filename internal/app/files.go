@@ -282,7 +282,7 @@ func (a *App) FilesMkdir(tabID, side, dir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := checkName(name); err != nil {
+	if err := checkName(f, name); err != nil {
 		return "", err
 	}
 	p := f.Join(dir, name)
@@ -298,7 +298,7 @@ func (a *App) FilesRename(tabID, side, oldPath, newName string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkName(newName); err != nil {
+	if err := checkName(f, newName); err != nil {
 		return err
 	}
 	newPath := f.Join(f.Dir(oldPath), newName)
@@ -333,8 +333,11 @@ func (a *App) FilesDelete(tabID, side string, paths []string) error {
 // FilesOpenLocal opens a local file with the default application.
 func (a *App) FilesOpenLocal(p string) error { return launch.OpenWithSystem(p) }
 
-func checkName(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+// checkName checks a name typed for an item of f: a single path element
+// (files.ValidName), and never "\", even where it is valid (POSIX): typed,
+// it is meant as a separator.
+func checkName(f files.FS, name string) error {
+	if !files.ValidName(f, name) || strings.Contains(name, `\`) {
 		return i18n.Errorf("files.invalid_name", name)
 	}
 	return nil

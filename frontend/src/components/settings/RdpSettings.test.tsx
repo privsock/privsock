@@ -23,9 +23,9 @@ describe('RdpSettings', () => {
   it('changing the resolution keeps the changes made in the same event', () => {
     const onChange = vi.fn();
     // Another field changed in the same batch: not reverted by a stale copy.
-    render(<Harness initial={{ rdpResolution: 'auto', rdpNoHiDpi: true, rdpClipboard: false }} concurrent={{ rdpClipboard: true }} onChange={onChange} />);
+    render(<Harness initial={{ rdpResolution: 'auto', rdpClipboard: false }} concurrent={{ rdpClipboard: true }} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: t('dialogs.hidpi_sharp') }));
-    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ rdpResolution: 'hidpi', rdpNoHiDpi: false, rdpClipboard: true }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ rdpResolution: 'hidpi', rdpClipboard: true }));
   });
 
   it('names the inputs that only show a placeholder', () => {

@@ -59,6 +59,7 @@ func TestDefaultSettings(t *testing.T) {
 		{"RDPNla", s.RDPNla, false},
 		{"RDPIgnoreCert", s.RDPIgnoreCert, false},
 		{"RDPLightProfile", s.RDPLightProfile, false},
+		{"RDPResolution", s.RDPResolution, "auto"},
 		{"Resolution", s.Resolution(), "auto"},
 		{"DBDefaultDatabase", s.DBDefaultDatabase, "postgres"},
 		{"DBSSLMode", s.DBSSLMode, "verify-full"},
@@ -82,40 +83,40 @@ func TestDefaultSettings(t *testing.T) {
 
 func TestResolution(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		resolution string
-		noHiDPI    bool
-		want       string
-	}{
-		{"", false, "auto"},
-		{"", true, "logical"}, // deprecated flag of older configurations
-		{"auto", true, "auto"},
-		{"hidpi", true, "hidpi"},
-		{"logical", false, "logical"},
-		{"bogus", false, "auto"},
-		{"bogus", true, "logical"},
-		{"HIDPI", false, "auto"}, // values are case sensitive
-	}
-	for _, c := range cases {
-		s := Settings{RDPResolution: c.resolution, RDPNoHiDPI: c.noHiDPI}
-		if got := s.Resolution(); got != c.want {
-			t.Errorf("Resolution(%q, noHiDPI=%v) = %q, want %q", c.resolution, c.noHiDPI, got, c.want)
+	for resolution, want := range map[string]string{
+		"": "auto", "auto": "auto", "hidpi": "hidpi", "logical": "logical", "bogus": "auto",
+		"HIDPI": "auto", // values are case sensitive
+	} {
+		if got := (Settings{RDPResolution: resolution}).Resolution(); got != want {
+			t.Errorf("Resolution(%q) = %q, want %q", resolution, got, want)
 		}
 	}
 }
 
-func TestDeprecatedNoHiDPIFromDisk(t *testing.T) {
+// The resolution read from disk: "" (before it had a default) is "auto", the
+// deprecated "no HiDPI" flag "logical" unless a resolution was chosen.
+func TestResolutionMigrated(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"settings":{"rdpNoHiDpi":true}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := openPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := s.Settings().Resolution(); got != "logical" {
-		t.Fatalf("old rdpNoHiDpi configuration: Resolution() = %q, want logical", got)
+	for doc, want := range map[string]string{
+		`{"settings":{"rdpNoHiDpi":true}}`:                         "logical",
+		`{"settings":{"rdpNoHiDpi":true,"rdpResolution":""}}`:      "logical",
+		`{"settings":{"rdpNoHiDpi":true,"rdpResolution":"bogus"}}`: "logical",
+		`{"settings":{"rdpNoHiDpi":true,"rdpResolution":"hidpi"}}`: "hidpi",
+		`{"settings":{"rdpNoHiDpi":false,"rdpResolution":""}}`:     "auto",
+		`{"settings":{"rdpResolution":"logical"}}`:                 "logical",
+		`{"settings":{"theme":"light"}}`:                           "auto",
+	} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := openPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Settings().RDPResolution; got != want {
+			t.Errorf("%s: RDPResolution %q, want %q", doc, got, want)
+		}
 	}
 }
 
@@ -660,23 +661,6 @@ func TestFailedSaveKeepsState(t *testing.T) {
 	}
 	if err := s.SetDBService("local-1", "PDB"); err == nil || s.DBService("local-1") != "" {
 		t.Fatal("service name kept after a failed save")
-	}
-}
-
-// The former PSM mode setting (direct PSM through the RDP file, removed) of
-// an old configuration is ignored; the connection components are kept.
-func TestOldPSMModeIgnored(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"settings":{"psmMode":"rdp","psmComponentRdp":"PSM-RDP-X"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := openPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := s.Settings(); got.PSMComponentRDP != "PSM-RDP-X" || got.PSMComponentSSH != "PSM-SSH" {
-		t.Fatalf("settings %+v", got)
 	}
 }
 

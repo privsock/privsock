@@ -72,7 +72,7 @@ type extEngine struct{ e Engine }
 func (x extEngine) key(down, repeat bool, scancode uint32) { x.e.Key(down, repeat, scancode) }
 func (x extEngine) unicode(code uint16)                    { x.e.Unicode(code) }
 func (x extEngine) mouse(flags, px, py uint16)             { x.e.Mouse(flags, px, py) }
-func (x extEngine) resize(w, h, scale int) error           { return x.e.Resize(w, h, scale) }
+func (x extEngine) resize(w, h, scale int) bool            { return x.e.Resize(w, h, scale) == nil }
 func (x extEngine) clipAnnounce(text bool)                 { x.e.ClipAnnounce(text) }
 func (x extEngine) clipRespond(data []byte, ok bool)       { x.e.ClipRespond(data, ok) }
 func (x extEngine) stop()                                  { x.e.Stop() }

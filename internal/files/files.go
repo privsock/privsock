@@ -104,20 +104,29 @@ type Entry struct {
 	ModTime int64  `json:"modTime"` // Unix milliseconds
 }
 
+// ValidName reports whether name is a single path element of f, so that
+// joined to a folder it stays inside it: not empty, "." nor "..", without
+// "/" nor NUL, and on Windows without "\" (a separator) nor ':' (a drive or
+// a data stream). Both are valid in POSIX names (local, or on the server).
+func ValidName(f FS, name string) bool {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return false
+	}
+	if strings.Contains(f.Join("a", "b"), `\`) && strings.ContainsAny(name, `\:`) {
+		return false
+	}
+	p := f.Join("d", name)
+	return f.Base(p) == name && f.Dir(p) == "d"
+}
+
 // childPath joins a name read from a directory listing to its folder. The
 // name comes from the other side (an SFTP server may be hostile): it must be
-// a single path element, so that the result stays inside dir.
+// a single path element (ValidName).
 func childPath(f FS, dir, name string) (string, error) {
-	bad := name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00")
-	if !bad && strings.Contains(f.Join("a", "b"), `\`) {
-		// Windows paths: \ is a separator, ':' a drive or a data stream.
-		bad = strings.ContainsAny(name, `\:`)
-	}
-	p := f.Join(dir, name)
-	if bad || f.Base(p) != name || f.Dir(p) != f.Dir(f.Join(dir, "x")) {
+	if !ValidName(f, name) {
 		return "", i18n.Errorf("files.invalid_name", name)
 	}
-	return p, nil
+	return f.Join(dir, name), nil
 }
 
 // List returns the entries of dir, folders first. Symbolic links pointing to

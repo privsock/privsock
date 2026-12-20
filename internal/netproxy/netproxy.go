@@ -232,10 +232,10 @@ func resetSystemCache() {
 	systemMu.Unlock()
 }
 
-// systemRoute asks the system (cached), then the environment variables.
 // lookupSystem asks the system's settings (replaced in the tests).
 var lookupSystem = systemProxies
 
+// systemRoute asks the system (cached), then the environment variables.
 func systemRoute(host string, port int) Route {
 	key := net.JoinHostPort(host, strconv.Itoa(port))
 	systemMu.Lock()

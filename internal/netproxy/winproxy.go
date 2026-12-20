@@ -53,6 +53,3 @@ func winEntry(v string) string {
 	}
 	return "PROXY " + v
 }
-
-// winBypassed reads the exceptions of Windows ("<local>;*.corp;10.*").
-func winBypassed(list, host string) bool { return bypassed(list, host) }

@@ -24,7 +24,7 @@ func TestStartTokensAndURLs(t *testing.T) {
 	var host string
 	for i := 0; i < 3; i++ {
 		id := fmt.Sprintf("rdp-%d", i)
-		if _, err := m.Start(id, "t", nil, false); err != nil {
+		if _, err := m.Start(id, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { m.Stop(id) })
@@ -58,7 +58,7 @@ func TestStartErrorsLeaveNothing(t *testing.T) {
 	avail := engineAvailable
 	engineAvailable = func() bool { return false }
 	m := NewManager(func(StateEvent) {})
-	_, err := m.Start("s1", "t", nil, false)
+	_, err := m.Start("s1", nil, false)
 	engineAvailable = avail
 	if err == nil || err.Error() != i18n.T("rdp.embedded_rdp_engine_not") {
 		t.Fatalf("no engine: %v", err)
@@ -69,7 +69,7 @@ func TestStartErrorsLeaveNothing(t *testing.T) {
 	var events []StateEvent
 	m = NewManager(func(e StateEvent) { events = append(events, e) })
 	withFakeStarter(t, func(*Session, []string) error { return errors.New("invalid settings") })
-	if _, err := m.Start("s1", "t", []string{"/bad"}, false); err == nil {
+	if _, err := m.Start("s1", []string{"/bad"}, false); err == nil {
 		t.Fatal("start error lost")
 	}
 	m.mu.Lock()

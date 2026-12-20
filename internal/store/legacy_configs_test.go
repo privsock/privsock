@@ -32,14 +32,14 @@ var legacyConfigs = []struct {
 		s.RDPMode, s.RDPWidth, s.RDPHeight, s.SSHMode, s.Theme = "rdpfile", 1920, 1080, "external", "light"
 	}, false},
 	{"v1.0.4", func(s *Settings) {
-		s.RDPClient, s.RDPCodec, s.RDPNoHiDPI, s.RDPLightProfile = "external", "h264", true, true
+		s.RDPClient, s.RDPCodec, s.RDPResolution, s.RDPLightProfile = "external", "h264", "logical", true
 	}, false},
 	{"v1.0.9", func(s *Settings) {
-		s.RDPNoHiDPI, s.RDPKeyboard, s.RDPKeyboardLayout, s.Diagnostics, s.Language = true, "unicode", "0x0000040C", true, "en"
+		s.RDPResolution, s.RDPKeyboard, s.RDPKeyboardLayout, s.Diagnostics, s.Language = "logical", "unicode", "0x0000040C", true, "en"
 		s.RDPDropFolder, s.RDPDrives = false, []Drive{{Name: "Docs", Path: "/Users/alice/Docs"}}
 	}, false},
 	{"v1.1.0", func(s *Settings) {
-		s.RDPResolution, s.RDPNoHiDPI, s.DBSSLMode, s.DBMaxRows, s.PsqlPath = "hidpi", true, "require", 2000, "/opt/pg/bin/psql"
+		s.RDPResolution, s.DBSSLMode, s.DBMaxRows, s.PsqlPath = "hidpi", "require", 2000, "/opt/pg/bin/psql"
 	}, false},
 	{"v1.2.0", func(s *Settings) {
 		s.TerminalTheme = "custom-1"
@@ -122,9 +122,11 @@ func TestLegacyConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The former PSM mode is dropped by the save.
-			if strings.Contains(string(raw), "psmMode") {
-				t.Fatalf("obsolete key written back:\n%s", raw)
+			// The former PSM mode and "no HiDPI" flag are dropped by the save.
+			for _, key := range []string{"psmMode", "rdpNoHiDpi"} {
+				if strings.Contains(string(raw), key) {
+					t.Fatalf("obsolete key %s written back:\n%s", key, raw)
+				}
 			}
 			again, err := openPath(path)
 			if err != nil {
@@ -137,8 +139,8 @@ func TestLegacyConfigs(t *testing.T) {
 	}
 }
 
-// The deprecated "no HiDPI" choice of v1.0.4 still means logical
-// resolution, until a resolution is chosen (v1.0.9 and later).
+// The deprecated "no HiDPI" choice of v1.0.4 becomes the logical
+// resolution, unless a resolution was chosen (v1.1.0 and later).
 func TestLegacyConfigResolution(t *testing.T) {
 	t.Parallel()
 	for version, want := range map[string]string{"v1.0.0": "auto", "v1.0.4": "logical", "v1.0.9": "logical", "v1.1.0": "hidpi", "current": "auto"} {

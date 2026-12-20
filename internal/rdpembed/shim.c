@@ -290,8 +290,9 @@ static void srdp_on_channel_disconnected(void* context, const ChannelDisconnecte
 // ------------------------------------------------------------------ clipboard
 //
 // Text only (CF_UNICODETEXT), in both directions:
-//  - local → remote: Go announces the local text (srdp_clip_announce) when a
-//    viewer gets the focus; the server asks for the data when it pastes and Go
+//  - local → remote: Go announces the local text (srdp_clip_announce) when the
+//    channel is ready, when something is copied locally (clipboard change
+//    counter) and when a viewer gets the focus; the server asks for the data when it pastes and Go
 //    answers with the current local clipboard (srdp_clip_respond);
 //  - remote → local: when the server announces new content, its text is
 //    fetched right away and handed to Go, which writes the local clipboard.

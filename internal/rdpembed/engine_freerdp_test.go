@@ -53,7 +53,7 @@ func TestEmbeddedSessionAgainstSampleServer(t *testing.T) {
 	states := make(chan StateEvent, 8)
 	m := NewManager(func(e StateEvent) { states <- e })
 
-	_, err := m.Start("t1", "test", []string{
+	_, err := m.Start("t1", []string{
 		fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:test", "/p:test", "/cert:ignore", "/size:800x600",
 		"/cache:bitmap:on,offscreen:on", // as in production (legacy bitmap path)
 	}, false)
@@ -142,7 +142,7 @@ func TestEmbeddedSessionConnectionFailure(t *testing.T) {
 	ln.Close() // nothing listens there anymore
 	states := make(chan StateEvent, 8)
 	m := NewManager(func(e StateEvent) { states <- e })
-	if _, err := m.Start("t2", "fail", []string{fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:a", "/p:b", "/cert:ignore", "/timeout:3000"}, false); err != nil {
+	if _, err := m.Start("t2", []string{fmt.Sprintf("/v:127.0.0.1:%d", port), "/u:a", "/p:b", "/cert:ignore", "/timeout:3000"}, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -154,7 +154,7 @@ func TestEmbeddedSessionConnectionFailure(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("failure not reported")
 	}
-	if _, err := m.Start("t3", "bad", []string{"/nonexistent-option-xyz"}, false); err == nil {
+	if _, err := m.Start("t3", []string{"/nonexistent-option-xyz"}, false); err == nil {
 		t.Fatal("invalid arguments must be rejected")
 	}
 	_ = os.Getpid()

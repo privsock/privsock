@@ -47,7 +47,7 @@ func TestStopDuringStart(t *testing.T) {
 	})
 	m := NewManager(func(StateEvent) {})
 	started := make(chan error, 1)
-	go func() { _, err := m.Start("s1", "t", nil, false); started <- err }()
+	go func() { _, err := m.Start("s1", nil, false); started <- err }()
 	<-entered
 	m.Stop("s1")
 	close(release)
@@ -72,11 +72,11 @@ func TestStartReplacesSession(t *testing.T) {
 		return nil
 	})
 	m := NewManager(func(StateEvent) {})
-	first, err := m.Start("s1", "t", nil, false)
+	first, err := m.Start("s1", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := m.Start("s1", "t", nil, false)
+	second, err := m.Start("s1", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestStartReplacesSession(t *testing.T) {
 	}
 	// A failed start does not forget the session that replaced it meanwhile.
 	withFakeStarter(t, func(*Session, []string) error { return fmt.Errorf("boom") })
-	if _, err := m.Start("s2", "t", nil, false); err == nil {
+	if _, err := m.Start("s2", nil, false); err == nil {
 		t.Fatal("start error lost")
 	}
 	if _, err := m.URL("s2"); err == nil {
@@ -103,9 +103,10 @@ func TestStartReplacesSession(t *testing.T) {
 // Stop closes the viewers' connections even when the engine never reports
 // its end.
 func TestStopClosesViewers(t *testing.T) {
-	defer func(d time.Duration) { viewerCloseGrace = d }(viewerCloseGrace)
-	viewerCloseGrace = 10 * time.Millisecond
 	m, s, e, _ := newTestSession(t, 128, 64)
+	s.mu.Lock()
+	s.closeGrace = 10 * time.Millisecond
+	s.mu.Unlock()
 	e.onStop = nil // a hung engine: no closed state
 	v := dialViewer(t, m, s.ID, true)
 	v.nextKind("bundle")
@@ -127,9 +128,10 @@ func TestStopClosesViewers(t *testing.T) {
 // A viewer that does not read is dropped after the write timeout instead of
 // blocking its writer forever.
 func TestViewerWriteTimeout(t *testing.T) {
-	defer func(d time.Duration) { viewerWriteTimeout = d }(viewerWriteTimeout)
-	viewerWriteTimeout = 200 * time.Millisecond
 	m, s, _, _ := newTestSession(t, 2560, 1600)
+	s.mu.Lock()
+	s.writeTimeout = 200 * time.Millisecond
+	s.mu.Unlock()
 	s.texture(0, 0, 2560, 1600, 7) // ~16 MB of raw tiles: more than the socket buffers
 	u, err := m.URL(s.ID)
 	if err != nil {

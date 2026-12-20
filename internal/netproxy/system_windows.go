@@ -83,7 +83,7 @@ func systemProxies(host string, port int) ([]string, string, error) {
 	if static == "" {
 		return nil, SourceSystem, nil
 	}
-	if winBypassed(bypass, host) {
+	if bypassed(bypass, host) {
 		return []string{"DIRECT"}, SourceBypass, nil
 	}
 	return []string{winProxyFor(static)}, SourceSystem, nil

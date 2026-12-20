@@ -16,15 +16,9 @@ describe('resolutionMode', () => {
     expect(resolutionMode(settings({ rdpResolution: 'auto' }))).toBe('auto');
   });
 
-  it('prefers the explicit setting over the legacy "no HiDPI" option', () => {
-    expect(resolutionMode(settings({ rdpResolution: 'hidpi', rdpNoHiDpi: true }))).toBe('hidpi');
-    expect(resolutionMode(settings({ rdpResolution: 'auto', rdpNoHiDpi: true }))).toBe('auto');
-  });
-
-  it('migrates the legacy "no HiDPI" option when the mode is unset or unknown', () => {
-    expect(resolutionMode(settings({ rdpNoHiDpi: true }))).toBe('logical');
-    expect(resolutionMode(settings({ rdpResolution: '' as never, rdpNoHiDpi: true }))).toBe('logical');
-    expect(resolutionMode(settings({ rdpResolution: 'bogus' as never, rdpNoHiDpi: false }))).toBe('auto');
+  it('falls back to auto when the mode is unset or unknown', () => {
+    expect(resolutionMode(settings({ rdpResolution: '' as never }))).toBe('auto');
+    expect(resolutionMode(settings({ rdpResolution: 'bogus' as never }))).toBe('auto');
   });
 
   it('remembers connections without graphics pipeline for the run', () => {

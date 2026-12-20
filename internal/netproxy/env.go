@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 )
 
 // The proxy environment variables (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY,
@@ -20,10 +19,7 @@ type envConfig struct {
 	https, http, all, noProxy string
 }
 
-var (
-	envMu  sync.RWMutex
-	envCfg = readEnv(os.Getenv)
-)
+var envCfg = readEnv(os.Getenv)
 
 func readEnv(get func(string) string) envConfig {
 	pick := func(names ...string) string {
@@ -53,9 +49,7 @@ func ClearEnvironment() {
 // envProxy is the proxy the environment gives for host (nil: none, or an
 // exception of NO_PROXY).
 func envProxy(host string) *url.URL {
-	envMu.RLock()
 	e := envCfg
-	envMu.RUnlock()
 	if bypassed(e.noProxy, host) {
 		return nil
 	}
