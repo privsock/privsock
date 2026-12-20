@@ -205,6 +205,9 @@ func closeNow(id string) {
 
 // Focus brings the session's window to the front: false when it is closed.
 func Focus(id string) bool {
+	if application.Get() == nil {
+		return false // no application, no window (tests)
+	}
 	var found bool
 	application.InvokeSync(func() {
 		w := byID[id]
@@ -222,5 +225,8 @@ func Focus(id string) bool {
 
 // Close closes the session's window (ends the session), without OnClosed.
 func Close(id string) {
+	if application.Get() == nil {
+		return // no application, no window (tests)
+	}
 	application.InvokeAsync(func() { closeNow(id) })
 }

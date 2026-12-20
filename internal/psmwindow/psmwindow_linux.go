@@ -51,6 +51,9 @@ func Open(s Session) error {
 
 // Focus brings the session's window to the front: false when it is closed.
 func Focus(id string) bool {
+	if application.Get() == nil {
+		return false // no application, no window (tests)
+	}
 	c := C.CString(id)
 	defer C.free(unsafe.Pointer(c))
 	var found bool
@@ -60,6 +63,9 @@ func Focus(id string) bool {
 
 // Close closes the session's window (ends the session), without OnClosed.
 func Close(id string) {
+	if application.Get() == nil {
+		return // no application, no window (tests)
+	}
 	c := C.CString(id)
 	application.InvokeAsync(func() {
 		C.psmClose(c)
