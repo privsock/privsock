@@ -155,7 +155,7 @@ func rdpConnsLen(a *App) int {
 func TestRDPEmbeddedLifecycle(t *testing.T) {
 	a, f, ui, id := rdpApp(t)
 	log := recordRDP(a)
-	res, err := a.Connect(id, 1440, 900, 200)
+	res, err := a.ConnectTo(id, "", 1440, 900, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestRDPEmbeddedLifecycle(t *testing.T) {
 	if host, _, _ := net.SplitHostPort(u.Host); host != "127.0.0.1" {
 		t.Fatalf("stream on %s", u.Host)
 	}
-	if got, _ := a.RDPViewerURL(res.SessionID); got != res.URL {
+	if got, _ := a.rdp.URL(res.SessionID); got != res.URL {
 		t.Fatalf("viewer URL %q, want %q", got, res.URL)
 	}
 	e := f.Engine(res.SessionID)
@@ -226,7 +226,7 @@ func TestRDPEmbeddedLifecycle(t *testing.T) {
 		t.Fatalf("detached window left open (%d) or tab not told (%v)", open, attached)
 	}
 	log.waitEvent(t, `rdp:state [{"id":"`+res.SessionID+`","state":"closed"`)
-	if _, err := a.RDPViewerURL(res.SessionID); err == nil {
+	if _, err := a.rdp.URL(res.SessionID); err == nil {
 		t.Fatal("closed session still has a stream")
 	}
 	if n := rdpConnsLen(a); n != 0 {
@@ -254,7 +254,7 @@ func TestRDPEmbeddedFailsWhileConnecting(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			log := recordRDP(a)
-			res, err := a.Connect(id, 1280, 800, 100)
+			res, err := a.ConnectTo(id, "", 1280, 800, 100)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -286,7 +286,7 @@ func TestRDPEmbeddedStartRefused(t *testing.T) {
 	a, f, _, id := rdpApp(t)
 	log := recordRDP(a)
 	f.FailStart(errors.New("invalid FreeRDP settings"))
-	_, err := a.Connect(id, 1280, 800, 100)
+	_, err := a.ConnectTo(id, "", 1280, 800, 100)
 	wantErr(t, err, "invalid FreeRDP settings")
 	log.want(t, "credentials", "gateway", "gateway!")
 	if ev := log.stageLog.all()[2]; ev.TabID == "" || ev.ConnectionID != id {
@@ -302,7 +302,7 @@ func TestRDPEmbeddedStartRefused(t *testing.T) {
 	useSecrets(t, fakeSecrets{err: errors.New("platform down")})
 	f.FailStart(nil)
 	log = recordRDP(a)
-	_, err = a.Connect(id, 1280, 800, 100)
+	_, err = a.ConnectTo(id, "", 1280, 800, 100)
 	wantErr(t, err, "platform down")
 	log.want(t, "credentials", "credentials!")
 }
@@ -313,7 +313,7 @@ func TestRDPEmbeddedProxyRefused(t *testing.T) {
 	a, f, _, id := rdpApp(t)
 	withProxy(t, netproxy.Config{Mode: netproxy.ModeManual, URL: refusingProxy(t)})
 	log := recordRDP(a)
-	res, err := a.Connect(id, 1280, 800, 100)
+	res, err := a.ConnectTo(id, "", 1280, 800, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func (v *appViewer) next(t *testing.T, kind string) map[string]interface{} {
 // wrong token is refused.
 func TestRDPEmbeddedViewer(t *testing.T) {
 	a, f, _, id := rdpApp(t)
-	res, err := a.Connect(id, 1280, 800, 200)
+	res, err := a.ConnectTo(id, "", 1280, 800, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,7 @@ func TestRDPFileExternalClient(t *testing.T) {
 		s.RDPMode, s.RDPClient, s.FreeRDPPath, s.RDPElevated = "rdpfile", "external", client, true
 	})
 	log := recordRDP(a)
-	res, err := a.Connect(id, 1280, 800, 100)
+	res, err := a.ConnectTo(id, "", 1280, 800, 100)
 	if err != nil || res.Action != "rdp" || res.SessionID == "" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
@@ -605,7 +605,7 @@ func TestRDPFileSystemClient(t *testing.T) {
 	t.Cleanup(func() { openWithSystem = old })
 	setRDP(t, a, func(s *store.Settings) { s.RDPMode = "rdpfile" })
 	log := recordRDP(a)
-	res, err := a.Connect(id, 0, 0, 100)
+	res, err := a.ConnectTo(id, "", 0, 0, 100)
 	if err != nil || res.Action != "rdp" || res.SessionID != "" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
@@ -624,7 +624,7 @@ func TestRDPFileSystemClient(t *testing.T) {
 	useRDPFiles(t, &fakeRDPFiles{err: errors.New("vault down")})
 	setRDP(t, a2, func(s *store.Settings) { s.RDPMode = "rdpfile" })
 	log = recordRDP(a2)
-	_, err = a2.Connect(id2, 0, 0, 100)
+	_, err = a2.ConnectTo(id2, "", 0, 0, 100)
 	wantErr(t, err, "vault down")
 	wantErr(t, err, strings.TrimSpace(strings.SplitN(i18n.T("app.unable_to_generate_pam"), "%", 2)[0]))
 	log.want(t, "credentials", "credentials!")
@@ -642,7 +642,7 @@ func TestRDPFileEmbedded(t *testing.T) {
 		b, _ := os.ReadFile(e.Args[0])
 		read = string(b)
 	})
-	res, err := a.Connect(id, 1280, 800, 100)
+	res, err := a.ConnectTo(id, "", 1280, 800, 100)
 	if err != nil || res.Action != "rdp-embedded" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
@@ -761,7 +761,7 @@ func TestRDPExternalClientArgs(t *testing.T) {
 	})
 	withProxy(t, netproxy.Config{Mode: netproxy.ModeManual, URL: refusingProxy(t)})
 	log := recordRDP(a)
-	res, err := a.Connect(id, 1280, 800, 200)
+	res, err := a.ConnectTo(id, "", 1280, 800, 200)
 	if err != nil || res.Action != "rdp" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
@@ -797,7 +797,7 @@ func TestRDPExternalClientArgs(t *testing.T) {
 func TestRDPDiagnosticsNoSecret(t *testing.T) {
 	a, f, _, id := rdpApp(t)
 	setRDP(t, a, func(s *store.Settings) { s.Diagnostics = true })
-	res, err := a.Connect(id, 1280, 800, 100)
+	res, err := a.ConnectTo(id, "", 1280, 800, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

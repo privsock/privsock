@@ -93,7 +93,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   }),
 
   // ---------------------------------------------------------------- sessions
-  Connect: async (id: string, width: number, height: number) => {
+  ConnectTo: async (id: string, _machine: string, width: number, height: number) => {
     const c = D.byId(id);
     const key = { connectionId: id };
     void stages(key, c);
@@ -184,7 +184,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   DBRollback: () => ({ sets: [], notices: [], txStatus: 'idle', error: null }),
 
   // ---------------------------------------------------------------- misc
-  GetMFAPassword: () => 'Xk7#pQ2v-demo-9fLm',
+  ConnectionMFAPassword: () => 'Xk7#pQ2v-demo-9fLm',
   // Detached window of the "detached" scene (/?viewer=<session>&demo=detached).
   ViewerInfo: (id: string) =>
     scene === 'detached'

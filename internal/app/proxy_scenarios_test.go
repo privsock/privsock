@@ -140,7 +140,7 @@ func TestSSHThroughProxyFallback(t *testing.T) {
 			}
 			template, argsFile := fakeTerminal(t)
 			useExternalTerminal(t, a, template)
-			if _, err := a.Connect(id, 0, 0, 100); err != nil {
+			if _, err := a.ConnectTo(id, "", 0, 0, 100); err != nil {
 				t.Fatal(err)
 			}
 			args := terminalArgs(t, argsFile)

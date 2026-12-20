@@ -138,7 +138,7 @@ status colours only for status, one `:focus-visible` ring.
   before its session exists (`pending-…`) follows its connection. A terminal tab keeps the
   card until the stage is done or the session prints something (OpenSSH). The psql / CLI
   tab keeps a simple notice (local program). Hook points:
-  - **RDP** (`Connect` → `connectRDP` → `startRDP`): credentials around
+  - **RDP** (`ConnectTo` → `connectRDP` → `startRDP`): credentials around
     `MFACachingPassword` / `RDPFile` (connection only), gateway when the client starts
     (embedded: the tab ID is the session's from then on, `rdpConns` maps it back to the
     connection), then the embedded engine (`rdpembed`, `StateEvent.Stage`): a watcher reads
@@ -149,7 +149,7 @@ status colours only for status, one `:focus-visible` ring.
   - **PSM** (`ConnectPSMTicket`, the tab ID given by the interface): credentials around
     `PSMConnect`, gateway once the gateway URL is checked, done once the session window is
     open (builds without session windows: once the request is kept for the browser). Stepper labels: Authentication, HTML5 gateway, PSM session.
-  - **SSH** (`SSHStart`; external terminal in `Connect`): credentials around
+  - **SSH** (`SSHStart`; external terminal in `ConnectTo`): credentials around
     `MFACachingSSHKey`, gateway before the dial, then `sshterm.Params.OnStage`: native engine
     session once the gateway accepted the key (after `ssh.Dial`) and ready = done once the
     shell runs; OpenSSH authenticates inside the client, so no session stage: done at its
@@ -256,9 +256,13 @@ entry from the views.
 ```
 main.go                     Entry point: embeds frontend/dist and the icons, calls app.Run
 internal/app                The application: Wails service App (bindings exposed to the
-                            interface: app.go, db.go, files.go, views.go, network.go,
-                            access.go…), desktop.go (windows, tray, dialogs: shell),
-                            stages.go, diagnostics.go, version.go, and their tests
+                            interface). app.go (App, lifecycle, events), tenants.go (token
+                            watch, tenant lookup), auth.go, settings.go, connections.go
+                            (inventory, entries, favorites), connect.go (ConnectTo), rdp.go,
+                            ssh.go (SSHStart, sshParams shared with SFTP), conninfo.go
+                            (connection strings, MFA secrets), db.go / db_cli.go, files.go,
+                            views.go, network.go, access.go, psm.go…; desktop.go (windows,
+                            tray, dialogs: shell), stages.go, diagnostics.go, version.go
 internal/pam/identity       MFA dialog (Start/AdvanceAuthentication) driven by the UI
 internal/pam/client         SDK services: portal assets, SSO (password, SSH key,
                             RDP file) – token refresh handled by the SDK; REST calls
@@ -362,7 +366,8 @@ through the SDK: `access/assets`, `sia/sso` and token refresh.
   target's own (portal asset, or the local entry's `NetworkName`), then the one chosen for the
   connection (`Data.NetworkOverrides`, `SetNetworkOverride`; for a local entry it writes its
   field; refused for a portal target that has a network), then the tenant's default
-  (`Settings.DefaultNetworks`, Settings → PAM networks, `SetDefaultNetwork`).
+  (`Settings.DefaultNetworks`, Settings → PAM networks, saved with `SaveSettings`,
+  checked by `checkDefaultNetworks`).
   `Connection.NetworkSource` = `portal` / `override` / `default` / `""` (Network row of the
   detail, "Set network…" menu, `NetworkDialog.tsx`). Names with spaces or `@ # / \ : ' "` are
   refused. The list comes from the connector management service
@@ -686,7 +691,7 @@ server).
   parameter of the portal's "address" field, `ConnectionParams.PSMRemoteMachine
   {value, ShouldSave:false}` (the name used by the vault's REST clients, e.g. psPAS
   `ConvertTo-ConnectionParam`). RDP through the gateway: `ConnectTo(id, machine, …)`
-  (`Connect` = no machine) puts it in place of the address (`/a` of the connection string,
+  (`""` = no machine) puts it in place of the address (`/a` of the connection string,
   the .rdp file request), the vaulted account still given by `/v`. Both check it in
   `App.checkMachine`: vaulted account, `pam.ValidMachine` (host name or IP address — it goes
   into a connection string split on spaces), one of the remote machines when restricted

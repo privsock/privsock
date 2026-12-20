@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"privsock/internal/files"
-	"privsock/internal/launch"
 	"privsock/internal/osutil"
 	"privsock/internal/sshterm"
 	"privsock/internal/store"
@@ -125,32 +124,16 @@ func (a *App) SFTPOpen(tabID, connectionID string) (info SFTPInfo, err error) {
 	if err != nil {
 		return SFTPInfo{}, err
 	}
-	st.stage(stageCredentials)
-	key, err := pamSecrets(client).MFACachingSSHKey()
-	if err != nil {
-		return SFTPInfo{}, i18n.Errorf("common.mfa_caching_ssh_key", err)
-	}
-	s := a.store.Settings()
-	st.stage(stageGateway)
-	gateway := sshGatewayHost(claims)
-	port, err := sshGatewayPort(gateway)
+	p, err := a.sshParams(client, claims, c, st)
 	if err != nil {
 		return SFTPInfo{}, err
 	}
 	if a.openClosed(op) {
 		return SFTPInfo{}, errTabClosed()
 	}
-	sess, err := a.ssh.OpenSFTP(sshterm.Params{
-		Engine:     s.SSHEngine,
-		SSHPath:    s.SSHPath,
-		Host:       gateway,
-		Port:       port,
-		User:       launch.SSHConnectionUser(claims.UniqueName, claims.Subdomain, c.TargetUser, c.Address, c.Port, c.NetworkName),
-		PrivateKey: []byte(key),
-		OnStage:    st.sshStage,
-	})
+	sess, err := a.ssh.OpenSFTP(p)
 	if err != nil {
-		forgetSSHGatewayPort(gateway)
+		forgetSSHGatewayPort(p.Host)
 		return SFTPInfo{}, err
 	}
 	remoteHome, err := sess.Getwd()

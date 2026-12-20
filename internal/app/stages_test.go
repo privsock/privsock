@@ -121,7 +121,7 @@ func TestConnectStagesRDP(t *testing.T) {
 
 	log := recordStages(a)
 	useSecrets(t, fakeSecrets{err: errors.New("platform down")})
-	_, err = a.Connect(e.ID, 1280, 800, 100)
+	_, err = a.ConnectTo(e.ID, "", 1280, 800, 100)
 	wantErr(t, err, "platform down")
 	log.want(t, "credentials", "credentials!")
 	if ev := log.all(); ev[1].ConnectionID != e.ID || !strings.Contains(ev[1].Error, "platform down") {
@@ -139,7 +139,7 @@ func TestConnectStagesRDP(t *testing.T) {
 	}
 	log = recordStages(a)
 	useSecrets(t, fakeSecrets{password: "secret"})
-	res, err := a.Connect(e.ID, 1280, 800, 100)
+	res, err := a.ConnectTo(e.ID, "", 1280, 800, 100)
 	if err != nil || res.Action != "rdp" {
 		t.Fatalf("connect %+v %v", res, err)
 	}

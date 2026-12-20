@@ -100,7 +100,7 @@ func TestSettingsDefaultsSaveReload(t *testing.T) {
 
 func TestLanguageSetting(t *testing.T) {
 	a := newTestApp(t)
-	_, err := a.Connect("missing", 0, 0, 100)
+	_, err := a.ConnectTo("missing", "", 0, 0, 100)
 	wantErr(t, err, "connexion introuvable")
 
 	for lang, msg := range map[string]string{
@@ -118,7 +118,7 @@ func TestLanguageSetting(t *testing.T) {
 		if i18n.Lang() != lang || a.GetState().Language != lang {
 			t.Fatalf("language %q: i18n %q, state %q", lang, i18n.Lang(), a.GetState().Language)
 		}
-		_, err := a.Connect("missing", 0, 0, 100)
+		_, err := a.ConnectTo("missing", "", 0, 0, 100)
 		wantErr(t, err, msg)
 	}
 
@@ -285,7 +285,7 @@ func TestEntriesLifecycle(t *testing.T) {
 			t.Fatal("deleted entry still listed")
 		}
 	}
-	_, err = b.Connect(ssh.ID, 0, 0, 100)
+	_, err = b.ConnectTo(ssh.ID, "", 0, 0, 100)
 	wantErr(t, err, "connexion introuvable")
 }
 
@@ -317,7 +317,7 @@ func TestConnectRequiresPAMSession(t *testing.T) {
 		ids = append(ids, e.ID)
 	}
 	for _, id := range ids {
-		_, err := a.Connect(id, 1280, 800, 200)
+		_, err := a.ConnectTo(id, "", 1280, 800, 200)
 		wantErr(t, err, "vous n'êtes pas connecté au PAM")
 		_, err = a.GetConnectionInfo(id)
 		wantErr(t, err, "vous n'êtes pas connecté au PAM")
@@ -338,7 +338,7 @@ func TestConnectRequiresPAMSession(t *testing.T) {
 	wantErr(t, err, "vous n'êtes pas connecté au PAM")
 
 	// Unknown connections are reported before the session.
-	_, err = a.Connect("nope", 0, 0, 100)
+	_, err = a.ConnectTo("nope", "", 0, 0, 100)
 	wantErr(t, err, "connexion introuvable")
 	_, err = a.GetConnectionInfo("nope")
 	wantErr(t, err, "connexion introuvable")
@@ -460,14 +460,14 @@ func TestConnectionInfoAndConnectWithSession(t *testing.T) {
 
 	// SSH (embedded mode) and PostgreSQL only tell the UI which tab to open.
 	before := time.Now().Add(-time.Second)
-	res, err := a.Connect(ssh.ID, 0, 0, 100)
+	res, err := a.ConnectTo(ssh.ID, "", 0, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Action != "ssh-embedded" || !strings.HasPrefix(res.SessionID, "ssh-") || res.Name != "Lin" {
 		t.Fatalf("ssh connect %+v", res)
 	}
-	res, err = a.Connect(db.ID, 0, 0, 100)
+	res, err = a.ConnectTo(db.ID, "", 0, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestPortalAssetsMergedWithLocalEntries(t *testing.T) {
 	if want := "secureaccess /i alice@corp.test /s acme /a 10.1.1.1 /u adm /d corp.test /v 12_34 /m"; info.Username != want {
 		t.Fatalf("vaulted user %q, want %q", info.Username, want)
 	}
-	res, err := a.Connect("pam:acme:zsp-1", 0, 0, 100)
+	res, err := a.ConnectTo("pam:acme:zsp-1", "", 0, 0, 100)
 	if err != nil || res.Action != "ssh-embedded" {
 		t.Fatalf("connect asset: %+v %v", res, err)
 	}
@@ -950,7 +950,7 @@ func TestRecentAfterSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	useSecrets(t, fakeSecrets{err: errors.New("platform down")})
-	if _, err := a.Connect(rdp.ID, 1280, 800, 100); err == nil {
+	if _, err := a.ConnectTo(rdp.ID, "", 1280, 800, 100); err == nil {
 		t.Fatal("connected without a password")
 	}
 	if _, ok := a.store.LastUsed(rdp.ID); ok {
@@ -960,7 +960,7 @@ func TestRecentAfterSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := a.Connect(ssh.ID, 0, 0, 100); err != nil || res.Action != "ssh-embedded" {
+	if res, err := a.ConnectTo(ssh.ID, "", 0, 0, 100); err != nil || res.Action != "ssh-embedded" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
 	if _, ok := a.store.LastUsed(ssh.ID); !ok {

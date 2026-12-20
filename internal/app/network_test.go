@@ -69,9 +69,7 @@ func TestNetworkOverrideAndDefault(t *testing.T) {
 		defer mu.Unlock()
 		events = append(events, name)
 	}
-	if err := a.SetDefaultNetwork("acme", " net-def "); err != nil {
-		t.Fatal(err)
-	}
+	setDefaultNetwork(t, a, "acme", " net-def ")
 	mu.Lock()
 	if !strings.Contains(strings.Join(events, " "), "settings:changed") {
 		t.Fatalf("events %v", events)
@@ -119,12 +117,10 @@ func TestNetworkOverrideAndDefault(t *testing.T) {
 	wantErr(t, a.SetNetworkOverride("pam:acme:missing", "n"), "connexion introuvable")
 	for _, bad := range []string{"a b", "x@y", "x#y", "a/b", strings.Repeat("n", 129)} {
 		wantErr(t, a.SetNetworkOverride(sshID, bad), i18n.T("app.invalid_network_name"))
-		wantErr(t, a.SetDefaultNetwork("acme", bad), i18n.T("app.invalid_network_name"))
+		s := a.GetSettings()
+		s.DefaultNetworks = map[string]string{"acme": bad}
+		wantErr(t, a.SaveSettings(s), i18n.T("app.invalid_network_name"))
 	}
-	wantErr(t, a.SetDefaultNetwork("", "n"), i18n.T("app.choose_tenant"))
-	s := a.GetSettings()
-	s.DefaultNetworks = map[string]string{"acme": "bad name"}
-	wantErr(t, a.SaveSettings(s), i18n.T("app.invalid_network_name"))
 
 	// Persisted, then cleared.
 	b := openApp(t)
@@ -135,7 +131,7 @@ func TestNetworkOverrideAndDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	source(rdpID, "net-def", "default")
-	s = a.GetSettings()
+	s := a.GetSettings()
 	s.DefaultNetworks = map[string]string{"acme": ""}
 	if err := a.SaveSettings(s); err != nil {
 		t.Fatal(err)
@@ -157,9 +153,7 @@ func TestLocalEntryNetwork(t *testing.T) {
 	setAssets(a, "acme", []pam.Asset{}...) // fetched: empty portal
 	free, _ := a.SaveEntry(store.Entry{Protocol: "ssh", Address: "10.5.5.5"})
 	own, _ := a.SaveEntry(store.Entry{Protocol: "postgres", Address: "db", TargetUser: "app", NetworkName: "own-net"})
-	if err := a.SetDefaultNetwork("acme", "net-def"); err != nil {
-		t.Fatal(err)
-	}
+	setDefaultNetwork(t, a, "acme", "net-def")
 	if c := connectionByID(t, a, free.ID); c.NetworkName != "net-def" || c.NetworkSource != "default" {
 		t.Fatalf("free entry %+v", c)
 	}
@@ -207,4 +201,18 @@ func TestListNetworksNeedsTenant(t *testing.T) {
 	fakeLogin(t, a)
 	_, err = a.ListNetworks("globex")
 	wantErr(t, err, "globex")
+}
+
+// setDefaultNetwork saves a tenant's default network as Settings → PAM
+// networks does: through SaveSettings.
+func setDefaultNetwork(t *testing.T, a *App, tenant, network string) {
+	t.Helper()
+	s := a.GetSettings()
+	if s.DefaultNetworks == nil {
+		s.DefaultNetworks = map[string]string{}
+	}
+	s.DefaultNetworks[tenant] = network
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
 }

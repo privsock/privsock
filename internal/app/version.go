@@ -4,7 +4,7 @@ import "runtime/debug"
 
 // Version is set at build time from the git commit:
 //
-//	-ldflags "-X main.Version=$(git describe --tags --always --dirty)"
+//	-ldflags "-X privsock/internal/app.Version=$(git describe --tags --always --dirty)"
 //
 // (scripts/build.sh and the CI do it). It reads "v1.0.5" on a tagged commit,
 // "v1.0.5-2-g1bd5186" two commits later, with "-dirty" for uncommitted changes.

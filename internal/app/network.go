@@ -82,23 +82,6 @@ func (a *App) SetNetworkOverride(connectionID, network string) error {
 	return a.store.SetNetworkOverride(connectionID, network)
 }
 
-// SetDefaultNetwork sets the network of a tenant's targets without one ("" removes it).
-func (a *App) SetDefaultNetwork(tenant, network string) error {
-	if tenant = strings.TrimSpace(tenant); tenant == "" {
-		return i18n.Error("app.choose_tenant")
-	}
-	network, err := checkNetworkName(network)
-	if err != nil {
-		return err
-	}
-	if err := a.store.SetDefaultNetwork(tenant, network); err != nil {
-		return err
-	}
-	// The settings dialog and the interface reload the settings.
-	a.emit("settings:changed")
-	return nil
-}
-
 // checkDefaultNetworks checks the default networks of saved settings (empty
 // ones are dropped).
 func checkDefaultNetworks(s *store.Settings) error {

@@ -20,7 +20,7 @@ func TestOracleConnection(t *testing.T) {
 	setAssets(a, "acme", pamAssetOracle())
 
 	id := pamConnectionID("acme", "ora-1")
-	res, err := a.Connect(id, 0, 0, 100)
+	res, err := a.ConnectTo(id, "", 0, 0, 100)
 	if err != nil || res.Action != "db" {
 		t.Fatalf("connect %+v %v", res, err)
 	}

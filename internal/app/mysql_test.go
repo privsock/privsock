@@ -70,7 +70,7 @@ func TestMySQLConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := a.Connect(e.ID, 0, 0, 100)
+	res, err := a.ConnectTo(e.ID, "", 0, 0, 100)
 	if err != nil || res.Action != "db" {
 		t.Fatalf("connect %+v %v", res, err)
 	}

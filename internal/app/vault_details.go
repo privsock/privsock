@@ -59,12 +59,7 @@ func (t *tenant) setDetail(id string, d pam.AccountDetails) {
 func (a *App) tenantOf(c Connection) *tenant {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, t := range a.tenants {
-		if t.key == c.Tenant {
-			return t
-		}
-	}
-	return nil
+	return a.tenantLocked(c.Tenant)
 }
 
 // accountDetails reads a vaulted account's details from the vault (replaced

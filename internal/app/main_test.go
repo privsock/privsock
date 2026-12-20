@@ -246,3 +246,12 @@ func devDB(t *testing.T, db string) {
 	startPG(t)
 	t.Setenv("PRIVSOCK_DB_DEV", fmt.Sprintf("host=127.0.0.1 port=%d user=postgres password=%s dbname=%s sslmode=disable", pgPort, pgPassword, db))
 }
+
+// addTenant registers a signed-in tenant; signing in again to the same
+// tenant replaces its session.
+func (a *App) addTenant(client *pam.Client) {
+	t := newTenant(client)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.addTenantLocked(t)
+}

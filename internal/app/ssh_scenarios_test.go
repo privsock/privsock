@@ -547,7 +547,7 @@ func TestExternalTerminal(t *testing.T) {
 	useExternalTerminal(t, a, template)
 	log := recordEvents(a)
 
-	res, err := a.Connect(id, 0, 0, 100)
+	res, err := a.ConnectTo(id, "", 0, 0, 100)
 	if err != nil || res.Action != "ssh-external" || res.Name != "Lin" {
 		t.Fatalf("connect %+v %v", res, err)
 	}
@@ -598,7 +598,7 @@ func TestExternalTerminalFails(t *testing.T) {
 	before := keys()
 	log := recordEvents(a)
 	useExternalTerminal(t, a, filepath.Join(t.TempDir(), "no-such-terminal")+" {ssh}")
-	if _, err := a.Connect(id, 0, 0, 100); err == nil {
+	if _, err := a.ConnectTo(id, "", 0, 0, 100); err == nil {
 		t.Fatal("connected without a terminal")
 	}
 	if got := log.stages(""); !slices.Equal(got, []string{"credentials", "gateway", "gateway!"}) {
@@ -609,7 +609,7 @@ func TestExternalTerminalFails(t *testing.T) {
 	}
 	// A template without {ssh} is refused.
 	useExternalTerminal(t, a, "xterm -e")
-	_, err := a.Connect(id, 0, 0, 100)
+	_, err := a.ConnectTo(id, "", 0, 0, 100)
 	wantErr(t, err, i18n.T("launch.terminal_command_without_ssh"))
 	if after := keys(); len(after) > len(before) {
 		t.Fatalf("key files left: %v (before %v)", after, before)
