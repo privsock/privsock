@@ -1249,8 +1249,9 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 
 ### Continuous integration and releases (GitLab)
 
-`.gitlab-ci.yml` uses two self-hosted runners, a Linux ARM64 one (tests, Linux and Windows
-builds) and a macOS one, plus GitLab.com's SaaS runners for the release and website jobs:
+`.gitlab-ci.yml` uses two self-hosted runners: a Linux ARM64 one (tests, Linux and Windows
+builds, release and website) and a macOS one (macOS build). Every job has tags: an untagged
+one could land on the Mac's shell runner, where its image is ignored:
 
 | Event | Jobs |
 |---|---|

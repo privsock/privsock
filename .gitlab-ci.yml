@@ -16,8 +16,9 @@
 #  - tests, Linux and Windows builds: a self-hosted Linux ARM64 runner (Docker
 #    executor, tags "linux" and "arm"; the jobs install their packages in the
 #    golang image). Linux x64 is cross-compiled with Debian's cross toolchain
-#    and the amd64 multiarch packages, Windows with mingw-w64. While it is
-#    off, the jobs wait;
+#    and the amd64 multiarch packages, Windows with mingw-w64. The release and
+#    website jobs run there too (every job has tags: an untagged one could
+#    land on the Mac's shell runner). While it is off, the jobs wait;
 #  - macOS: a self-hosted runner on a Mac (shell executor, tag "macos"), since
 #    a macOS application can only be built with Apple's SDK on a Mac. Register
 #    it as "protected" and protect the "v*" tags: on this public project, only
@@ -206,6 +207,7 @@ build:windows:
 
 upload:
   stage: release
+  tags: [linux, arm] # Docker: never the Mac's shell runner
   image: curlimages/curl:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/
@@ -219,6 +221,7 @@ upload:
 
 release:
   stage: release
+  tags: [linux, arm] # Docker: never the Mac's shell runner
   image: registry.gitlab.com/gitlab-org/release-cli:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/
@@ -255,6 +258,7 @@ release:
 # reaches GitHub through the mirror a little later: wait for it (10 min max).
 release:github:
   stage: release
+  tags: [linux, arm] # Docker: never the Mac's shell runner
   image: alpine:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/ && $GITHUB_TOKEN
@@ -287,6 +291,7 @@ release:github:
 # releases API at build time) and when the site changes on the default branch.
 pages:
   stage: pages
+  tags: [linux, arm] # Docker: never the Mac's shell runner
   image: alpine:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/
