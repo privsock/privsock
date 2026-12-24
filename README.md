@@ -50,9 +50,10 @@ The application is not notarized by Apple, so macOS refuses to open it the first
 xattr -dr com.apple.quarantine "/Applications/Privilege Socket.app"
 ```
 
-### Linux (x64)
+### Linux (x64, ARM64)
 
-1. Extract `privsock-<version>-linux-amd64.tar.gz`.
+1. Extract `privsock-<version>-linux-amd64.tar.gz` (x64) or
+   `privsock-<version>-linux-arm64.tar.gz` (ARM64).
 2. Run `./privsock`.
 
 Required libraries (Debian 12, Ubuntu 22.04 or later):

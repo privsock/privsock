@@ -7,10 +7,15 @@
 # dependency outside the operating system.
 #
 # Cross-compilation (scripts/build.sh): FREERDP_PREFIX points to the libraries
-# of the target and FREERDP_OS=windows adapts the system libraries.
+# of the target and FREERDP_OS (windows, linux-amd64) adapts the system
+# libraries.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 P="${FREERDP_PREFIX:-$ROOT/third_party/freerdp}"
-if [ -n "$FREERDP_OS" ]; then
+if [ "$FREERDP_OS" = linux-amd64 ]; then
+  # Only the target's .pc files: libfreerdp's, then the amd64 multiarch
+  # packages (GTK, WebKitGTK, OpenSSL: cgo asks this pkg-config for all).
+  export PKG_CONFIG_LIBDIR="$P/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+elif [ -n "$FREERDP_OS" ]; then
   # Only the target's .pc files, never the host's.
   export PKG_CONFIG_LIBDIR="$P/lib/pkgconfig"
 else

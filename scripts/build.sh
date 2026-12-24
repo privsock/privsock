@@ -10,6 +10,8 @@
 #   scripts/build.sh                          # current platform, embedded RDP
 #   scripts/build.sh -platform windows/amd64  # from Linux: mingw-w64, libfreerdp
 #                                             # of TARGET=windows-amd64 scripts/build-freerdp.sh
+#   scripts/build.sh -platform linux/amd64    # from Linux ARM64: cross toolchain, libfreerdp
+#                                             # of TARGET=linux-amd64 scripts/build-freerdp.sh
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -26,8 +28,11 @@ esac
 
 GOOS=$(go env GOOS)
 GOARCH=$(go env GOARCH)
+HOSTARCH=$GOARCH
 case " $* " in
   *" -platform windows/amd64 "*|*" -platform windows "*) GOOS=windows GOARCH=amd64 ;;
+  *" -platform linux/amd64 "*) GOOS=linux GOARCH=amd64 ;;
+  *" -platform linux/arm64 "*) GOOS=linux GOARCH=arm64 ;;
 esac
 
 WAILS3=$(command -v wails3 || echo "$(go env GOPATH)/bin/wails3")
@@ -44,7 +49,19 @@ TAGS_DEFAULT="freerdp"
 LDFLAGS="-s -w -X privsock/internal/app.Version=$VERSION"
 EXT=""
 case "$GOOS" in
-  linux) TAGS_DEFAULT="freerdp gtk3" ;;
+  linux)
+    TAGS_DEFAULT="freerdp gtk3"
+    if [ "$GOARCH" = amd64 ] && [ "$HOSTARCH" != amd64 ]; then
+      # Linux x64 from another Linux (the ARM CI runner): Debian's cross
+      # toolchain, the amd64 multiarch packages and the libfreerdp of
+      # TARGET=linux-amd64 scripts/build-freerdp.sh.
+      export CGO_ENABLED=1 CC=x86_64-linux-gnu-gcc CXX=x86_64-linux-gnu-g++
+      export FREERDP_PREFIX="$ROOT/third_party/freerdp-linux-amd64" FREERDP_OS=linux-amd64
+    elif [ "$GOARCH" != "$HOSTARCH" ]; then
+      echo "build Linux $GOARCH depuis $HOSTARCH non pris en charge" >&2
+      exit 1
+    fi
+    ;;
   darwin)
     # Same minimum macOS as libfreerdp (scripts/build-freerdp.sh).
     export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0}

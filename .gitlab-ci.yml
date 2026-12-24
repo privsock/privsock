@@ -2,7 +2,7 @@
 #
 #  - every push / merge request: Go tests and frontend type check (Linux);
 #  - tag "v*" (e.g. v1.0.6): no tests (the commit was tested on its branch);
-#    builds for Linux, macOS and Windows, uploads them to
+#    builds for Linux (x64, ARM64), macOS and Windows, uploads them to
 #    the project's generic package registry and creates the GitLab release;
 #  - website (GitLab Pages, website/): deployed after each release, and when
 #    website/ changes on the default branch;
@@ -13,8 +13,11 @@
 # hence the full clone (GIT_DEPTH: 0) to get the tags.
 #
 # Runners:
-#  - Linux and Windows: GitLab.com SaaS Linux runners (Docker), Windows being
-#    cross-compiled with mingw-w64;
+#  - tests, Linux and Windows builds: a self-hosted Linux ARM64 runner (Docker
+#    executor, tags "linux" and "arm"; the jobs install their packages in the
+#    golang image). Linux x64 is cross-compiled with Debian's cross toolchain
+#    and the amd64 multiarch packages, Windows with mingw-w64. While it is
+#    off, the jobs wait;
 #  - macOS: a self-hosted runner on a Mac (shell executor, tag "macos"), since
 #    a macOS application can only be built with Apple's SDK on a Mac. Register
 #    it as "protected" and protect the "v*" tags: on this public project, only
@@ -41,6 +44,11 @@ workflow:
     - if: $CI_COMMIT_TAG =~ /^v\d/
     - if: $CI_PIPELINE_SOURCE == "web"
 
+# The self-hosted Linux ARM64 runner (Docker executor).
+.arm-runner:
+  tags: [linux, arm]
+  image: golang:1.26-trixie
+
 # Static libfreerdp (scripts/build-freerdp.sh, ~5 min), cached per platform and
 # rebuilt when the script or the patches change.
 .freerdp-cache:
@@ -54,7 +62,7 @@ workflow:
 
 test:
   stage: test
-  image: golang:1.26-trixie
+  extends: [.arm-runner]
   rules:
     # Not on tags: the tagged commit was already tested on its branch.
     - if: $CI_COMMIT_BRANCH || $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -92,23 +100,51 @@ test:
 
 # ---------------------------------------------------------------- build
 
+# Linux x64, cross-compiled on the ARM64 runner (Debian's cross toolchain and
+# the amd64 multiarch packages, TARGET=linux-amd64 libfreerdp).
 build:linux:
   stage: build
-  image: golang:1.26-trixie
-  extends: [.build-rules, .freerdp-cache]
+  extends: [.build-rules, .arm-runner]
+  needs: [{job: test, optional: true}] # absent from tag pipelines
+  cache:
+    key:
+      prefix: freerdp-$CI_JOB_NAME
+      files: [scripts/build-freerdp.sh, scripts/patches/freerdp-rdg-nonblocking-read.patch]
+    paths: [third_party/freerdp-linux-amd64]
+  before_script:
+    - dpkg --add-architecture amd64 && apt-get update -qq
+    - >
+      apt-get install -y -qq cmake ninja-build nasm pkg-config nodejs npm curl
+      crossbuild-essential-amd64 libssl-dev:amd64 zlib1g-dev:amd64
+      libgtk-3-dev:amd64 libwebkit2gtk-4.1-dev:amd64 >/dev/null
+    - CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION
+  script:
+    - test -f third_party/freerdp-linux-amd64/lib/libfreerdp3.a || TARGET=linux-amd64 scripts/build-freerdp.sh
+    - VERSION=${CI_COMMIT_TAG:-$(git describe --tags --always)}
+    - scripts/build.sh -platform linux/amd64
+    - mkdir -p dist
+    - tar -czf "dist/privsock-${VERSION}-linux-amd64.tar.gz" -C build/bin privsock -C "$CI_PROJECT_DIR" LICENSE THIRD_PARTY_NOTICES.txt
+  artifacts:
+    paths: [dist/]
+    expire_in: 30 days
+
+# Linux ARM64, native on the ARM64 runner.
+build:linux-arm64:
+  stage: build
+  extends: [.build-rules, .arm-runner, .freerdp-cache]
   needs: [{job: test, optional: true}] # absent from tag pipelines
   before_script:
     - apt-get update -qq
     - >
-      apt-get install -y -qq cmake ninja-build nasm pkg-config libssl-dev zlib1g-dev
+      apt-get install -y -qq cmake ninja-build pkg-config libssl-dev zlib1g-dev
       libgtk-3-dev libwebkit2gtk-4.1-dev nodejs npm curl >/dev/null
     - CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION
   script:
     - test -f third_party/freerdp/lib/libfreerdp3.a || scripts/build-freerdp.sh
     - VERSION=${CI_COMMIT_TAG:-$(git describe --tags --always)}
-    - scripts/build.sh -platform linux/amd64
+    - scripts/build.sh -platform linux/arm64
     - mkdir -p dist
-    - tar -czf "dist/privsock-${VERSION}-linux-amd64.tar.gz" -C build/bin privsock -C "$CI_PROJECT_DIR" LICENSE THIRD_PARTY_NOTICES.txt
+    - tar -czf "dist/privsock-${VERSION}-linux-arm64.tar.gz" -C build/bin privsock -C "$CI_PROJECT_DIR" LICENSE THIRD_PARTY_NOTICES.txt
   artifacts:
     paths: [dist/]
     expire_in: 30 days
@@ -144,8 +180,7 @@ build:macos:
 # built statically for Windows, a single executable without DLL.
 build:windows:
   stage: build
-  image: golang:1.26-trixie
-  extends: [.build-rules]
+  extends: [.build-rules, .arm-runner]
   needs: [{job: test, optional: true}] # absent from tag pipelines
   cache:
     key:
@@ -174,7 +209,7 @@ upload:
   image: curlimages/curl:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/
-  needs: ["build:linux", "build:macos", "build:windows"]
+  needs: ["build:linux", "build:linux-arm64", "build:macos", "build:windows"]
   script:
     - |
       for f in dist/*; do
@@ -209,6 +244,9 @@ release:
         - name: "Linux (x64)"
           url: "${PACKAGE_REGISTRY_URL}/privsock-${CI_COMMIT_TAG}-linux-amd64.tar.gz"
           link_type: package
+        - name: "Linux (ARM64)"
+          url: "${PACKAGE_REGISTRY_URL}/privsock-${CI_COMMIT_TAG}-linux-arm64.tar.gz"
+          link_type: package
 
 # GitHub mirror (https://github.com/privsock/privsock, pushed by GitLab's push
 # mirroring): the same release with the same archives. Needs the masked,
@@ -220,7 +258,7 @@ release:github:
   image: alpine:latest
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d/ && $GITHUB_TOKEN
-  needs: ["build:linux", "build:macos", "build:windows", release]
+  needs: ["build:linux", "build:linux-arm64", "build:macos", "build:windows", release]
   allow_failure: true
   variables:
     GITHUB_REPO: privsock/privsock

@@ -1197,6 +1197,18 @@ resource, `wails3 generate syso`). mingw specifics: no C11 `<threads.h>` (`-D__S
 headers built with `FREERDP_EXPORTS` (no static mode for `FREERDP_API`), no libunwind,
 FreeRDP's Windows client disabled.
 
+Linux x64 can be built **from Linux ARM64** (the CI runner) with Debian's cross toolchain
+and the amd64 development packages (multiarch: `dpkg --add-architecture amd64`, then
+`apt install crossbuild-essential-amd64 libssl-dev:amd64 zlib1g-dev:amd64
+libgtk-3-dev:amd64 libwebkit2gtk-4.1-dev:amd64`): `TARGET=linux-amd64
+scripts/build-freerdp.sh` builds OpenH264 and libfreerdp into
+`third_party/freerdp-linux-amd64` (CMake toolchain file, `CMAKE_LIBRARY_ARCHITECTURE`
+x86_64-linux-gnu), then `scripts/build.sh -platform linux/amd64` sets
+`CC=x86_64-linux-gnu-gcc` and `FREERDP_OS=linux-amd64`: `scripts/pkg-config-static` then
+reads only the amd64 `.pc` files (libfreerdp's and `/usr/lib/x86_64-linux-gnu/pkgconfig`,
+GTK and WebKitGTK included: cgo asks it for every package). `-platform linux/arm64` on an
+ARM64 machine is a native build.
+
 ### External FreeRDP client (optional)
 
 The application looks, in order, for: the path configured in the settings, then a client
@@ -1227,6 +1239,7 @@ ad hoc signature).
 ```bash
 scripts/build.sh                               # build with the commit's version (embedded RDP)
 scripts/build.sh -platform windows/amd64       # Windows from Linux (mingw-w64, embedded RDP)
+scripts/build.sh -platform linux/amd64         # Linux x64 from Linux ARM64 (cross toolchain, embedded RDP)
 CGO_ENABLED=0 GOOS=windows go build -tags production -ldflags -H=windowsgui -o build/bin/privsock.exe .  # quick Windows build without embedded RDP
 CGO_ENABLED=0 wails3 generate bindings -ts -i -names   # after changing the Go API
 go test ./internal/...                         # Go tests (see "Tests")
@@ -1236,18 +1249,24 @@ go test -tags freerdp ./internal/rdpembed/     # embedded RDP, against sfreerdp-
 
 ### Continuous integration and releases (GitLab)
 
-`.gitlab-ci.yml` uses GitLab.com's Linux SaaS runners, plus a self-hosted macOS runner:
+`.gitlab-ci.yml` uses two self-hosted runners, a Linux ARM64 one (tests, Linux and Windows
+builds) and a macOS one, plus GitLab.com's SaaS runners for the release and website jobs:
 
 | Event | Jobs |
 |---|---|
 | Push, merge request | `test`: translation check, TypeScript types, `go vet` (also for Windows), Go tests (Linux) |
-| `v*` tag (`git tag v1.0.6 && git push origin v1.0.6`) | Linux, macOS, Windows builds, then release (no `test`: the tagged commit was tested on its branch) |
-| *Run pipeline* (Build → Pipelines) | Linux / macOS / Windows builds, website, no release |
+| `v*` tag (`git tag v1.0.6 && git push origin v1.0.6`) | Linux (x64, ARM64), macOS, Windows builds, then release (no `test`: the tagged commit was tested on its branch) |
+| *Run pipeline* (Build → Pipelines) | Linux (x64, ARM64) / macOS / Windows builds, website, no release |
 | `website/` changed on the default branch | website (GitLab Pages) |
 
-- **Linux** (`golang:1.26-trixie`): static libfreerdp, `freerdp gtk3` build,
-  `.tar.gz` archive (requires GTK 3 and WebKitGTK 4.1 on the user's computer).
-- **Windows** (`golang:1.26-trixie`, mingw-w64 cross-compilation): static libfreerdp and
+- **Linux ARM64 runner** (Docker executor, tags `linux` and `arm`, `.arm-runner`): the
+  jobs run in `golang:1.26-trixie` (arm64) and install their packages with apt, so the
+  archives depend on Debian 13's libraries, not on the machine's. While it is off, the
+  tests and the builds wait (no fallback to the SaaS runners).
+- **Linux** (`build:linux`, x64 cross-compiled on ARM64 — see "Embedded FreeRDP" — and
+  `build:linux-arm64`, native): static libfreerdp, `freerdp gtk3` build, `.tar.gz` archives
+  (require GTK 3 and WebKitGTK 4.1 on the user's computer).
+- **Windows** (mingw-w64 cross-compilation, on the ARM64 runner): static libfreerdp and
   OpenSSL for Windows, single executable in a `.zip`.
 - **macOS** (self-hosted runner, `macos` tag): `.app` bundle compressed with `ditto`. The
   bundle is neither signed nor notarized: Gatekeeper asks for confirmation on first launch.
@@ -1327,6 +1346,15 @@ pipeline code on that Mac:
 - check **Protected** on the runner: only pipelines of protected branches and tags use it;
 - protect the `v*` tags (*Settings → Repository → Protected tags*);
 - merge requests from forks run in the fork's project and have no access to this runner.
+
+#### Linux ARM64 runner
+
+A Linux ARM64 machine with Docker and `gitlab-runner` (Docker executor, default image
+`golang:1.26-trixie`, not privileged), registered with the `linux` and `arm` tags and
+**Protected**, like the macOS one (the project is public; the `test` job of `main` and the
+release builds run on it). The jobs need nothing installed on the machine. The libfreerdp
+builds are cached per job (`third_party/freerdp`, `-linux-amd64`, `-windows-amd64`) in the
+runner's local cache.
 
 ## Tests
 

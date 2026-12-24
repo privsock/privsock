@@ -6,8 +6,12 @@
 #   scripts/build.sh                    # PKG_CONFIG is set to scripts/pkg-config-static
 #
 # TARGET=windows-amd64 cross-compiles for Windows from Linux with mingw-w64
-# (into third_party/freerdp-windows-amd64), OpenSSL included: see
-# scripts/build-windows.sh.
+# (into third_party/freerdp-windows-amd64), OpenSSL included.
+# TARGET=linux-amd64 cross-compiles for Linux x64 from another Linux (the ARM
+# CI runner), into third_party/freerdp-linux-amd64, with Debian's cross
+# toolchain and the amd64 development packages (multiarch):
+#   dpkg --add-architecture amd64 && apt update
+#   apt install crossbuild-essential-amd64 libssl-dev:amd64 zlib1g-dev:amd64
 #
 # H.264 (RDP GFX AVC420/AVC444) is decoded by OpenH264, built statically too:
 # compared to RemoteFX it divides the bandwidth used through the PAM gateway.
@@ -31,7 +35,8 @@ JOBS="$(getconf _NPROCESSORS_ONLN)"
 case "$TARGET" in
   "") ;;
   windows-amd64) MINGW=x86_64-w64-mingw32 ;;
-  *) echo "cible non prise en charge : $TARGET (windows-amd64)" >&2; exit 1 ;;
+  linux-amd64) CROSS=x86_64-linux-gnu ;;
+  *) echo "cible non prise en charge : $TARGET (windows-amd64, linux-amd64)" >&2; exit 1 ;;
 esac
 
 SRC="$WORK/FreeRDP-$FREERDP_VERSION"
@@ -59,6 +64,8 @@ fi
 H264_OPTS=(PREFIX="$PREFIX")
 if [ -n "${MINGW:-}" ]; then
   H264_OPTS+=(OS=mingw_nt ARCH=x86_64 CC="$MINGW-gcc" CXX="$MINGW-g++" AR="$MINGW-ar")
+elif [ -n "${CROSS:-}" ]; then
+  H264_OPTS+=(OS=linux ARCH=x86_64 CC="$CROSS-gcc" CXX="$CROSS-g++" AR="$CROSS-ar")
 elif [ "$(uname -s)" = Darwin ]; then
   H264_OPTS+=(OS=darwin ARCH="$(uname -m)" CFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-12.0}"
               LDFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-12.0}")
@@ -99,6 +106,20 @@ EOF
   EXTRA+=(-DCMAKE_TOOLCHAIN_FILE="$WORK/mingw.cmake"
           -DOPENSSL_ROOT_DIR="$PREFIX" -DOPENSSL_USE_STATIC_LIBS=ON -DUSE_UNWIND=OFF
           -DWITH_CLIENT_WINDOWS=OFF)
+fi
+if [ -n "${CROSS:-}" ]; then
+  # The amd64 libraries of the multiarch packages (/usr/lib/x86_64-linux-gnu),
+  # never the host's: pkg-config and CMake both look there only.
+  export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:/usr/lib/$CROSS/pkgconfig:/usr/share/pkgconfig"
+  cat > "$WORK/cross.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER $CROSS-gcc)
+set(CMAKE_CXX_COMPILER $CROSS-g++)
+set(CMAKE_LIBRARY_ARCHITECTURE $CROSS)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+EOF
+  EXTRA+=(-DCMAKE_TOOLCHAIN_FILE="$WORK/cross.cmake")
 fi
 case "${MINGW:+cross-}$(uname -s)" in
   Darwin)
